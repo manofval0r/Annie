@@ -61,7 +61,10 @@ export async function fetchOpenMeteoWeather(
   if (!check.allowed) throw new Error(`SSRF blocked Open-Meteo: ${check.reason}`);
 
   try {
-    const res = await fetch(url, { signal: combineSignal(signal), redirect: "error" });
+    const [res, aq] = await Promise.all([
+      fetch(url, { signal: combineSignal(signal), redirect: "error" }),
+      fetchOpenMeteoAirQuality(lat, lon, signal),
+    ]);
     if (!res.ok) return null;
     const data = (await res.json()) as {
       current?: { temperature_2m?: number; precipitation_probability?: number };
@@ -70,7 +73,49 @@ export async function fetchOpenMeteoWeather(
     const rainProb = data.current?.precipitation_probability ?? 0;
     if (typeof tempC !== "number") return null;
     const summary = rainProb >= 50 ? "likely rain" : rainProb >= 20 ? "chance of rain" : "mostly dry";
-    return { tempC: Math.round(tempC), rainProbability: Math.round(rainProb), summary };
+    return {
+      tempC: Math.round(tempC),
+      rainProbability: Math.round(rainProb),
+      summary,
+      uvIndex: aq?.uvIndex,
+      aqiAdvisory: aq?.advisory || undefined,
+    };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  }
+}
+
+export interface AirQualityResult {
+  uvIndex: number;
+  euAqi: number;
+  advisory: string;
+}
+
+/**
+ * Fetches current UV index and European AQI from keyless Open-Meteo Air Quality API.
+ */
+export async function fetchOpenMeteoAirQuality(
+  lat: number,
+  lon: number,
+  signal?: AbortSignal
+): Promise<AirQualityResult | null> {
+  if (!isValidCoord(lat, lon)) return null;
+  const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=uv_index,european_aqi`;
+  const check = isUrlAllowed(url);
+  if (!check.allowed) throw new Error(`SSRF blocked Open-Meteo AQ: ${check.reason}`);
+
+  try {
+    const res = await fetch(url, { signal: combineSignal(signal, 5_000), redirect: "error" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { current?: { uv_index?: number; european_aqi?: number } };
+    const uv = Number(data.current?.uv_index ?? 0);
+    const aqi = Number(data.current?.european_aqi ?? 0);
+    if (!Number.isFinite(uv) || !Number.isFinite(aqi)) return null;
+    const notes: string[] = [];
+    if (uv >= 6) notes.push(`High UV (${uv.toFixed(0)}) — bring sunglasses`);
+    if (aqi >= 60) notes.push(`Elevated AQI (${Math.round(aqi)})`);
+    return { uvIndex: Number(uv.toFixed(1)), euAqi: Math.round(aqi), advisory: notes.join("; ") };
   } catch (err) {
     if (signal?.aborted) throw err;
     return null;

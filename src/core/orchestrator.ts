@@ -12,6 +12,7 @@ import { redeemLinkCode, resolveChannelUserId } from "../auth/vault.js";
 import { queryGitHub } from "../tools/github.js";
 import { fetchGmailInbox } from "../tools/google.js";
 import { lookupGroceryProduct, lookupWikipedia } from "../tools/knowledge.js";
+import { findNearbyPlaces } from "../tools/overpass.js";
 import { buildWeekendPlan } from "../tools/planner.js";
 import { queryProAnalytics, type ProAnalyticsSource } from "../tools/treg.js";
 import { analyzeRenewalNotice } from "../workflows/renewal-triage.js";
@@ -32,6 +33,8 @@ export interface OrchestratorOptions {
   artifactDir?: string;
   now?: Date;
   onStepDelayMs?: number;
+  extraSuspicions?: string[];
+  forcedIntent?: ParsedIntent;
 }
 
 function buildMinimalIcs(id: string, title: string, eventAtIso: string, location?: string | null): string {
@@ -99,6 +102,11 @@ export async function runPipeline(
   );
 
   const sanitised = sanitiseExternalData(msg.text);
+  if (opts.extraSuspicions?.length) {
+    for (const s of opts.extraSuspicions) {
+      if (!sanitised.suspicions.includes(s)) sanitised.suspicions.push(s);
+    }
+  }
   const controller = registerRunController(runId);
 
   db.prepare(
@@ -140,7 +148,7 @@ export async function runPipeline(
     }
 
     if (isRunKilled(db, runId)) throw new Error("killed_by_user");
-    const parsed: ParsedIntent = await parseIntent(sanitised.clean, controller.signal, now);
+    const parsed: ParsedIntent = opts.forcedIntent ?? (await parseIntent(sanitised.clean, controller.signal, now));
     db.prepare("UPDATE runs SET intent = ? WHERE id = ?").run(parsed.intent, runId);
 
     appendAuditEvent(
@@ -375,6 +383,17 @@ export async function runPipeline(
     if (parsed.intent === "grocery_check") {
       const info = await lookupGroceryProduct(String(parsed.params.query || ""), controller.signal);
       return finishRun(db, runId, parsed.intent, "completed", `${info} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "nearby_places") {
+      const res = await findNearbyPlaces(
+        db,
+        userId,
+        String(parsed.params.amenity || ""),
+        parsed.params.placeLabel ? String(parsed.params.placeLabel) : undefined,
+        controller.signal
+      );
+      return finishRun(db, runId, parsed.intent, "completed", `${res.summary} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
     }
 
     if (parsed.intent === "lookup_info") {
