@@ -29,11 +29,15 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
     <aside
       aria-label="Conversation jump navigator"
       onMouseLeave={() => setHoveredId(null)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setHoveredId(null);
+      }}
       className="fixed right-3 top-1/2 z-30 hidden -translate-y-1/2 items-center gap-3 sm:flex"
     >
       {/* Floating Hover Preview Card */}
       {hoveredTurn && (
         <div
+          id="chat-tick-preview"
           role="tooltip"
           className="w-72 rounded-2xl border border-[#A8B0B8]/25 bg-[#1A1C20]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
         >
@@ -52,7 +56,7 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
       )}
 
       {/* Minimalist Horizontal Ticks */}
-      <div className="flex flex-col items-end gap-1.5 rounded-full bg-[#0D0E11]/70 px-1.5 py-2.5 backdrop-blur-sm">
+      <div className="no-scrollbar flex max-h-[70vh] flex-col items-end gap-1.5 overflow-y-auto rounded-full bg-[#0D0E11]/70 px-1.5 py-2.5 backdrop-blur-sm">
         {turns.map((turn) => {
           const isActive = turn.id === activeId;
           const isHovered = turn.id === hoveredId;
@@ -64,6 +68,7 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
               onFocus={() => setHoveredId(turn.id)}
               onBlur={() => setHoveredId(null)}
               onClick={() => onJump(turn.id)}
+              aria-describedby={isHovered ? "chat-tick-preview" : undefined}
               aria-label={`Jump to: ${turn.prompt.slice(0, 60)}`}
               className="group flex h-4 w-7 items-center justify-end focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
             >

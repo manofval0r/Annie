@@ -96,6 +96,10 @@ describe("Hono HTTP API, Sandbox, Artifacts & Proactive Tick", () => {
     const evData = (await evRes.json()) as { events: Array<{ runId: string; hash: string }> };
     expect(evData.events.length).toBeGreaterThan(0);
 
+    const evStranger = await app.request("/api/events?senderId=stranger");
+    expect(evStranger.status).toBe(200);
+    expect(((await evStranger.json()) as { events: unknown[] }).events).toEqual([]);
+
     const verOk = await app.request(`/api/runs/${run.runId}/verify?senderId=web-sandbox`);
     expect(verOk.status).toBe(200);
     expect(((await verOk.json()) as { valid: boolean }).valid).toBe(true);

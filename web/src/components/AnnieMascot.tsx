@@ -18,10 +18,17 @@ export function AnnieMascot({
   interactive = true,
 }: AnnieMascotProps) {
   const ref = useRef<HTMLButtonElement | null>(null);
+  const winkTimerRef = useRef<number | null>(null);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [blink, setBlink] = useState(false);
   const [wink, setWink] = useState(false);
   const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      if (winkTimerRef.current !== null) window.clearTimeout(winkTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -57,15 +64,21 @@ export function AnnieMascot({
   }, []);
 
   useEffect(() => {
-    if (state !== "thinking") return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || state !== "thinking") return;
     const id = window.setInterval(() => setTick((t) => (t + 1) % 5), 180);
     return () => window.clearInterval(id);
   }, [state]);
 
   const handleClick = () => {
     if (!interactive) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (winkTimerRef.current !== null) window.clearTimeout(winkTimerRef.current);
     setWink(true);
-    window.setTimeout(() => setWink(false), 260);
+    winkTimerRef.current = window.setTimeout(() => {
+      winkTimerRef.current = null;
+      setWink(false);
+    }, 260);
   };
 
   const frameColor = state === "alert" ? "#F4F6F8" : "#D6DCE2";
@@ -74,6 +87,7 @@ export function AnnieMascot({
     <button
       ref={ref}
       type="button"
+      disabled={!interactive}
       onClick={handleClick}
       aria-label="Annie pixel glyph"
       style={{ width: size, height: size }}
