@@ -13,6 +13,7 @@ import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
+import { handleMcpRequest, verifyMcpBearer } from "./tools/mcp-server.js";
 import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
@@ -250,6 +251,31 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
       "Content-Type": "text/calendar; charset=utf-8",
       "Cache-Control": "private, max-age=60",
     });
+  });
+
+  app.post("/mcp", async (c) => {
+    if (!verifyMcpBearer(c.req.header("authorization"))) {
+      c.header("WWW-Authenticate", "Bearer");
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const rawSender = (c.req.header("x-annie-sender") || "").trim();
+    const senderId = rawSender ? rawSender.slice(0, 128) : "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } },
+        400
+      );
+    }
+    const res = await handleMcpRequest(db, userId, raw, c.req.raw.signal);
+    if (res.status === 202 || res.body === null) {
+      return c.body(null, 202);
+    }
+    return c.json(res.body, res.status as 200 | 400);
   });
 
   app.get("/api/connections", (c) => {

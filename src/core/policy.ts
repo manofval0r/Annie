@@ -11,6 +11,8 @@ export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "lookup_info",
   "grocery_check",
   "nearby_places",
+  "daily_briefing",
+  "rss_check",
   "remember_note",
   "recall_memory",
   "link_channel",
@@ -44,10 +46,12 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 const PRIVATE_IP_PATTERNS = [
-  /^localhost$/i,
+  /^localhost\.?$/i,
+  /\.localhost\.?$/i,
   /^0\./,
   /^127\./,
   /^10\./,
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   /^192\.168\./,
   /^169\.254\./,
   /^172\.(1[6-9]|2\d|3[01])\./,

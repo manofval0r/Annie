@@ -22,6 +22,7 @@
   "dependencies": {
     "better-auth": "^1.2.0",
     "chrono-node": "^2.10.3",
+    "fast-xml-parser": "^5.12.1",
     "hono": "^4.7.5",
     "unpdf": "^2.2.3",
     "zod": "^3.24.2"
