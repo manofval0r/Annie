@@ -13,7 +13,7 @@ import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
-import { extractSafePdfText } from "./tools/pdf-triage.js";
+import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
@@ -127,28 +127,48 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   });
 
   app.post("/api/upload-pdf", async (c) => {
+    const contentLength = Number(c.req.header("content-length") || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_PDF_BYTES + 512 * 1024) {
+      return c.json({ error: "PDF upload exceeds 2 MB limit" }, 413);
+    }
     const form = await c.req.formData().catch(() => null);
     const file = form?.get("file");
     if (!(file instanceof File)) {
       return c.json({ error: "Missing PDF file field" }, 400);
     }
-    const senderId = String(form?.get("senderId") || "web-sandbox");
+    if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+      return c.json({ error: "PDF must be between 1 byte and 2 MB" }, 413);
+    }
+    const rawSender = form?.get("senderId");
+    const senderId =
+      typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox";
+
     const bytes = new Uint8Array(await file.arrayBuffer());
     const extracted = await extractSafePdfText(bytes);
     if (!extracted.ok) {
       return c.json({ error: extracted.error }, 400);
     }
     const safeName = file.name.replace(/[^\w.-]/g, "_").slice(0, 64) || "notice.pdf";
+    const noticeText = `Renewal notice PDF (${safeName}, ${extracted.totalPages}p):\n${extracted.text.slice(0, 4000)}`;
     const result = await runPipeline(
       db,
       {
         channel: "web",
         senderId,
-        text: `Renewal notice PDF (${safeName}, ${extracted.totalPages}p):\n${extracted.text.slice(0, 4000)}`,
+        text: noticeText,
         messageId: `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         timestamp: new Date().toISOString(),
       },
-      { artifactDir, traceDir }
+      {
+        artifactDir,
+        traceDir,
+        extraSuspicions: extracted.suspicions,
+        forcedIntent: {
+          intent: "triage_renewal",
+          confidence: 1,
+          params: { rawNotice: noticeText },
+        },
+      }
     );
     return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
   });

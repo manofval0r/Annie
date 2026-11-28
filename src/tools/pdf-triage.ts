@@ -1,7 +1,8 @@
 import { extractText, getDocumentProxy } from "unpdf";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
-const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB cap
+export const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB cap
+const MAX_PDF_PAGES = 50;
 
 /**
  * Extracts text from a PDF buffer using MIT-licensed `unpdf` (zero native deps)
@@ -25,13 +26,30 @@ export async function extractSafePdfText(
     return { ok: false, error: "File does not start with a valid %PDF- header" };
   }
 
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
   try {
-    const pdf = await getDocumentProxy(bytes);
+    pdf = await getDocumentProxy(bytes);
+    if (pdf.numPages > MAX_PDF_PAGES) {
+      return { ok: false, error: `PDF exceeds ${MAX_PDF_PAGES}-page limit (${pdf.numPages} pages)` };
+    }
     const { text, totalPages } = await extractText(pdf, { mergePages: true });
     const raw = Array.isArray(text) ? text.join("\n") : String(text || "");
     const { clean, suspicions } = sanitiseExternalData(raw);
+    if (!clean.trim()) {
+      return {
+        ok: false,
+        error:
+          suspicions.length > 0
+            ? `PDF text was entirely quarantined as suspicious (${suspicions.join(", ")})`
+            : "PDF contained no extractable text (scanned image PDFs are not supported yet)",
+      };
+    }
     return { ok: true, text: clean, totalPages, suspicions };
   } catch (err) {
     return { ok: false, error: `Could not parse PDF: ${err instanceof Error ? err.message : String(err)}` };
+  } finally {
+    if (pdf && "destroy" in pdf && typeof (pdf as { destroy?: () => Promise<void> }).destroy === "function") {
+      await (pdf as { destroy: () => Promise<void> }).destroy().catch(() => {});
+    }
   }
 }

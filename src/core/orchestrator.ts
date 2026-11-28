@@ -33,6 +33,8 @@ export interface OrchestratorOptions {
   artifactDir?: string;
   now?: Date;
   onStepDelayMs?: number;
+  extraSuspicions?: string[];
+  forcedIntent?: ParsedIntent;
 }
 
 function buildMinimalIcs(id: string, title: string, eventAtIso: string, location?: string | null): string {
@@ -100,6 +102,11 @@ export async function runPipeline(
   );
 
   const sanitised = sanitiseExternalData(msg.text);
+  if (opts.extraSuspicions?.length) {
+    for (const s of opts.extraSuspicions) {
+      if (!sanitised.suspicions.includes(s)) sanitised.suspicions.push(s);
+    }
+  }
   const controller = registerRunController(runId);
 
   db.prepare(
@@ -141,7 +148,7 @@ export async function runPipeline(
     }
 
     if (isRunKilled(db, runId)) throw new Error("killed_by_user");
-    const parsed: ParsedIntent = await parseIntent(sanitised.clean, controller.signal, now);
+    const parsed: ParsedIntent = opts.forcedIntent ?? (await parseIntent(sanitised.clean, controller.signal, now));
     db.prepare("UPDATE runs SET intent = ? WHERE id = ?").run(parsed.intent, runId);
 
     appendAuditEvent(

@@ -25,7 +25,7 @@ export async function buildWeekendPlan(
   const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanCity)}&count=1&language=en&format=json`;
   let lat = 38.7223;
   let lon = -9.1393;
-  let countryCode = "PT";
+  let countryCode = cleanCity.toLowerCase() === "lisbon" ? "PT" : "";
   let resolvedName = cleanCity;
   let partial = false;
 
@@ -43,7 +43,7 @@ export async function buildWeekendPlan(
           resolvedName = sanitiseExternalData(data.results[0].name).clean.slice(0, 40) || cleanCity;
           lat = data.results[0].latitude;
           lon = data.results[0].longitude;
-          if (data.results[0].country_code) countryCode = data.results[0].country_code;
+          countryCode = data.results[0].country_code ?? "";
         }
       } else {
         partial = true;
@@ -58,7 +58,7 @@ export async function buildWeekendPlan(
     fetchOpenMeteoWeather(lat, lon, signal),
     fetchOsrmRouteEta({ lat, lon }, { lat: lat + 0.012, lon: lon + 0.008 }, signal),
     currency !== "EUR" ? fetchFxRate(currency, "EUR", signal) : Promise.resolve(1),
-    fetchUpcomingHolidays(countryCode, new Date(), signal).catch(() => []),
+    countryCode ? fetchUpcomingHolidays(countryCode, new Date(), signal) : Promise.resolve([]),
   ]);
   if (!weather) partial = true;
 

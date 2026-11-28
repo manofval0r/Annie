@@ -61,7 +61,10 @@ export async function fetchOpenMeteoWeather(
   if (!check.allowed) throw new Error(`SSRF blocked Open-Meteo: ${check.reason}`);
 
   try {
-    const res = await fetch(url, { signal: combineSignal(signal), redirect: "error" });
+    const [res, aq] = await Promise.all([
+      fetch(url, { signal: combineSignal(signal), redirect: "error" }),
+      fetchOpenMeteoAirQuality(lat, lon, signal),
+    ]);
     if (!res.ok) return null;
     const data = (await res.json()) as {
       current?: { temperature_2m?: number; precipitation_probability?: number };
@@ -70,7 +73,6 @@ export async function fetchOpenMeteoWeather(
     const rainProb = data.current?.precipitation_probability ?? 0;
     if (typeof tempC !== "number") return null;
     const summary = rainProb >= 50 ? "likely rain" : rainProb >= 20 ? "chance of rain" : "mostly dry";
-    const aq = await fetchOpenMeteoAirQuality(lat, lon, signal).catch(() => null);
     return {
       tempC: Math.round(tempC),
       rainProbability: Math.round(rainProb),

@@ -2,17 +2,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { isUrlAllowed } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
-const ALLOWED_AMENITIES = new Set([
-  "pharmacy",
-  "cafe",
-  "library",
-  "clinic",
-  "hospital",
-  "supermarket",
-  "restaurant",
-  "park",
-  "bank",
-]);
+const AMENITY_TAGS: Readonly<Record<string, [string, string]>> = {
+  pharmacy: ["amenity", "pharmacy"],
+  cafe: ["amenity", "cafe"],
+  library: ["amenity", "library"],
+  clinic: ["amenity", "clinic"],
+  hospital: ["amenity", "hospital"],
+  supermarket: ["shop", "supermarket"],
+  restaurant: ["amenity", "restaurant"],
+  park: ["leisure", "park"],
+  bank: ["amenity", "bank"],
+};
+
+function isValidCoord(lat: number, lon: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
 
 export interface NearbyPlace {
   name: string;
@@ -23,8 +27,8 @@ export interface NearbyPlace {
 }
 
 /**
- * Finds nearby amenities around a user's saved place using keyless OpenStreetMap Overpass API.
- * Strictly allow-lists amenity tags to prevent Overpass QL injection.
+ * Finds nearby places around a user's saved place using keyless OpenStreetMap Overpass API.
+ * Strictly maps allow-listed names to real OSM key/value tags to prevent Overpass QL injection.
  */
 export async function findNearbyPlaces(
   db: DatabaseSync,
@@ -34,9 +38,10 @@ export async function findNearbyPlaces(
   signal?: AbortSignal
 ): Promise<{ summary: string; places: NearbyPlace[] }> {
   const amenity = rawAmenity.toLowerCase().trim();
-  if (!ALLOWED_AMENITIES.has(amenity)) {
+  const tag = AMENITY_TAGS[amenity];
+  if (!tag) {
     return {
-      summary: `Supported nearby searches: ${Array.from(ALLOWED_AMENITIES).join(", ")}.`,
+      summary: `Supported nearby searches: ${Object.keys(AMENITY_TAGS).join(", ")}.`,
       places: [],
     };
   }
@@ -52,15 +57,19 @@ export async function findNearbyPlaces(
           .get(userId)
   ) as { label: string; lat: number; lon: number } | undefined;
 
-  const lat = saved?.lat ?? 38.7223;
-  const lon = saved?.lon ?? -9.1393;
-  const anchorText = saved ? saved.label : "Lisbon center (default; enable Sandbox to set home/school)";
+  const hasValidSaved = saved && isValidCoord(saved.lat, saved.lon);
+  const lat = hasValidSaved ? saved.lat : 38.7223;
+  const lon = hasValidSaved ? saved.lon : -9.1393;
+  const anchorText = hasValidSaved
+    ? saved.label
+    : "Lisbon center (default; enable Sandbox to set home/school)";
 
   const url = "https://overpass-api.de/api/interpreter";
   const check = isUrlAllowed(url);
   if (!check.allowed) throw new Error(`SSRF blocked Overpass: ${check.reason}`);
 
-  const query = `[out:json][timeout:10];node(around:1200,${lat},${lon})["amenity"="${amenity}"];out body 5;`;
+  const [tagKey, tagVal] = tag;
+  const query = `[out:json][timeout:10];nwr(around:1200,${lat},${lon})["${tagKey}"="${tagVal}"];out center 5;`;
   const t = AbortSignal.timeout(8_000);
   const combined = signal ? AbortSignal.any([signal, t]) : t;
 
@@ -82,18 +91,30 @@ export async function findNearbyPlaces(
       };
     }
     const data = (await res.json()) as {
-      elements?: Array<{ lat?: number; lon?: number; tags?: { name?: string } }>;
+      elements?: Array<{
+        lat?: number;
+        lon?: number;
+        center?: { lat?: number; lon?: number };
+        tags?: { name?: string };
+      }>;
     };
     const places: NearbyPlace[] = (data.elements ?? [])
-      .filter((e) => typeof e.lat === "number" && typeof e.lon === "number")
+      .map((e) => ({
+        lat: e.lat ?? e.center?.lat,
+        lon: e.lon ?? e.center?.lon,
+        name: e.tags?.name,
+      }))
+      .filter((e): e is { lat: number; lon: number; name: string | undefined } =>
+        typeof e.lat === "number" && typeof e.lon === "number"
+      )
       .slice(0, 3)
       .map((e, i) => {
-        const cleanName = sanitiseExternalData(e.tags?.name || `${amenity} #${i + 1}`).clean.slice(0, 60);
+        const cleanName = sanitiseExternalData(e.name || `${amenity} #${i + 1}`).clean.slice(0, 60);
         return {
           name: cleanName || `${amenity} #${i + 1}`,
           amenity,
-          lat: e.lat!,
-          lon: e.lon!,
+          lat: e.lat,
+          lon: e.lon,
           mapsUrl: `https://www.openstreetmap.org/?mlat=${e.lat}&mlon=${e.lon}#map=17/${e.lat}/${e.lon}`,
         };
       });
