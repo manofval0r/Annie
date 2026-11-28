@@ -13,13 +13,14 @@ describe("Round 13: Daily Briefing, RSS Monitor & Annie MCP Server", () => {
     else process.env.ANNIE_MCP_TOKEN = prevToken;
   });
 
-  it("generates a Morning Daily Briefing with weather, reminders, holidays, and notes", async () => {
+  it("generates a Morning Daily Briefing and filters out past/overdue reminders", async () => {
     const db = createDb(":memory:");
     const now = new Date("2026-11-28T08:00:00Z");
     rememberNote(db, "u1", "Bring lab coat to Tuesday class");
     db.prepare(
       `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status)
-       VALUES ('rem-b1', 'u1', 'r-1', 'Chemistry Lab', 'school', '2026-11-29T10:00:00Z', '2026-11-29T09:30:00Z', 'web', 'u1', 'scheduled')`
+       VALUES ('rem-past', 'u1', 'r-0', 'Old Stale Event', 'school', '2026-11-20T10:00:00Z', '2026-11-20T09:30:00Z', 'web', 'u1', 'scheduled'),
+              ('rem-b1', 'u1', 'r-1', 'Chemistry Lab', 'school', '2026-11-29T10:00:00Z', '2026-11-29T09:30:00Z', 'web', 'u1', 'scheduled')`
     ).run();
 
     vi.stubGlobal(
@@ -39,43 +40,57 @@ describe("Round 13: Daily Briefing, RSS Monitor & Annie MCP Server", () => {
     expect(brief).toContain("18°C");
     expect(brief).toContain("High UV");
     expect(brief).toContain("Chemistry Lab");
+    expect(brief).not.toContain("Old Stale Event");
     expect(brief).toContain("Restoration of Independence");
     expect(brief).toContain("Bring lab coat");
     db.close();
   });
 
-  it("parses HTTPS RSS 2.0 feeds and blocks HTTP or private SSRF hosts", async () => {
+  it("parses Atom feeds, blocks DNS-resolved private SSRF hosts, and caps oversized feeds", async () => {
     const blockedHttp = await fetchRssSummary("http://example.com/feed.xml");
     expect(blockedHttp.items.length).toBe(0);
     expect(blockedHttp.summary).toContain("https://");
 
-    const blockedPrivate = await fetchRssSummary("https://127.0.0.1/feed.xml");
-    expect(blockedPrivate.items.length).toBe(0);
-    expect(blockedPrivate.summary).toContain("Blocked private host");
+    const blockedDns = await fetchRssSummary(
+      "https://rebind.example/feed.xml",
+      undefined,
+      async () => [{ address: "127.0.0.1" }]
+    );
+    expect(blockedDns.items.length).toBe(0);
+    expect(blockedDns.summary).toContain("Blocked private DNS target");
 
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
+        headers: new Headers({ "content-length": "1024" }),
         text: async () => `<?xml version="1.0"?>
-          <rss version="2.0"><channel>
-            <title>Campus Notices</title>
-            <item><title>Library open late Friday</title><link>https://campus.example/1</link></item>
-          </channel></rss>`,
+          <feed xmlns="http://www.w3.org/2005/Atom">
+            <title type="html">Campus Atom</title>
+            <entry>
+              <title type="text">Library open late Friday</title>
+              <link rel="alternate" href="https://campus.example/1" />
+              <link rel="self" href="https://campus.example/self" />
+            </entry>
+          </feed>`,
       })
     );
 
-    const ok = await fetchRssSummary("https://campus.example/rss.xml");
+    const ok = await fetchRssSummary(
+      "https://campus.example/atom.xml",
+      undefined,
+      async () => [{ address: "93.184.216.34" }]
+    );
     expect(ok.items.length).toBe(1);
     expect(ok.items[0].title).toBe("Library open late Friday");
-    expect(ok.summary).toContain("Campus Notices");
+    expect(ok.items[0].link).toBe("https://campus.example/1");
+    expect(ok.summary).toContain("Campus Atom");
   });
 
-  it("exposes fail-closed Streamable HTTP MCP endpoint (/mcp) for recall_memory and tools/list", async () => {
+  it("exposes fail-closed Streamable HTTP MCP endpoint (/mcp) with 202 notifications and -32700 parse errors", async () => {
     const db = createDb(":memory:");
     const app = createApp(db);
 
-    // Fails closed without ANNIE_MCP_TOKEN
     delete process.env.ANNIE_MCP_TOKEN;
     const unauth = await app.request("/mcp", {
       method: "POST",
@@ -83,20 +98,29 @@ describe("Round 13: Daily Briefing, RSS Monitor & Annie MCP Server", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("www-authenticate")).toBe("Bearer");
 
-    // Authorized MCP initialize + tools/list + recall_memory
     process.env.ANNIE_MCP_TOKEN = "test-mcp-secret";
     rememberNote(db, "web:web-sandbox", "WiFi code is obsidian-42");
 
-    const listRes = await app.request("/mcp", {
+    // Malformed JSON -> -32700 Parse error
+    const badJson = await app.request("/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer test-mcp-secret" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      body: "{bad json",
     });
-    expect(listRes.status).toBe(200);
-    const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(listJson.result.tools.map((t) => t.name)).toContain("recall_memory");
+    expect(badJson.status).toBe(400);
+    expect(((await badJson.json()) as { error: { code: number } }).error.code).toBe(-32700);
 
+    // MCP notification (no id) -> 202 Accepted
+    const notif = await app.request("/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-mcp-secret" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    });
+    expect(notif.status).toBe(202);
+
+    // tools/call recall_memory
     const callRes = await app.request("/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer test-mcp-secret" },

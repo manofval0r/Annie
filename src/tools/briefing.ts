@@ -14,15 +14,16 @@ export async function buildDailyBriefing(
   now = new Date(),
   signal?: AbortSignal
 ): Promise<string> {
+  const nowIso = now.toISOString();
   const horizonIso = new Date(now.getTime() + 48 * 3600_000).toISOString();
   const reminders = db
     .prepare(
-      `SELECT title, event_at as eventAt, location_label as locationLabel
+      `SELECT title, event_at as eventAt
        FROM reminders
-       WHERE user_id = ? AND status = 'scheduled' AND event_at <= ?
+       WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ?
        ORDER BY event_at ASC LIMIT 5`
     )
-    .all(userId, horizonIso) as Array<{ title: string; eventAt: string; locationLabel: string | null }>;
+    .all(userId, nowIso, horizonIso) as Array<{ title: string; eventAt: string }>;
 
   const home = db
     .prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = 'home'")

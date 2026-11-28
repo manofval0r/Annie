@@ -7,7 +7,7 @@ interface JsonRpcRequest {
   jsonrpc?: string;
   id?: string | number | null;
   method?: string;
-  params?: Record<string, unknown>;
+  params?: unknown;
 }
 
 const MCP_TOOLS = [
@@ -33,7 +33,7 @@ const MCP_TOOLS = [
 ];
 
 export function verifyMcpBearer(authHeader: string | undefined): boolean {
-  const expected = process.env.ANNIE_MCP_TOKEN || "";
+  const expected = (process.env.ANNIE_MCP_TOKEN || "").trim();
   if (!expected || !authHeader?.startsWith("Bearer ")) return false;
   const provided = authHeader.slice("Bearer ".length).trim();
   const a = Buffer.from(provided, "utf8");
@@ -48,9 +48,17 @@ export function verifyMcpBearer(authHeader: string | undefined): boolean {
 export async function handleMcpRequest(
   db: DatabaseSync,
   userId: string,
-  rawBody: unknown
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  const req = (rawBody && typeof rawBody === "object" ? rawBody : {}) as JsonRpcRequest;
+  rawBody: unknown,
+  signal?: AbortSignal
+): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return {
+      status: 400,
+      body: { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } },
+    };
+  }
+  const req = rawBody as JsonRpcRequest;
+  const hasId = "id" in req;
   const id = req.id ?? null;
 
   if (req.jsonrpc !== "2.0" || typeof req.method !== "string") {
@@ -58,6 +66,11 @@ export async function handleMcpRequest(
       status: 400,
       body: { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } },
     };
+  }
+
+  // JSON-RPC 2.0 notification (no id, e.g. notifications/initialized) -> 202 Accepted, empty body
+  if (!hasId) {
+    return { status: 202, body: null };
   }
 
   if (req.method === "initialize") {
@@ -83,47 +96,77 @@ export async function handleMcpRequest(
   }
 
   if (req.method === "tools/call") {
-    const name = String(req.params?.name || "");
-    const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
+    const params = req.params && typeof req.params === "object" && !Array.isArray(req.params)
+      ? (req.params as Record<string, unknown>)
+      : {};
+    const name = typeof params.name === "string" ? params.name : "";
+    const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+      ? (params.arguments as Record<string, unknown>)
+      : {};
 
-    if (name === "recall_memory") {
-      const query = String(args.query || "");
-      const limit = typeof args.limit === "number" ? args.limit : 5;
-      const hits = recallMemories(db, userId, query, limit);
-      const text = hits.length ? hits.map((h) => `- ${h.content}`).join("\n") : "No matching memories found.";
+    try {
+      if (name === "recall_memory") {
+        const query = typeof args.query === "string" ? args.query.trim() : "";
+        if (!query) {
+          return {
+            status: 200,
+            body: { jsonrpc: "2.0", id, error: { code: -32602, message: "Missing required string parameter: query" } },
+          };
+        }
+        const limit = typeof args.limit === "number" ? args.limit : 5;
+        const hits = recallMemories(db, userId, query, limit);
+        const text = hits.length ? hits.map((h) => `- ${h.content}`).join("\n") : "No matching memories found.";
+        return {
+          status: 200,
+          body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
+        };
+      }
+
+      if (name === "list_reminders") {
+        const rows = db
+          .prepare(
+            `SELECT id, title, event_at as eventAt, status
+             FROM reminders
+             WHERE user_id = ? AND status = 'scheduled' AND event_at >= ?
+             ORDER BY event_at ASC LIMIT 20`
+          )
+          .all(userId, new Date().toISOString()) as Array<{
+          id: string;
+          title: string;
+          eventAt: string;
+          status: string;
+        }>;
+        const text = rows.length
+          ? rows.map((r) => `- ${r.title} (${r.eventAt}) [${r.status}]`).join("\n")
+          : "No upcoming reminders scheduled.";
+        return {
+          status: 200,
+          body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
+        };
+      }
+
+      if (name === "daily_briefing") {
+        const text = await buildDailyBriefing(db, userId, new Date(), signal);
+        return {
+          status: 200,
+          body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
+        };
+      }
+
       return {
         status: 200,
-        body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
+        body: { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } },
       };
-    }
-
-    if (name === "list_reminders") {
-      const rows = db
-        .prepare(
-          "SELECT id, title, event_at as eventAt, status FROM reminders WHERE user_id = ? ORDER BY event_at ASC LIMIT 20"
-        )
-        .all(userId) as Array<{ id: string; title: string; eventAt: string; status: string }>;
-      const text = rows.length
-        ? rows.map((r) => `- ${r.title} (${r.eventAt}) [${r.status}]`).join("\n")
-        : "No reminders scheduled.";
+    } catch (err) {
       return {
         status: 200,
-        body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
+        body: {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32603, message: `Internal error: ${err instanceof Error ? err.message : String(err)}` },
+        },
       };
     }
-
-    if (name === "daily_briefing") {
-      const text = await buildDailyBriefing(db, userId);
-      return {
-        status: 200,
-        body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } },
-      };
-    }
-
-    return {
-      status: 200,
-      body: { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } },
-    };
   }
 
   return {

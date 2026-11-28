@@ -175,7 +175,11 @@ export default function App() {
   };
 
   const handleAttach = async (file: File) => {
-    if (file.name.toLowerCase().endsWith(".pdf")) {
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      if (file.size > 2 * 1024 * 1024) {
+        pushMsg({ role: "annie", text: "PDF upload failed: file exceeds 2 MB limit." });
+        return;
+      }
       pushMsg({ role: "user", text: `Uploaded PDF: ${file.name}` });
       setBusy(true);
       try {
@@ -604,11 +608,12 @@ export default function App() {
                     {calendarFeedPath && (
                       <a
                         href={calendarFeedPath}
-                        download="annie-reminders.ics"
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                       >
                         <Download className="h-4 w-4" />
-                        Subscribe (.ics Feed)
+                        Calendar Feed (.ics)
                       </a>
                     )}
                     <button
