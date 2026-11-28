@@ -13,6 +13,8 @@ export const IntentSchema = z.enum([
   "gmail_check",
   "lookup_info",
   "grocery_check",
+  "remember_note",
+  "recall_memory",
   "link_channel",
   "approve_action",
   "cancel_run",

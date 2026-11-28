@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { appendAuditEvent, getRunEvents } from "./audit.js";
 import { clearRunController, isRunKilled, registerRunController, triggerKill } from "./kill.js";
+import { recallMemories, rememberNote } from "./memory.js";
 import { evaluatePolicy } from "./policy.js";
 import { sanitiseExternalData } from "./sanitise.js";
 import { parseIntent } from "../llm/provider.js";
@@ -379,6 +380,23 @@ export async function runPipeline(
     if (parsed.intent === "lookup_info") {
       const info = await lookupWikipedia(String(parsed.params.topic || ""), controller.signal);
       return finishRun(db, runId, parsed.intent, "completed", `${info} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "remember_note") {
+      const saved = rememberNote(db, userId, String(parsed.params.content || ""));
+      const reply = saved.saved
+        ? `Saved to your memory: "${saved.content}". Ask anytime from Web, Telegram, WhatsApp, or iMessage. Run ${runId}.`
+        : `Could not save note: ${saved.reason}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "recall_memory") {
+      const hits = recallMemories(db, userId, String(parsed.params.query || sanitised.clean), 5);
+      const reply =
+        hits.length === 0
+          ? `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`
+          : `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
     }
 
     if (parsed.intent === "pro_analytics") {
