@@ -1,0 +1,85 @@
+import { useState } from "react";
+
+export interface ChatTurnAnchor {
+  id: string;
+  prompt: string;
+  replyPreview: string;
+  timestamp: string;
+}
+
+interface ChatTickNavProps {
+  turns: ChatTurnAnchor[];
+  activeId: string | null;
+  onJump: (id: string) => void;
+}
+
+/**
+ * Right-edge minimalist tick-bar chat navigator.
+ * Replaces the native scrollbar with crisp horizontal chrome ticks; hovering any tick
+ * reveals a floating preview card of that turn so users can jump straight back to it.
+ */
+export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  if (turns.length === 0) return null;
+
+  const hoveredTurn = turns.find((t) => t.id === hoveredId) ?? null;
+
+  return (
+    <aside
+      aria-label="Conversation jump navigator"
+      onMouseLeave={() => setHoveredId(null)}
+      className="fixed right-3 top-1/2 z-30 hidden -translate-y-1/2 items-center gap-3 sm:flex"
+    >
+      {/* Floating Hover Preview Card */}
+      {hoveredTurn && (
+        <div
+          role="tooltip"
+          className="w-72 rounded-2xl border border-[#A8B0B8]/25 bg-[#1A1C20]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
+        >
+          <div className="line-clamp-2 text-[13.5px] font-bold leading-snug text-[#F4F6F8]">
+            {hoveredTurn.prompt}
+          </div>
+          <div className="mt-1 text-[11.5px] font-semibold text-[#A8B0B8]">
+            {hoveredTurn.timestamp}
+          </div>
+          {hoveredTurn.replyPreview && (
+            <div className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[#D6DCE2]">
+              {hoveredTurn.replyPreview}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Minimalist Horizontal Ticks */}
+      <div className="flex flex-col items-end gap-1.5 rounded-full bg-[#0D0E11]/70 px-1.5 py-2.5 backdrop-blur-sm">
+        {turns.map((turn) => {
+          const isActive = turn.id === activeId;
+          const isHovered = turn.id === hoveredId;
+          return (
+            <button
+              key={turn.id}
+              type="button"
+              onMouseEnter={() => setHoveredId(turn.id)}
+              onFocus={() => setHoveredId(turn.id)}
+              onBlur={() => setHoveredId(null)}
+              onClick={() => onJump(turn.id)}
+              aria-label={`Jump to: ${turn.prompt.slice(0, 60)}`}
+              className="group flex h-4 w-7 items-center justify-end focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+            >
+              <span
+                className={`block h-[2px] rounded-full transition-all duration-150 ${
+                  isActive
+                    ? "w-5 bg-[#F4F6F8]"
+                    : isHovered
+                      ? "w-4 bg-[#D6DCE2]"
+                      : "w-2.5 bg-[#A8B0B8]/45 group-hover:w-4 group-hover:bg-[#D6DCE2]"
+                }`}
+              />
+            </button>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
