@@ -33,10 +33,10 @@ export function recallMemories(
   rawQuery: string,
   limit = 5
 ): MemoryItem[] {
-  const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(20, Math.floor(limit))) : 5;
   const tokens = rawQuery
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w))
     .slice(0, 8);
@@ -55,8 +55,8 @@ export function recallMemories(
     return db
       .prepare(
         `SELECT m.id, m.category, m.content, m.created_at as createdAt
-         FROM memories_fts f
-         JOIN memories m ON f.rowid = m.id
+         FROM memories_fts
+         JOIN memories m ON memories_fts.rowid = m.id
          WHERE memories_fts MATCH ? AND m.user_id = ?
          ORDER BY bm25(memories_fts)
          LIMIT ?`
@@ -91,7 +91,7 @@ export function getOrCreateCalendarToken(db: DatabaseSync, userId: string): stri
 }
 
 function escapeIcsText(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+  return s.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 }
 
 function fmtIcsUtc(iso: string): string {
@@ -145,5 +145,5 @@ export function buildCalendarFeed(db: DatabaseSync, token: string): string | nul
   }
 
   lines.push("END:VCALENDAR");
-  return lines.join("\r\n");
+  return lines.join("\r\n") + "\r\n";
 }

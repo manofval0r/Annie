@@ -75,6 +75,23 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
+  // 4b. Explicit Long-term Personal Memory (save / explicit recall — placed above domain keywords so notes aren't hijacked)
+  const rememberMatch = text.match(/^(?:remember(?:\s+that)?|save\s+note|note\s+that)\s+(.+)/i);
+  if (rememberMatch) {
+    return {
+      intent: "remember_note",
+      confidence: 0.94,
+      params: { content: rememberMatch[1].trim() },
+    };
+  }
+  if (/^(?:do\s+you\s+remember|recall|find\s+my\s+note)\b/i.test(lower)) {
+    return {
+      intent: "recall_memory",
+      confidence: 0.93,
+      params: { query: text },
+    };
+  }
+
   // 5. GitHub check
   if (/\b(github|pull\s+requests?|open\s+prs?|repo\s+issues?)\b/i.test(lower)) {
     const repoMatch = text.match(/\b([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)\b/);
@@ -182,21 +199,11 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 9. Long-term Personal Memory (save)
-  const rememberMatch = text.match(/^(?:remember(?:\s+that)?|save\s+note|note\s+that)\s+(.+)/i);
-  if (rememberMatch) {
-    return {
-      intent: "remember_note",
-      confidence: 0.94,
-      params: { content: rememberMatch[1].trim() },
-    };
-  }
-
-  // 10. Long-term Personal Memory (recall)
-  if (/\b(?:what(?:'s|\s+is|\s+was)?\s+my|do\s+you\s+remember|recall|find\s+my\s+note)\b/i.test(lower)) {
+  // 9. Implicit Long-term Personal Memory recall ("What's my ...?" — after domain intents so "What's my site traffic?" stays analytics)
+  if (/\bwhat(?:'s|\s+is|\s+was)?\s+my\b/i.test(lower)) {
     return {
       intent: "recall_memory",
-      confidence: 0.92,
+      confidence: 0.91,
       params: { query: text },
     };
   }

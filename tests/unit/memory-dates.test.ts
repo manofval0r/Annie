@@ -112,4 +112,38 @@ describe("Round 11: FTS5 Memory, chrono-node Dates & Live ICS Feed", () => {
     expect((await app.request(`/calendar/${"0".repeat(32)}.ics`)).status).toBe(404);
     db.close();
   });
+
+  it("prevents intent hijacking on memory phrases, handles adversarial FTS5 punctuation, and escapes bare CR in ICS", async () => {
+    expect(parseIntentDeterministic("Remember my insurance policy is POL-99").intent).toBe("remember_note");
+    expect(parseIntentDeterministic("Do you remember my dentist appointment?").intent).toBe("recall_memory");
+    expect(parseIntentDeterministic("What's my site traffic?").intent).toBe("pro_analytics");
+
+    const db = createDb(":memory:");
+    const opts = { artifactDir: makeDir(), traceDir: makeDir() };
+    await runPipeline(
+      db,
+      { channel: "web", senderId: "u1", text: "Remember José's café is on Rua Augusta", messageId: "m-u1", timestamp: new Date().toISOString() },
+      opts
+    );
+    const hit = await runPipeline(
+      db,
+      { channel: "web", senderId: "u1", text: 'Recall "café"* OR (1=1) NEAR/5', messageId: "m-u2", timestamp: new Date().toISOString() },
+      opts
+    );
+    expect(hit.intent).toBe("recall_memory");
+    expect(hit.reply).toContain("Rua Augusta");
+
+    // Verify bare \r and punctuation are escaped in ICS feed
+    const app = createApp(db, opts);
+    db.prepare(
+      `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status)
+       VALUES ('rem-cr', 'web:web-sandbox', 'r-1', ?, 'Home', ?, ?, 'web', 'web-sandbox', 'scheduled')`
+    ).run("Pay bill, now; urgent\rX-INJECTED:1", "2026-12-01T18:00:00.000Z", "2026-12-01T17:30:00.000Z");
+    const listRes = await app.request("/api/reminders?senderId=web-sandbox");
+    const { calendarFeedPath } = (await listRes.json()) as { calendarFeedPath: string };
+    const ics = await (await app.request(calendarFeedPath)).text();
+    expect(ics).toContain("SUMMARY:Pay bill\\, now\\; urgent\\nX-INJECTED:1");
+    expect(ics.endsWith("\r\n")).toBe(true);
+    db.close();
+  });
 });

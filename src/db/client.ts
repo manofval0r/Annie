@@ -68,6 +68,7 @@ export function createDb(dbPath = process.env.DATABASE_URL || "./data/annie.db")
       content TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id);
     CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
       content,
       category,
