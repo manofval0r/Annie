@@ -1,6 +1,7 @@
 import { isUrlAllowed } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta } from "./free-apis.js";
+import { fetchUpcomingHolidays } from "./holidays.js";
 import { fetchFxRate } from "./knowledge.js";
 
 export interface WeekendPlanResult {
@@ -24,6 +25,7 @@ export async function buildWeekendPlan(
   const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanCity)}&count=1&language=en&format=json`;
   let lat = 38.7223;
   let lon = -9.1393;
+  let countryCode = "PT";
   let resolvedName = cleanCity;
   let partial = false;
 
@@ -34,11 +36,14 @@ export async function buildWeekendPlan(
     if (isUrlAllowed(geoUrl).allowed) {
       const res = await fetch(geoUrl, { signal: combined, redirect: "error" });
       if (res.ok) {
-        const data = (await res.json()) as { results?: Array<{ name: string; latitude: number; longitude: number }> };
+        const data = (await res.json()) as {
+          results?: Array<{ name: string; latitude: number; longitude: number; country_code?: string }>;
+        };
         if (data.results?.[0]) {
           resolvedName = sanitiseExternalData(data.results[0].name).clean.slice(0, 40) || cleanCity;
           lat = data.results[0].latitude;
           lon = data.results[0].longitude;
+          if (data.results[0].country_code) countryCode = data.results[0].country_code;
         }
       } else {
         partial = true;
@@ -49,10 +54,11 @@ export async function buildWeekendPlan(
     partial = true;
   }
 
-  const [weather, eta, fxRate] = await Promise.all([
+  const [weather, eta, fxRate, holidays] = await Promise.all([
     fetchOpenMeteoWeather(lat, lon, signal),
     fetchOsrmRouteEta({ lat, lon }, { lat: lat + 0.012, lon: lon + 0.008 }, signal),
     currency !== "EUR" ? fetchFxRate(currency, "EUR", signal) : Promise.resolve(1),
+    fetchUpcomingHolidays(countryCode, new Date(), signal).catch(() => []),
   ]);
   if (!weather) partial = true;
 
@@ -63,11 +69,12 @@ export async function buildWeekendPlan(
   const weatherLine = weather
     ? `${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary})`
     : "weather unavailable (partial plan)";
+  const holidayNote = holidays[0] ? ` Heads up: ${holidays[0].name} on ${holidays[0].date}.` : "";
 
   const afternoonStop = rainSwap
     ? `15:00 Indoor museum/gallery swap (rain expected: ${weatherLine})`
     : `15:00 City park & viewpoint (${walkNote})`;
 
-  const summary = `${resolvedName} for ${people}, budget EUR ${budgetEur} (${weatherLine}). 10:00 Morning walk in historic center (free); 12:30 Lunch (~EUR ${perPerson} each); ${afternoonStop}.`;
+  const summary = `${resolvedName} for ${people}, budget EUR ${budgetEur} (${weatherLine}).${holidayNote} 10:00 Morning walk in historic center (free); 12:30 Lunch (~EUR ${perPerson} each); ${afternoonStop}.`;
   return { city: resolvedName, summary, partial };
 }

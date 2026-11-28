@@ -13,6 +13,7 @@ import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
+import { extractSafePdfText } from "./tools/pdf-triage.js";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
@@ -123,6 +124,33 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     }
     const result = await runPipeline(db, parsed.data, { artifactDir, traceDir });
     return c.json(result);
+  });
+
+  app.post("/api/upload-pdf", async (c) => {
+    const form = await c.req.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!(file instanceof File)) {
+      return c.json({ error: "Missing PDF file field" }, 400);
+    }
+    const senderId = String(form?.get("senderId") || "web-sandbox");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const extracted = await extractSafePdfText(bytes);
+    if (!extracted.ok) {
+      return c.json({ error: extracted.error }, 400);
+    }
+    const safeName = file.name.replace(/[^\w.-]/g, "_").slice(0, 64) || "notice.pdf";
+    const result = await runPipeline(
+      db,
+      {
+        channel: "web",
+        senderId,
+        text: `Renewal notice PDF (${safeName}, ${extracted.totalPages}p):\n${extracted.text.slice(0, 4000)}`,
+        messageId: `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: new Date().toISOString(),
+      },
+      { artifactDir, traceDir }
+    );
+    return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
   });
 
   app.get("/monitor", (c) => {

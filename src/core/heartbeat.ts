@@ -13,6 +13,8 @@ export interface WeatherResult {
   tempC: number;
   rainProbability: number;
   summary: string;
+  uvIndex?: number;
+  aqiAdvisory?: string;
 }
 
 export interface HeartbeatDeps {
@@ -107,8 +109,9 @@ export async function tickHeartbeat(
     const etaText = eta
       ? `About ${Math.round(eta.durationMinutes)} mins away (${eta.distanceKm.toFixed(1)} km).`
       : "Live travel time unavailable (set your home/destination in Saved Places for ETA).";
+    const weatherExtra = weather?.aqiAdvisory ? ` ${weather.aqiAdvisory}.` : "";
     const weatherText = weather
-      ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).`
+      ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).${weatherExtra}`
       : "";
     const body = `${rem.title} starts soon (${rem.event_at}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
 

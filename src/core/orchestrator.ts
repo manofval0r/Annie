@@ -12,6 +12,7 @@ import { redeemLinkCode, resolveChannelUserId } from "../auth/vault.js";
 import { queryGitHub } from "../tools/github.js";
 import { fetchGmailInbox } from "../tools/google.js";
 import { lookupGroceryProduct, lookupWikipedia } from "../tools/knowledge.js";
+import { findNearbyPlaces } from "../tools/overpass.js";
 import { buildWeekendPlan } from "../tools/planner.js";
 import { queryProAnalytics, type ProAnalyticsSource } from "../tools/treg.js";
 import { analyzeRenewalNotice } from "../workflows/renewal-triage.js";
@@ -375,6 +376,17 @@ export async function runPipeline(
     if (parsed.intent === "grocery_check") {
       const info = await lookupGroceryProduct(String(parsed.params.query || ""), controller.signal);
       return finishRun(db, runId, parsed.intent, "completed", `${info} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "nearby_places") {
+      const res = await findNearbyPlaces(
+        db,
+        userId,
+        String(parsed.params.amenity || ""),
+        parsed.params.placeLabel ? String(parsed.params.placeLabel) : undefined,
+        controller.signal
+      );
+      return finishRun(db, runId, parsed.intent, "completed", `${res.summary} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
     }
 
     if (parsed.intent === "lookup_info") {
