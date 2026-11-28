@@ -83,3 +83,14 @@ export function TregIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function McpIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="18" cy="6" r="2.5" />
+      <circle cx="12" cy="18" r="2.5" />
+      <path d="M7.8 8.2 10.8 15.8M16.2 8.2 13.2 15.8M8.5 6h7" />
+    </svg>
+  );
+}

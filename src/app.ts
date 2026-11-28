@@ -6,7 +6,7 @@ import { join, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { enableJudgeSandbox, listOAuthConnections, resolveChannelUserId } from "./auth/vault.js";
 import { buildGoogleOAuthUrl, completeGoogleOAuthCallback } from "./tools/google.js";
-import { subscribeAuditEvents, type StoredAuditEvent } from "./core/audit.js";
+import { subscribeAuditEvents, verifyHashChain, type StoredAuditEvent } from "./core/audit.js";
 import { tickHeartbeat, type HeartbeatDeps } from "./core/heartbeat.js";
 import { triggerKill } from "./core/kill.js";
 import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
@@ -285,7 +285,37 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
       userId,
       connections: listOAuthConnections(db, userId),
       googleOAuthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
+      mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
     });
+  });
+
+  app.get("/api/events", (c) => {
+    const senderId = c.req.query("senderId") || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const events = db
+      .prepare(
+        `SELECT e.run_id as runId, e.seq, e.ts, e.actor, e.type, e.summary,
+                e.payload_hash as payloadHash, e.prev_hash as prevHash, e.hash,
+                r.intent, r.status as runStatus
+         FROM events e
+         JOIN runs r ON r.id = e.run_id
+         WHERE r.user_id = ?
+         ORDER BY e.id DESC
+         LIMIT 60`
+      )
+      .all(userId);
+    return c.json({ userId, events });
+  });
+
+  app.get("/api/runs/:runId/verify", (c) => {
+    const runId = c.req.param("runId");
+    const senderId = c.req.query("senderId") || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const row = db.prepare("SELECT user_id FROM runs WHERE id = ?").get(runId) as { user_id: string } | undefined;
+    if (!row || row.user_id !== userId) {
+      return c.json({ error: "Run not found for caller" }, 404);
+    }
+    return c.json({ runId, ...verifyHashChain(db, runId) });
   });
 
   app.get("/auth/google", (c) => {
