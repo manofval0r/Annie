@@ -13,6 +13,7 @@ import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
+import { handleMcpRequest, verifyMcpBearer } from "./tools/mcp-server.js";
 import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
@@ -250,6 +251,17 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
       "Content-Type": "text/calendar; charset=utf-8",
       "Cache-Control": "private, max-age=60",
     });
+  });
+
+  app.post("/mcp", async (c) => {
+    if (!verifyMcpBearer(c.req.header("authorization"))) {
+      return c.json({ error: "Unauthorized: set ANNIE_MCP_TOKEN and pass Bearer header" }, 401);
+    }
+    const senderId = c.req.header("x-annie-sender") || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const raw = await c.req.json().catch(() => null);
+    const res = await handleMcpRequest(db, userId, raw);
+    return c.json(res.body, res.status as 200 | 400);
   });
 
   app.get("/api/connections", (c) => {

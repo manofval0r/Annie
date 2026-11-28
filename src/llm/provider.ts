@@ -136,6 +136,15 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
+  // 7c. Morning Daily Briefing & RSS Feed Monitor
+  if (/\b(daily\s+briefing|morning\s+briefing|brief\s+me|what(?:'s|\s+is)\s+my\s+day)\b/i.test(lower)) {
+    return { intent: "daily_briefing", confidence: 0.94, params: {} };
+  }
+  const rssMatch = text.match(/\b(?:rss|feed|check\s+feed)\s+(https:\/\/\S+)/i);
+  if (rssMatch) {
+    return { intent: "rss_check", confidence: 0.93, params: { url: rssMatch[1] } };
+  }
+
   // 8. Pro Analytics (Search Console / AdSense / TikTok via Treg)
   if (/\b(search\s+console|adsense|tiktok|site\s+traffic|analytics|visits)\b/i.test(lower)) {
     const source = lower.includes("tiktok")

@@ -74,9 +74,9 @@ const INTEGRATION_CATALOG = [
 
 const STARTERS = [
   "Remind me to go to school Tuesday 6pm",
-  "Check my unread emails",
-  "Check github manofval0r/Annie",
-  "Plan Saturday in Lisbon for two, budget 60 euros",
+  "Brief me for today",
+  "Find a pharmacy near school",
+  "Remember my dentist is Dr. Silva at 555-0192",
 ];
 
 async function postJson<T>(url: string, body: unknown = {}): Promise<T> {
@@ -95,6 +95,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [traces, setTraces] = useState<TraceEvent[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [linkCode, setLinkCode] = useState<string | null>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
@@ -104,8 +105,9 @@ export default function App() {
     try {
       const res = await fetch("/api/reminders?senderId=web-sandbox");
       if (res.ok) {
-        const data = (await res.json()) as { reminders?: ReminderItem[] };
+        const data = (await res.json()) as { reminders?: ReminderItem[]; calendarFeedPath?: string };
         setReminders(data.reminders ?? []);
+        if (data.calendarFeedPath) setCalendarFeedPath(data.calendarFeedPath);
       }
     } catch {
       // ignore offline
@@ -173,6 +175,28 @@ export default function App() {
   };
 
   const handleAttach = async (file: File) => {
+    if (file.name.toLowerCase().endsWith(".pdf")) {
+      pushMsg({ role: "user", text: `Uploaded PDF: ${file.name}` });
+      setBusy(true);
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("senderId", "web-sandbox");
+        const res = await fetch("/api/upload-pdf", { method: "POST", body: form });
+        const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string };
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.runId) setLastRunId(data.runId);
+        pushMsg({ role: "annie", text: data.reply || "PDF triaged." });
+      } catch (err) {
+        pushMsg({
+          role: "annie",
+          text: `PDF upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const content = await file.slice(0, 8192).text();
     await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
   };
@@ -576,13 +600,25 @@ export default function App() {
                       Annie checks live weather and walking ETA 30 minutes before each event.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleTick()}
-                    className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11]"
-                  >
-                    Run T-30m Check Now
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {calendarFeedPath && (
+                      <a
+                        href={calendarFeedPath}
+                        download="annie-reminders.ics"
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      >
+                        <Download className="h-4 w-4" />
+                        Subscribe (.ics Feed)
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleTick()}
+                      className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                    >
+                      Run T-30m Check Now
+                    </button>
+                  </div>
                 </div>
 
                 {reminders.length === 0 ? (

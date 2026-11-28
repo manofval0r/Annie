@@ -12,8 +12,10 @@ import { redeemLinkCode, resolveChannelUserId } from "../auth/vault.js";
 import { queryGitHub } from "../tools/github.js";
 import { fetchGmailInbox } from "../tools/google.js";
 import { lookupGroceryProduct, lookupWikipedia } from "../tools/knowledge.js";
+import { buildDailyBriefing } from "../tools/briefing.js";
 import { findNearbyPlaces } from "../tools/overpass.js";
 import { buildWeekendPlan } from "../tools/planner.js";
+import { fetchRssSummary } from "../tools/rss.js";
 import { queryProAnalytics, type ProAnalyticsSource } from "../tools/treg.js";
 import { analyzeRenewalNotice } from "../workflows/renewal-triage.js";
 import type { NormalizedMessage, ParsedIntent } from "./types.js";
@@ -393,6 +395,16 @@ export async function runPipeline(
         parsed.params.placeLabel ? String(parsed.params.placeLabel) : undefined,
         controller.signal
       );
+      return finishRun(db, runId, parsed.intent, "completed", `${res.summary} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "daily_briefing") {
+      const brief = await buildDailyBriefing(db, userId, now, controller.signal);
+      return finishRun(db, runId, parsed.intent, "completed", `${brief} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "rss_check") {
+      const res = await fetchRssSummary(String(parsed.params.url || ""), controller.signal);
       return finishRun(db, runId, parsed.intent, "completed", `${res.summary} Run ${runId}.`, opts.traceDir, sanitised.suspicions);
     }
 
