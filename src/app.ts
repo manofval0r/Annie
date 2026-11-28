@@ -9,6 +9,7 @@ import { buildGoogleOAuthUrl, completeGoogleOAuthCallback } from "./tools/google
 import { subscribeAuditEvents, type StoredAuditEvent } from "./core/audit.js";
 import { tickHeartbeat, type HeartbeatDeps } from "./core/heartbeat.js";
 import { triggerKill } from "./core/kill.js";
+import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
@@ -188,7 +189,19 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
          FROM reminders WHERE user_id = ? ORDER BY event_at ASC LIMIT 25`
       )
       .all(userId);
-    return c.json({ userId, reminders: rows });
+    const calendarToken = getOrCreateCalendarToken(db, userId);
+    return c.json({ userId, reminders: rows, calendarFeedPath: `/calendar/${calendarToken}.ics` });
+  });
+
+  app.get("/calendar/:tokenFile", (c) => {
+    const tokenFile = c.req.param("tokenFile");
+    if (!/^[a-f0-9]{32}\.ics$/.test(tokenFile)) return c.notFound();
+    const feed = buildCalendarFeed(db, tokenFile.slice(0, -4));
+    if (!feed) return c.notFound();
+    return c.body(feed, 200, {
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Cache-Control": "private, max-age=60",
+    });
   });
 
   app.get("/api/connections", (c) => {
@@ -225,7 +238,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.post("/api/debug/tick", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { nowOverride?: string };
-    const now = body.nowOverride ? new Date(body.nowOverride) : new Date(Date.now() + 48 * 3600_000);
+    const now = body.nowOverride ? new Date(body.nowOverride) : new Date(Date.now() + 8 * 24 * 3600_000);
     if (!Number.isFinite(now.getTime())) {
       return c.json({ error: "Invalid nowOverride timestamp" }, 400);
     }
