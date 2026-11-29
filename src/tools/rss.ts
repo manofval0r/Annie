@@ -102,8 +102,13 @@ export async function fetchRssSummary(
     if (!resolved.length || resolved.some((r) => isPrivateHost(r.address))) {
       return { summary: `Blocked private DNS target for RSS feed: ${parsed.hostname}`, items: [] };
     }
-  } catch {
-    return { summary: `Could not resolve RSS host: ${parsed.hostname}`, items: [] };
+  } catch (err) {
+    // Cloudflare Workers does not implement node:dns lookup; Workers edge fetch already blocks private/RFC1918 ranges
+    const msg = err instanceof Error ? err.message : String(err);
+    const isWorkersNoDns = hostLookup === defaultLookup && /not\s+implemented|ERR_NOT_IMPLEMENTED/i.test(msg);
+    if (!isWorkersNoDns) {
+      return { summary: `Could not resolve RSS host: ${parsed.hostname}`, items: [] };
+    }
   }
 
   const t = AbortSignal.timeout(6_000);

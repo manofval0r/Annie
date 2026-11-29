@@ -174,13 +174,22 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 7c. Morning Daily Briefing & RSS Feed Monitor
+  // 7c. Morning Daily Briefing & Personalized News / RSS Feed Monitor
   if (/\b(daily\s+brief(?:ing)?|morning\s+brief(?:ing)?|brief\s+me|what(?:'s|\s+is)\s+my\s+day)\b/i.test(lower)) {
     return { intent: "daily_briefing", confidence: 0.94, params: {} };
   }
   const rssMatch = text.match(/\b(?:rss|feed|check\s+feed)\s+(https?:\/\/\S+)/i);
   if (rssMatch) {
     return { intent: "rss_check", confidence: 0.93, params: { url: rssMatch[1].replace(/[.,;!?)\]]+$/, "") } };
+  }
+  if (/\b(news|headlines?|latest\s+(?:in\s+)?(?:tech|politics|economy|business|nigeria|world)|what(?:'s|\s+is)\s+happening)\b/i.test(lower)) {
+    let topic = "";
+    if (/\b(nigeria|nigerian)\b/i.test(lower)) topic = "nigerian_politics";
+    else if (/\b(tech|technology|ai|software|startup)\b/i.test(lower)) topic = "tech";
+    else if (/\b(econom|business|finance|market)\b/i.test(lower)) topic = "economy";
+    else if (/\b(politic|government|election)\b/i.test(lower)) topic = "politics";
+    else if (/\b(world|global|international)\b/i.test(lower)) topic = "world";
+    return { intent: "rss_check", confidence: 0.93, params: { topic } };
   }
 
   // 7d. Read Calendar / Upcoming Events (placed BEFORE schedule_reminder so calendar queries list events instead of creating one)
@@ -358,7 +367,21 @@ function safeParseJsonObject(raw: string): unknown | null {
   }
 }
 
-function extractLastUserTopic(history?: ChatContextTurn[]): string | null {
+function parseNonNegatedDate(rawText: string, now: Date): Date | null {
+  // Strip negated date words ("not tomorrow", "not today") so chrono picks the intended date ("december 6th")
+  const cleaned = rawText.replace(
+    /\bnot\s+(?:today|tomorrow|yesterday|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b,?/gi,
+    " "
+  );
+  const results = chrono.parse(cleaned, now, { forwardDate: true });
+  if (results.length > 0) {
+    const last = results[results.length - 1].start.date();
+    if (Number.isFinite(last.getTime())) return last;
+  }
+  return null;
+}
+
+export function extractLastUserTopic(history?: ChatContextTurn[]): string | null {
   if (!history || history.length === 0) return null;
   for (let i = history.length - 1; i >= 0; i--) {
     const turn = history[i];
@@ -384,16 +407,32 @@ export function enrichIntentParams(
   const params = { ...intent.params };
 
   if (intent.intent === "schedule_reminder") {
-    const chronoDate = chrono.parseDate(rawText, now, { forwardDate: true });
+    const chronoDate = parseNonNegatedDate(rawText, now);
     const rawEventAt = typeof params.eventAt === "string" ? params.eventAt : "";
     const llmMs = Date.parse(rawEventAt);
 
+    // Detect if the user is correcting/updating the previous reminder ("change the name to ...", "not tomorrow, december 6th")
+    const isUpdate = /\b(?:change\s+(?:the\s+)?(?:name|title|date|time)|rename|actually|not\s+(?:today|tomorrow)|move\s+it|update\s+(?:that|it|the\s+event))\b/i.test(
+      rawText
+    );
+    if (isUpdate) params.isUpdate = true;
+
     if (chronoDate && Number.isFinite(chronoDate.getTime())) {
       params.eventAt = chronoDate.toISOString();
+      params.hasExplicitDate = true;
+    } else if (isUpdate) {
+      // Keep existing event date when only renaming ("change the name to Dad's Birthday")
+      params.hasExplicitDate = false;
+      delete params.eventAt;
     } else if (!rawEventAt || !Number.isFinite(llmMs) || llmMs < now.getTime()) {
       params.eventAt = new Date(now.getTime() + 24 * 3600_000).toISOString();
     }
-    if (!params.title || typeof params.title !== "string") {
+
+    const renameMatch = rawText.match(/(?:change\s+(?:the\s+)?(?:name|title)\s+to|rename(?:\s+it)?\s+to)\s+(.+)/i);
+    if (renameMatch) {
+      params.title = renameMatch[1].replace(/[?!.]+$/, "").trim();
+      params.hasExplicitTitle = true;
+    } else if (!params.title || typeof params.title !== "string") {
       params.title = rawText.replace(/^remind\s+me\s+to\s+/i, "").trim() || "Scheduled Reminder";
     }
     return { ...intent, params };
@@ -440,6 +479,20 @@ export function enrichIntentParams(
     }
     if (!params.filterLabel && typeof params.query === "string" && params.query.trim()) {
       params.filterLabel = params.query.trim().slice(0, 32);
+    }
+    return { ...intent, params };
+  }
+
+  if (intent.intent === "rss_check") {
+    const existingTopic = typeof params.topic === "string" ? params.topic.trim() : "";
+    const existingUrl = typeof params.url === "string" ? params.url.trim() : "";
+    if (!existingTopic && !existingUrl) {
+      const lower = rawText.toLowerCase();
+      if (/\b(nigeria|nigerian|africa)\b/i.test(lower)) params.topic = "nigerian_politics";
+      else if (/\b(tech|technology|ai|software|startup)\b/i.test(lower)) params.topic = "tech";
+      else if (/\b(econom|business|finance|market)\b/i.test(lower)) params.topic = "economy";
+      else if (/\b(politic|government|election)\b/i.test(lower)) params.topic = "politics";
+      else if (/\b(world|global|international)\b/i.test(lower)) params.topic = "world";
     }
     return { ...intent, params };
   }

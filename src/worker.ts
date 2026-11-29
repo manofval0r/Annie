@@ -145,6 +145,7 @@ async function ensureChatTable(db: D1Database): Promise<void> {
         user_id TEXT NOT NULL,
         role TEXT NOT NULL,
         text TEXT NOT NULL,
+        channel TEXT,
         run_id TEXT,
         reminder_id TEXT,
         ui_card_json TEXT,
@@ -153,6 +154,12 @@ async function ensureChatTable(db: D1Database): Promise<void> {
       )`
     )
     .run();
+  // Safe migration for existing D1 tables created before channel tagging
+  try {
+    await db.prepare("ALTER TABLE chat_messages ADD COLUMN channel TEXT").run();
+  } catch {
+    // column already exists
+  }
 }
 
 interface CalendarEventCardItem {
@@ -509,17 +516,18 @@ async function runD1Pipeline(
     try {
       await ensureChatTable(db);
       await db
-        .prepare("INSERT INTO chat_messages (id, user_id, role, text, run_id, created_at) VALUES (?, ?, 'user', ?, ?, ?)")
-        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), runId, now.toISOString())
+        .prepare("INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?)")
+        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), msg.channel, runId, now.toISOString())
         .run();
       await db
         .prepare(
-          "INSERT INTO chat_messages (id, user_id, role, text, run_id, reminder_id, ui_card_json, used_tools_json, created_at) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, reminder_id, ui_card_json, used_tools_json, created_at) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           `a-${runId}`,
           userId,
           reply.slice(0, 8000),
+          msg.channel,
           runId,
           typeof extra.reminderId === "string" ? extra.reminderId : null,
           extra.uiCard ? JSON.stringify(extra.uiCard) : null,
@@ -701,6 +709,52 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "schedule_reminder") {
+    const isUpdate = Boolean(parsed.params.isUpdate);
+    const hasExplicitDate = parsed.params.hasExplicitDate !== false && Boolean(parsed.params.eventAt);
+    const hasExplicitTitle = Boolean(parsed.params.hasExplicitTitle);
+
+    if (isUpdate) {
+      const latest = await db
+        .prepare(
+          "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' ORDER BY event_at DESC LIMIT 1"
+        )
+        .bind(userId)
+        .first<{ id: string; title: string; locationLabel: string | null; eventAt: string }>();
+
+      if (latest) {
+        const newTitle = hasExplicitTitle
+          ? String(parsed.params.title)
+          : !hasExplicitDate && typeof parsed.params.title === "string" && parsed.params.title.trim()
+            ? parsed.params.title.trim()
+            : latest.title;
+        const parsedMs = hasExplicitDate ? Date.parse(String(parsed.params.eventAt)) : Date.parse(latest.eventAt);
+        const eventMs = Number.isFinite(parsedMs) ? parsedMs : Date.parse(latest.eventAt);
+        const eventAt = new Date(eventMs).toISOString();
+        const notifyAt = new Date(eventMs - 30 * 60_000).toISOString();
+
+        await db
+          .prepare("UPDATE reminders SET title = ?, event_at = ?, notify_at = ? WHERE id = ?")
+          .bind(newTitle, eventAt, notifyAt, latest.id)
+          .run();
+
+        const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar");
+        let gcal = gcalToken ? await createGoogleCalendarEvent(gcalToken, newTitle, eventAt, latest.locationLabel) : { created: false };
+        if (!gcal.created && gcalToken && !gcalToken.startsWith("sandbox")) {
+          const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
+          if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, newTitle, eventAt, latest.locationLabel);
+        }
+
+        const whenText = formatHumanDate(eventAt, now, timeZone);
+        const alertText = formatHumanDate(notifyAt, now, timeZone);
+        return finish(
+          parsed.intent,
+          "completed",
+          `Updated **${newTitle}** to **${whenText}**.${gcal.created ? " Synced to **Google Calendar**." : ""} Proactive check armed for **${alertText}**.`,
+          { reminderId: latest.id, usedTools: gcal.created ? ["Google Calendar"] : ["Reminders"] }
+        );
+      }
+    }
+
     const title = String(parsed.params.title || "Scheduled Reminder");
     const locationLabel = parsed.params.locationLabel ? String(parsed.params.locationLabel) : null;
     const parsedMs = Date.parse(String(parsed.params.eventAt || ""));
@@ -1149,8 +1203,71 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "rss_check") {
-    const res = await fetchRssSummary(String(parsed.params.url || ""));
-    return finish(parsed.intent, "completed", res.summary, { usedTools: ["RSS Monitor"] });
+    const explicitUrl = typeof parsed.params.url === "string" ? parsed.params.url.trim() : "";
+    if (explicitUrl.startsWith("http")) {
+      const res = await fetchRssSummary(explicitUrl);
+      return finish(parsed.intent, "completed", res.summary, { usedTools: ["RSS Monitor"] });
+    }
+
+    const CURATED_FEEDS: Record<string, { label: string; url: string }> = {
+      tech: { label: "Tech News", url: "https://feeds.bbci.co.uk/news/technology/rss.xml" },
+      nigerian_politics: { label: "Nigerian & Africa News", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" },
+      politics: { label: "Politics & World", url: "https://feeds.bbci.co.uk/news/politics/rss.xml" },
+      economy: { label: "Business & Economy", url: "https://feeds.bbci.co.uk/news/business/rss.xml" },
+      world: { label: "World Headlines", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    };
+
+    let topicKey = typeof parsed.params.topic === "string" ? parsed.params.topic.trim() : "";
+    if (!topicKey) {
+      const saved = await db
+        .prepare("SELECT content FROM memories WHERE user_id = ? AND category = 'news_prefs' ORDER BY id DESC LIMIT 1")
+        .bind(userId)
+        .first<{ content: string }>()
+        .catch(() => null);
+      if (saved?.content && CURATED_FEEDS[saved.content]) {
+        topicKey = saved.content;
+      }
+    } else if (CURATED_FEEDS[topicKey]) {
+      // Save preference to memory so future "any interesting news?" queries use it automatically
+      await db
+        .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, 'news_prefs', ?, ?)")
+        .bind(userId, topicKey, now.toISOString())
+        .run()
+        .catch(() => {});
+    }
+
+    if (!topicKey || !CURATED_FEEDS[topicKey]) {
+      const askText =
+        "What kind of news should I follow for you — **Tech**, **Nigerian & Africa Politics**, **Economy & Business**, or **World**?\n\nPick one and I'll remember your preference for next time.";
+      return finish(
+        parsed.intent,
+        "completed",
+        askText,
+        msg.channel === "web"
+          ? {
+              usedTools: ["News Preferences"],
+              uiCard: {
+                type: "news_prefs",
+                options: [
+                  { label: "Tech News", prompt: "Get me the latest tech news" },
+                  { label: "Nigerian Politics", prompt: "Get me Nigerian politics news" },
+                  { label: "Business & Economy", prompt: "Get me economy and business news" },
+                  { label: "World Headlines", prompt: "Get me world news" },
+                ],
+              },
+            }
+          : { usedTools: ["News Preferences"] }
+      );
+    }
+
+    const feed = CURATED_FEEDS[topicKey];
+    const res = await fetchRssSummary(feed.url);
+    return finish(
+      parsed.intent,
+      "completed",
+      `**${feed.label}** *(saved to your news preferences)*:\n${res.summary}`,
+      { usedTools: ["News Feeds", feed.label] }
+    );
   }
 
   if (parsed.intent === "lookup_info") {
@@ -1314,14 +1431,15 @@ app.get("/api/messages", async (c) => {
   try {
     await ensureChatTable(c.env.DB);
     const res = await c.env.DB.prepare(
-      `SELECT id, role, text, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts
-       FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 60`
+      `SELECT id, role, text, channel, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts
+       FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80`
     )
       .bind(sessionUid)
       .all<{
         id: string;
         role: string;
         text: string;
+        channel: string | null;
         runId: string | null;
         reminderId: string | null;
         uiCardJson: string | null;
@@ -1332,6 +1450,7 @@ app.get("/api/messages", async (c) => {
       id: r.id,
       role: r.role === "user" ? "user" : r.role === "proactive" ? "proactive" : "annie",
       text: r.text,
+      channel: r.channel ?? "web",
       ts: r.ts,
       runId: r.runId ?? undefined,
       reminderId: r.reminderId ?? undefined,

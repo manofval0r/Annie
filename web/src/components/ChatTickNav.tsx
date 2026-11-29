@@ -5,6 +5,9 @@ export interface ChatTurnAnchor {
   prompt: string;
   replyPreview: string;
   timestamp: string;
+  group?: string;
+  channel?: string;
+  isMajor?: boolean;
 }
 
 interface ChatTickNavProps {
@@ -56,8 +59,12 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
           <div className="line-clamp-2 text-[13.5px] font-bold leading-snug text-[#F4F6F8]">
             {hoveredTurn.prompt}
           </div>
-          <div className="mt-1 text-[11.5px] font-semibold text-[#A8B0B8]">
-            {hoveredTurn.timestamp}
+          <div className="mt-1 flex items-center gap-2 text-[11.5px] font-semibold text-[#A8B0B8]">
+            <span>{hoveredTurn.timestamp}</span>
+            {hoveredTurn.group && hoveredTurn.group !== "General" && <span>· {hoveredTurn.group}</span>}
+            {hoveredTurn.channel && hoveredTurn.channel !== "web" && (
+              <span className="capitalize">· via {hoveredTurn.channel}</span>
+            )}
           </div>
           {hoveredTurn.replyPreview && (
             <div className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[#D6DCE2]">
@@ -85,12 +92,16 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
               className="group flex h-4 w-7 items-center justify-end focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
             >
               <span
-                className={`block h-[2px] rounded-full transition-all duration-150 ${
+                className={`block rounded-full transition-all duration-150 ${
+                  turn.isMajor ? "h-[2.5px]" : "h-[1.5px]"
+                } ${
                   isActive
                     ? "w-5 bg-[#F4F6F8]"
                     : isHovered
                       ? "w-4 bg-[#D6DCE2]"
-                      : "w-2.5 bg-[#A8B0B8]/45 group-hover:w-4 group-hover:bg-[#D6DCE2]"
+                      : turn.isMajor
+                        ? "w-3.5 bg-[#D6DCE2]/65 group-hover:w-4 group-hover:bg-[#F4F6F8]"
+                        : "w-2 bg-[#A8B0B8]/35 group-hover:w-4 group-hover:bg-[#D6DCE2]"
                 }`}
               />
             </button>
