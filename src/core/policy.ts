@@ -42,6 +42,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "generativelanguage.googleapis.com",
   "gmail.googleapis.com",
   "www.googleapis.com",
+  "openidconnect.googleapis.com",
   "oauth2.googleapis.com",
   "api.github.com",
 ]);

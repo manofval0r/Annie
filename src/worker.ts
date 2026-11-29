@@ -7,6 +7,12 @@ import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
+import {
+  buildClearSessionCookie,
+  buildSetSessionCookie,
+  createGuestUserId,
+  getSessionUserId,
+} from "./core/session.js";
 import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
 import { parseIntent } from "./llm/provider.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
@@ -272,10 +278,11 @@ function buildIcs(events: Array<{ id: string; title: string; eventAt: string; lo
 
 async function runD1Pipeline(
   db: D1Database,
-  msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string }
+  msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
+  userIdOverride?: string
 ) {
   const now = new Date();
-  const userId = await resolveUserId(db, msg.channel, msg.senderId);
+  const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
   const runId = `r-${randomBytes(4).toString("hex")}`;
 
   const seen = await db.prepare("SELECT message_id FROM seen_messages WHERE message_id = ?").bind(msg.messageId).first();
@@ -762,17 +769,41 @@ app.get("/health", (c) =>
   c.json({ ok: true, runtime: "cloudflare-workers", service: "annie", llm: process.env.LLM_PROVIDER || "hybrid" })
 );
 
+app.get("/api/me", async (c) => {
+  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  let userId = getSessionUserId(c.req.header("cookie"));
+  if (!userId) {
+    userId = createGuestUserId();
+    c.header("Set-Cookie", buildSetSessionCookie(userId, isHttps));
+    return c.json({ userId, authenticated: false, name: "Guest", email: null });
+  }
+  const user = await c.env.DB.prepare("SELECT id, email, name, is_sandbox FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ id: string; email: string; name: string | null; is_sandbox: number }>();
+  if (user && !user.is_sandbox) {
+    return c.json({ userId: user.id, authenticated: true, name: user.name || user.email, email: user.email });
+  }
+  return c.json({ userId, authenticated: false, name: "Guest", email: null });
+});
+
+app.post("/auth/logout", (c) => {
+  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  c.header("Set-Cookie", buildClearSessionCookie(isHttps));
+  return c.json({ ok: true });
+});
+
 app.post("/message", async (c) => {
   const raw = await c.req.json().catch(() => null);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
   const parsed = NormalizedMessageSchema.safeParse({
     channel: raw?.channel ?? "web",
-    senderId: raw?.senderId ?? "web-sandbox",
+    senderId: sessionUid ?? raw?.senderId ?? "web-sandbox",
     text: raw?.text ?? "",
     messageId: raw?.messageId ?? `msg-${Date.now()}-${randomBytes(3).toString("hex")}`,
     timestamp: raw?.timestamp ?? new Date().toISOString(),
   });
   if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
-  return c.json(await runD1Pipeline(c.env.DB, parsed.data));
+  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined));
 });
 
 app.post("/api/sandbox", async (c) => {
@@ -834,8 +865,8 @@ app.post("/api/sandbox", async (c) => {
 app.post("/api/link-code", async (c) => {
   const db = c.env.DB;
   const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
-  const senderId = body.senderId || "web-sandbox";
-  const userId = await resolveUserId(db, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", body.senderId || "web-sandbox"));
   const linkCode = `LINK-${Math.floor(100000 + Math.random() * 900000)}`;
   const exp = new Date(Date.now() + 15 * 60_000).toISOString();
   await db
@@ -847,8 +878,8 @@ app.post("/api/link-code", async (c) => {
 
 app.get("/api/reminders", async (c) => {
   const db = c.env.DB;
-  const senderId = c.req.query("senderId") || "web-sandbox";
-  const userId = await resolveUserId(db, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
   const { results: reminders } = await db
     .prepare(
       `SELECT id, title, location_label as locationLabel, event_at as eventAt, notify_at as notifyAt,
@@ -897,8 +928,8 @@ app.get("/calendar/:tokenFile", async (c) => {
 });
 
 app.get("/api/connections", async (c) => {
-  const senderId = c.req.query("senderId") || "web-sandbox";
-  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
   const { results: connections } = await c.env.DB.prepare("SELECT id, provider, scopes FROM oauth_connections WHERE user_id = ?")
     .bind(userId)
     .all();
@@ -915,11 +946,11 @@ app.get("/auth/google", async (c) => {
   if (!clientId) {
     return c.json({
       configured: false,
-      message: "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET via wrangler secret put, or use Sandbox.",
+      message: "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET via wrangler secret put.",
     });
   }
-  const senderId = c.req.query("senderId") || "web-sandbox";
-  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
   const origin = new URL(c.req.url).origin;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
   const state = `OAUTH-${randomBytes(16).toString("hex")}`;
@@ -932,7 +963,7 @@ app.get("/auth/google", async (c) => {
     response_type: "code",
     access_type: "offline",
     prompt: "consent",
-    scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
+    scope: "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
     state,
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -969,9 +1000,29 @@ app.get("/auth/google/callback", async (c) => {
 
   const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
   if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
+
+  // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
+  let targetUserId = row.user_id;
+  const now = new Date().toISOString();
+  const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${tok.access_token}` },
+    redirect: "error",
+  }).catch(() => null);
+  if (userInfoRes?.ok) {
+    const info = (await userInfoRes.json()) as { sub?: string; email?: string; name?: string };
+    if (info.sub && info.email) {
+      targetUserId = `usr-g-${sha256(info.sub).slice(0, 12)}`;
+      await c.env.DB.prepare(
+        `INSERT INTO users (id, email, name, is_sandbox, created_at) VALUES (?, ?, ?, 0, ?)
+         ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name`
+      )
+        .bind(targetUserId, info.email, info.name || info.email, now)
+        .run();
+    }
+  }
+
   const encAccess = encryptSecret(tok.access_token);
   const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
-  const now = new Date().toISOString();
 
   for (const [provider, scopes] of [
     ["google_gmail", "gmail.readonly"],
@@ -983,15 +1034,18 @@ app.get("/auth/google/callback", async (c) => {
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token, encrypted_refresh_token = COALESCE(excluded.encrypted_refresh_token, encrypted_refresh_token)`
     )
-      .bind(`oc-${randomBytes(4).toString("hex")}`, row.user_id, provider, encAccess, encRefresh, scopes, now)
+      .bind(`oc-${randomBytes(4).toString("hex")}`, targetUserId, provider, encAccess, encRefresh, scopes, now)
       .run();
   }
+
+  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  c.header("Set-Cookie", buildSetSessionCookie(targetUserId, isHttps));
   return c.redirect("/?connected=google");
 });
 
 app.get("/api/events", async (c) => {
-  const senderId = c.req.query("senderId") || "web-sandbox";
-  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
   const { results: events } = await c.env.DB.prepare(
     `SELECT e.run_id as runId, e.seq, e.ts, e.actor, e.type, e.summary,
             e.payload_hash as payloadHash, e.prev_hash as prevHash, e.hash
@@ -1005,8 +1059,8 @@ app.get("/api/events", async (c) => {
 
 app.get("/api/runs/:runId/verify", async (c) => {
   const runId = c.req.param("runId");
-  const senderId = c.req.query("senderId") || "web-sandbox";
-  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
   const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
   if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
   return c.json({ runId, ...(await d1VerifyChain(c.env.DB, runId)) });
@@ -1021,8 +1075,9 @@ app.get("/monitor", (c) =>
 app.post("/kill/:runId", async (c) => {
   const runId = c.req.param("runId");
   const body = (await c.req.json().catch(() => ({}))) as { channel?: string; senderId?: string };
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
   const ch = ChannelSchema.safeParse(body.channel ?? "web");
-  const userId = await resolveUserId(c.env.DB, ch.success ? ch.data : "web", body.senderId ?? "web-sandbox");
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, ch.success ? ch.data : "web", body.senderId ?? "web-sandbox"));
   const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
   if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
   await c.env.DB.prepare("INSERT OR REPLACE INTO kill_flags (run_id, killed_at) VALUES (?, ?)").bind(runId, new Date().toISOString()).run();
