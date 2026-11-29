@@ -970,77 +970,92 @@ app.get("/auth/google", async (c) => {
 });
 
 app.get("/auth/google/callback", async (c) => {
-  const code = c.req.query("code") || "";
-  const state = c.req.query("state") || "";
-  if (!code || !state.startsWith("OAUTH-")) return c.json({ error: "Invalid OAuth state" }, 400);
+  try {
+    const code = c.req.query("code") || "";
+    const state = c.req.query("state") || "";
+    if (!code || !state.startsWith("OAUTH-")) return c.json({ error: "Invalid OAuth state" }, 400);
 
-  const row = await c.env.DB.prepare("SELECT user_id, expires_at, used FROM link_codes WHERE code = ?")
-    .bind(state)
-    .first<{ user_id: string; expires_at: string; used: number }>();
-  if (!row || row.used || new Date(row.expires_at).getTime() < Date.now()) {
-    return c.json({ error: "OAuth state expired or already used" }, 400);
-  }
-  await c.env.DB.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(state).run();
+    const row = await c.env.DB.prepare("SELECT user_id, expires_at, used FROM link_codes WHERE code = ?")
+      .bind(state)
+      .first<{ user_id: string; expires_at: string; used: number }>();
+    if (!row || row.used || new Date(row.expires_at).getTime() < Date.now()) {
+      return c.json({ error: "OAuth state expired or already used. Please click Sign in with Google again." }, 400);
+    }
+    await c.env.DB.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(state).run();
 
-  const origin = new URL(c.req.url).origin;
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
+    const origin = new URL(c.req.url).origin;
+    const redirectUri = (process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`).trim();
+    const formBody = new URLSearchParams({
       code,
-      client_id: process.env.GOOGLE_CLIENT_ID || "",
-      client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+      client_id: (process.env.GOOGLE_CLIENT_ID || "").trim(),
+      client_secret: (process.env.GOOGLE_CLIENT_SECRET || "").trim(),
       redirect_uri: redirectUri,
       grant_type: "authorization_code",
-    }),
-    redirect: "error",
-  });
-  if (!tokenRes.ok) return c.json({ error: `Google token exchange failed (HTTP ${tokenRes.status})` }, 400);
+    }).toString();
 
-  const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
-  if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: formBody,
+      redirect: "error",
+    });
+    if (!tokenRes.ok) {
+      const errBody = await tokenRes.text().catch(() => "");
+      return c.json(
+        { error: `Google token exchange failed (HTTP ${tokenRes.status})`, detail: errBody.slice(0, 300), redirectUri },
+        400
+      );
+    }
 
-  // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
-  let targetUserId = row.user_id;
-  const now = new Date().toISOString();
-  const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-    headers: { Authorization: `Bearer ${tok.access_token}` },
-    redirect: "error",
-  }).catch(() => null);
-  if (userInfoRes?.ok) {
-    const info = (await userInfoRes.json()) as { sub?: string; email?: string; name?: string };
-    if (info.sub && info.email) {
-      targetUserId = `usr-g-${sha256(info.sub).slice(0, 12)}`;
+    const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+    if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
+
+    // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
+    let targetUserId = row.user_id;
+    const now = new Date().toISOString();
+    const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${tok.access_token}` },
+      redirect: "error",
+    }).catch(() => null);
+    if (userInfoRes?.ok) {
+      const info = (await userInfoRes.json()) as { sub?: string; email?: string; name?: string };
+      if (info.sub && info.email) {
+        const existingByEmail = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?")
+          .bind(info.email)
+          .first<{ id: string }>();
+        targetUserId = existingByEmail?.id ?? `usr-g-${sha256(info.sub).slice(0, 12)}`;
+        await c.env.DB.prepare(
+          `INSERT INTO users (id, email, name, is_sandbox, created_at) VALUES (?, ?, ?, 0, ?)
+           ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name`
+        )
+          .bind(targetUserId, info.email, info.name || info.email, now)
+          .run();
+      }
+    }
+
+    const encAccess = encryptSecret(tok.access_token);
+    const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
+
+    for (const [provider, scopes] of [
+      ["google_gmail", "gmail.readonly"],
+      ["google_calendar", "calendar.events"],
+      ["google_search_console", "webmasters.readonly"],
+    ]) {
       await c.env.DB.prepare(
-        `INSERT INTO users (id, email, name, is_sandbox, created_at) VALUES (?, ?, ?, 0, ?)
-         ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name`
+        `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, encrypted_refresh_token, scopes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token, encrypted_refresh_token = COALESCE(excluded.encrypted_refresh_token, encrypted_refresh_token)`
       )
-        .bind(targetUserId, info.email, info.name || info.email, now)
+        .bind(`oc-${randomBytes(4).toString("hex")}`, targetUserId, provider, encAccess, encRefresh, scopes, now)
         .run();
     }
+
+    const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+    c.header("Set-Cookie", buildSetSessionCookie(targetUserId, isHttps));
+    return c.redirect("/?connected=google");
+  } catch (err) {
+    return c.json({ error: `OAuth callback error: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
-
-  const encAccess = encryptSecret(tok.access_token);
-  const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
-
-  for (const [provider, scopes] of [
-    ["google_gmail", "gmail.readonly"],
-    ["google_calendar", "calendar.events"],
-    ["google_search_console", "webmasters.readonly"],
-  ]) {
-    await c.env.DB.prepare(
-      `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, encrypted_refresh_token, scopes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token, encrypted_refresh_token = COALESCE(excluded.encrypted_refresh_token, encrypted_refresh_token)`
-    )
-      .bind(`oc-${randomBytes(4).toString("hex")}`, targetUserId, provider, encAccess, encRefresh, scopes, now)
-      .run();
-  }
-
-  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
-  c.header("Set-Cookie", buildSetSessionCookie(targetUserId, isHttps));
-  return c.redirect("/?connected=google");
 });
 
 app.get("/api/events", async (c) => {

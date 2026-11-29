@@ -455,22 +455,8 @@ export default function App() {
     }
   };
 
-  const handleGoogleConnect = async () => {
-    try {
-      const res = await fetch("/auth/google", { redirect: "manual" });
-      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-        window.location.href = "/auth/google";
-        return;
-      }
-      const data = (await res.json().catch(() => ({}))) as { message?: string };
-      setTab("chat");
-      pushMsg({
-        role: "annie",
-        text: data.message || "Google OAuth is not configured on this server yet.",
-      });
-    } catch (err) {
-      pushMsg({ role: "annie", text: `Google connect error: ${err instanceof Error ? err.message : String(err)}` });
-    }
+  const handleGoogleConnect = () => {
+    window.location.href = "/auth/google";
   };
 
   const handleTick = async () => {
