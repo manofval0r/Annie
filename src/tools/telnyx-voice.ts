@@ -68,7 +68,7 @@ export async function triggerVoiceReminder(
         client_state: Buffer.from(input.message.slice(0, 200), "utf8").toString("base64"),
       }),
       signal: combinedSignal,
-      redirect: "error",
+      redirect: "manual",
     });
 
     if (!res.ok) {

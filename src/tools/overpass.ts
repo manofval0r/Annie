@@ -82,7 +82,7 @@ export async function findNearbyPlaces(
       },
       body: `data=${encodeURIComponent(query)}`,
       signal: combined,
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) {
       return {

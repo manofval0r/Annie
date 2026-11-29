@@ -16,7 +16,7 @@ export async function lookupWikipedia(topic: string, signal?: AbortSignal): Prom
     const res = await fetch(url, {
       headers: { "User-Agent": "Annie-Agentware-2026/1.0" },
       signal: combineSignal(signal),
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) return `Could not find a Wikipedia summary for "${topic}".`;
     const data = (await res.json()) as { title?: string; extract?: string };
@@ -42,7 +42,7 @@ export async function lookupGroceryProduct(query: string, signal?: AbortSignal):
     const res = await fetch(url, {
       headers: { "User-Agent": "Annie-Agentware-2026/1.0" },
       signal: combineSignal(signal),
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) return `OpenFoodFacts returned HTTP ${res.status} for "${clean}".`;
     const data = (await res.json()) as {
@@ -56,7 +56,7 @@ export async function lookupGroceryProduct(query: string, signal?: AbortSignal):
       ? `Nutri-Score ${p.nutriscore_grade.toUpperCase()}`
       : "Nutri-Score N/A";
     const allergens = p.allergens ? `Allergens: ${sanitiseExternalData(p.allergens).clean.slice(0, 80)}` : "No allergens listed";
-    return `${name} — ${validGrade}. ${allergens}.`;
+    return `${name} â€” ${validGrade}. ${allergens}.`;
   } catch (err) {
     if (signal?.aborted) throw err;
     return `Grocery lookup timed out for "${clean}".`;
@@ -70,7 +70,7 @@ export async function fetchFxRate(from: string, to: string, signal?: AbortSignal
   const url = `https://api.frankfurter.app/latest?from=${f}&to=${t}`;
   if (!isUrlAllowed(url).allowed) return null;
   try {
-    const res = await fetch(url, { signal: combineSignal(signal), redirect: "error" });
+    const res = await fetch(url, { signal: combineSignal(signal), redirect: "manual" });
     if (!res.ok) return null;
     const data = (await res.json()) as { rates?: Record<string, number> };
     return typeof data.rates?.[t] === "number" ? data.rates[t] : null;

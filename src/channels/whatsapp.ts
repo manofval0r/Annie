@@ -71,7 +71,7 @@ export const whatsappAdapter: ChannelAdapter = {
         text: { body: text },
       }),
       signal: AbortSignal.timeout(8_000),
-      redirect: "error",
+      redirect: "manual",
     });
   },
 };

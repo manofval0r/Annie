@@ -21,7 +21,7 @@ async function fetchYearHolidays(cc: string, year: number, signal?: AbortSignal)
   const t = AbortSignal.timeout(5_000);
   const combined = signal ? AbortSignal.any([signal, t]) : t;
   try {
-    const res = await fetch(url, { signal: combined, redirect: "error" });
+    const res = await fetch(url, { signal: combined, redirect: "manual" });
     if (!res.ok || res.status === 204) return [];
     const rows = (await res.json()) as unknown;
     if (!Array.isArray(rows)) return [];
