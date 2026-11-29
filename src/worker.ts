@@ -1045,6 +1045,51 @@ app.post("/webhooks/telegram", async (c) => {
   return c.json(result);
 });
 
+app.get("/webhooks/whatsapp", (c) => {
+  const mode = c.req.query("hub.mode");
+  const token = c.req.query("hub.verify_token") || "";
+  const challenge = c.req.query("hub.challenge") || "";
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN || "";
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (mode === "subscribe" && expected && a.length === b.length && timingSafeEqual(a, b)) {
+    return c.text(challenge, 200);
+  }
+  return c.text("Forbidden", 403);
+});
+
+app.post("/webhooks/whatsapp", async (c) => {
+  const rawBody = await c.req.text();
+  if (!whatsappAdapter.verifySignature || !(await whatsappAdapter.verifySignature(c.req.raw.headers, rawBody))) {
+    return c.json({ error: "Invalid WhatsApp signature" }, 401);
+  }
+  let msg;
+  try {
+    msg = await whatsappAdapter.normalize(JSON.parse(rawBody));
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+  const result = await runD1Pipeline(c.env.DB, msg);
+  await whatsappAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  return c.json(result);
+});
+
+app.post("/webhooks/bluebubbles", async (c) => {
+  const rawBody = await c.req.text();
+  if (!bluebubblesAdapter.verifySignature || !(await bluebubblesAdapter.verifySignature(c.req.raw.headers, rawBody))) {
+    return c.json({ error: "Invalid BlueBubbles secret" }, 401);
+  }
+  let msg;
+  try {
+    msg = await bluebubblesAdapter.normalize(JSON.parse(rawBody));
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+  const result = await runD1Pipeline(c.env.DB, msg);
+  await bluebubblesAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  return c.json(result);
+});
+
 app.post("/mcp", async (c) => {
   const expected = (process.env.ANNIE_MCP_TOKEN || "").trim();
   const auth = c.req.header("authorization") || "";
