@@ -4,7 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { enableJudgeSandbox, listOAuthConnections, resolveChannelUserId } from "./auth/vault.js";
+import { enableJudgeSandbox, generateLinkCode, listOAuthConnections, resolveChannelUserId } from "./auth/vault.js";
 import { buildGoogleOAuthUrl, completeGoogleOAuthCallback } from "./tools/google.js";
 import { subscribeAuditEvents, verifyHashChain, type StoredAuditEvent } from "./core/audit.js";
 import { tickHeartbeat, type HeartbeatDeps } from "./core/heartbeat.js";
@@ -226,6 +226,14 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
     const data = enableJudgeSandbox(db, body.senderId || "web-sandbox");
     return c.json(data);
+  });
+
+  app.post("/api/link-code", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
+    const senderId = body.senderId || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const linkCode = generateLinkCode(db, userId);
+    return c.json({ userId, linkCode });
   });
 
   app.get("/api/reminders", (c) => {
