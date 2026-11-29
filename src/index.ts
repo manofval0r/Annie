@@ -51,7 +51,7 @@ async function startTelegramPolling() {
     try {
       const pollUrl = `https://api.telegram.org/bot${token}/getUpdates?timeout=25&offset=${offset}`;
       if (!isUrlAllowed(pollUrl).allowed) break;
-      const res = await fetch(pollUrl, { signal: AbortSignal.timeout(30_000), redirect: "error" });
+      const res = await fetch(pollUrl, { signal: AbortSignal.timeout(30_000), redirect: "manual" });
       if (!res.ok) {
         console.warn(`Telegram polling HTTP ${res.status}`);
         if (res.status === 401 || res.status === 409) break;

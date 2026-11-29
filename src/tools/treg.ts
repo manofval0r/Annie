@@ -63,7 +63,7 @@ export async function queryProAnalytics(
       },
       body: JSON.stringify({ query }),
       signal: combinedSignal,
-      redirect: "error",
+      redirect: "manual",
     });
 
     if (!res.ok) {

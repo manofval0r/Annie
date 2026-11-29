@@ -30,7 +30,7 @@ export async function fetchGmailInbox(
     return {
       mode: "sandbox",
       summary:
-        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread — (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
+        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread â€” (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
     };
   }
 
@@ -42,7 +42,7 @@ export async function fetchGmailInbox(
     const listRes = await fetch(listUrl, {
       headers: { Authorization: `Bearer ${token}` },
       signal: combined,
-      redirect: "error",
+      redirect: "manual",
     });
     if (!listRes.ok) {
       return { mode: "sandbox", summary: `Gmail returned HTTP ${listRes.status}. Reconnect Google in Accounts.` };
@@ -61,7 +61,7 @@ export async function fetchGmailInbox(
         const mRes = await fetch(msgUrl, {
           headers: { Authorization: `Bearer ${token}` },
           signal: combined,
-          redirect: "error",
+          redirect: "manual",
         });
         if (!mRes.ok) return null;
         const mData = (await mRes.json()) as {
@@ -119,7 +119,7 @@ export async function createGoogleCalendarEvent(
         end: { dateTime: endIso },
       }),
       signal: combineSignal(signal),
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) return { created: false };
     const data = (await res.json()) as { htmlLink?: string };
@@ -200,7 +200,7 @@ export async function completeGoogleOAuthCallback(
       grant_type: "authorization_code",
     }),
     signal: AbortSignal.timeout(8_000),
-    redirect: "error",
+    redirect: "manual",
   });
   if (!res.ok) return { ok: false, error: `Google token exchange failed (HTTP ${res.status})` };
 

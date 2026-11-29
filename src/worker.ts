@@ -218,7 +218,7 @@ async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: st
       client_secret: process.env.GOOGLE_CLIENT_SECRET,
       grant_type: "refresh_token",
     }),
-    redirect: "error",
+    redirect: "manual",
   });
   if (!res.ok) return null;
   const data = (await res.json()) as { access_token?: string };
@@ -346,7 +346,7 @@ async function runD1Pipeline(
     type: "parse",
     summary: `Parsed intent '${parsed.intent}' (confidence ${parsed.confidence}${
       parsed.meta
-        ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
+        ? ` Â· ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
         : ""
     })`,
     payload: parsed,
@@ -533,7 +533,7 @@ async function runD1Pipeline(
       fetchOpenMeteoWeather(38.7223, -9.1393),
       fetchUpcomingHolidays("PT", now),
     ]);
-    const wText = weather ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).` : "Weather unavailable.";
+    const wText = weather ? `Weather: ${weather.tempC}Â°C, ${weather.rainProbability}% rain (${weather.summary}).` : "Weather unavailable.";
     const rText = rems.results.length ? `Upcoming (${rems.results.length}): ${rems.results.map((r) => `${r.title} (${r.eventAt})`).join("; ")}.` : "No scheduled reminders in the next 48h.";
     const hText = holidays[0] ? ` Holiday: ${holidays[0].name} on ${holidays[0].date}.` : "";
     return finish(parsed.intent, "completed", `${wText} ${rText}${hText} Run ${runId}.`);
@@ -545,17 +545,17 @@ async function runD1Pipeline(
       return finish(parsed.intent, "completed", "Gmail is not connected yet. Click Connect Google or Enable Sandbox in Integrations.");
     }
     if (token.startsWith("sandbox-") || token.startsWith("sandbox_")) {
-      return finish(parsed.intent, "completed", `Gmail (Sandbox): 2 unread — "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update". Run ${runId}.`);
+      return finish(parsed.intent, "completed", `Gmail (Sandbox): 2 unread â€” "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update". Run ${runId}.`);
     }
     const listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=3";
     let listRes = isUrlAllowed(listUrl).allowed
-      ? await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" })
+      ? await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" })
       : null;
     if (listRes?.status === 401) {
       const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail");
       if (refreshed) {
         token = refreshed;
-        listRes = await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+        listRes = await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" });
       }
     }
     if (listRes?.ok) {
@@ -567,7 +567,7 @@ async function runD1Pipeline(
           ids.map(async (id) => {
             const mRes = await fetch(
               `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`,
-              { headers: { Authorization: `Bearer ${token}` }, redirect: "error" }
+              { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }
             );
             if (!mRes.ok) return null;
             const m = (await mRes.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
@@ -588,7 +588,7 @@ async function runD1Pipeline(
       if (gscToken && !gscToken.startsWith("sandbox")) {
         let sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
           headers: { Authorization: `Bearer ${gscToken}` },
-          redirect: "error",
+          redirect: "manual",
         });
         if (sitesRes.status === 401) {
           const refreshed = await refreshGoogleTokenD1(db, userId, "google_search_console");
@@ -596,7 +596,7 @@ async function runD1Pipeline(
             gscToken = refreshed;
             sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
               headers: { Authorization: `Bearer ${gscToken}` },
-              redirect: "error",
+              redirect: "manual",
             });
           }
         }
@@ -604,7 +604,7 @@ async function runD1Pipeline(
           const data = (await sitesRes.json()) as { siteEntry?: Array<{ siteUrl?: string; permissionLevel?: string }> };
           const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter(Boolean).slice(0, 3);
           const msgText = sites.length
-            ? `Search Console (Live): connected sites — ${sites.join(", ")}.`
+            ? `Search Console (Live): connected sites â€” ${sites.join(", ")}.`
             : "Search Console (Live): no verified sites found on this Google account yet.";
           return finish(parsed.intent, "completed", `${msgText} Run ${runId}.`);
         }
@@ -644,7 +644,7 @@ async function runD1Pipeline(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "AnnieAgent/1.0" },
       body: `data=${encodeURIComponent(q)}`,
-      redirect: "error",
+      redirect: "manual",
     }).catch(() => null);
     if (res?.ok) {
       const data = (await res.json()) as { elements?: Array<{ lat?: number; lon?: number; center?: { lat?: number; lon?: number }; tags?: { name?: string } }> };
@@ -680,7 +680,7 @@ async function runD1Pipeline(
     if (isUrlAllowed(url).allowed) {
       const headers: Record<string, string> = { "User-Agent": "AnnieAgent/1.0", Accept: "application/vnd.github+json" };
       if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-      const res = await fetch(url, { headers, redirect: "error" });
+      const res = await fetch(url, { headers, redirect: "manual" });
       if (res.ok) {
         const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number };
         return finish(parsed.intent, "completed", `GitHub ${d.full_name}: ${d.open_issues_count ?? 0} open issues/PRs, ${d.stargazers_count ?? 0} stars. Run ${runId}.`);
@@ -739,7 +739,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     ]);
 
     const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
-    const weatherText = weather ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
+    const weatherText = weather ? `Weather: ${weather.tempC}Â°C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
     const body = `${rem.title} starts soon (${rem.event_at}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
     const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
@@ -997,7 +997,7 @@ app.get("/auth/google/callback", async (c) => {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: formBody,
-      redirect: "error",
+      redirect: "manual",
     });
     if (!tokenRes.ok) {
       const errBody = await tokenRes.text().catch(() => "");
@@ -1015,7 +1015,7 @@ app.get("/auth/google/callback", async (c) => {
     const now = new Date().toISOString();
     const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${tok.access_token}` },
-      redirect: "error",
+      redirect: "manual",
     }).catch(() => null);
     if (userInfoRes?.ok) {
       const info = (await userInfoRes.json()) as { sub?: string; email?: string; name?: string };

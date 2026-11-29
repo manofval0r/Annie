@@ -70,7 +70,7 @@ export const telegramAdapter: ChannelAdapter = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8_000),
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) console.warn(`Telegram sendReply returned HTTP ${res.status}`);
   },

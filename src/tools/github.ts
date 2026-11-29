@@ -54,7 +54,7 @@ export async function queryGitHub(
   const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
   try {
-    const res = await fetch(url, { headers, signal: combined, redirect: "error" });
+    const res = await fetch(url, { headers, signal: combined, redirect: "manual" });
     if (!res.ok) {
       return {
         mode: "sandbox",

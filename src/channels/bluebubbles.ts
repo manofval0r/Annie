@@ -92,7 +92,7 @@ export const bluebubblesAdapter: ChannelAdapter = {
           method: "apple-script",
         }),
         signal: AbortSignal.timeout(8_000),
-        redirect: "error",
+        redirect: "manual",
       });
       if (!res.ok) console.warn(`BlueBubbles sendReply returned HTTP ${res.status}`);
     } catch (err) {

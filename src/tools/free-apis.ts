@@ -13,7 +13,7 @@ function isValidCoord(lat: number, lon: number): boolean {
 
 /**
  * Fetches walking ETA from public keyless OSRM demo server.
- * Enforces coordinate bounds, SSRF allow-list, 8s timeout, and redirect: "error".
+ * Enforces coordinate bounds, SSRF allow-list, 8s timeout, and redirect: "manual".
  */
 export async function fetchOsrmRouteEta(
   from: { lat: number; lon: number },
@@ -27,7 +27,7 @@ export async function fetchOsrmRouteEta(
 
   const mapsUrl = `https://www.openstreetmap.org/directions?from=${from.lat},${from.lon}&to=${to.lat},${to.lon}`;
   try {
-    const res = await fetch(url, { signal: combineSignal(signal), redirect: "error" });
+    const res = await fetch(url, { signal: combineSignal(signal), redirect: "manual" });
     if (!res.ok) return null;
     const data = (await res.json()) as {
       routes?: Array<{ duration?: number; distance?: number }>;
@@ -62,7 +62,7 @@ export async function fetchOpenMeteoWeather(
 
   try {
     const [res, aq] = await Promise.all([
-      fetch(url, { signal: combineSignal(signal), redirect: "error" }),
+      fetch(url, { signal: combineSignal(signal), redirect: "manual" }),
       fetchOpenMeteoAirQuality(lat, lon, signal),
     ]);
     if (!res.ok) return null;
@@ -106,14 +106,14 @@ export async function fetchOpenMeteoAirQuality(
   if (!check.allowed) throw new Error(`SSRF blocked Open-Meteo AQ: ${check.reason}`);
 
   try {
-    const res = await fetch(url, { signal: combineSignal(signal, 5_000), redirect: "error" });
+    const res = await fetch(url, { signal: combineSignal(signal, 5_000), redirect: "manual" });
     if (!res.ok) return null;
     const data = (await res.json()) as { current?: { uv_index?: number; european_aqi?: number } };
     const uv = Number(data.current?.uv_index ?? 0);
     const aqi = Number(data.current?.european_aqi ?? 0);
     if (!Number.isFinite(uv) || !Number.isFinite(aqi)) return null;
     const notes: string[] = [];
-    if (uv >= 6) notes.push(`High UV (${uv.toFixed(0)}) — bring sunglasses`);
+    if (uv >= 6) notes.push(`High UV (${uv.toFixed(0)}) â€” bring sunglasses`);
     if (aqi >= 60) notes.push(`Elevated AQI (${Math.round(aqi)})`);
     return { uvIndex: Number(uv.toFixed(1)), euAqi: Math.round(aqi), advisory: notes.join("; ") };
   } catch (err) {
@@ -165,7 +165,7 @@ export async function sendNtfyAlert(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: combineSignal(signal),
-      redirect: "error",
+      redirect: "manual",
     });
     return res.ok;
   } catch (err) {

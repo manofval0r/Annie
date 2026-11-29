@@ -113,7 +113,7 @@ export async function fetchRssSummary(
     const res = await fetch(parsed.toString(), {
       headers: { "User-Agent": "AnnieAgent/1.0 (+https://github.com/manofval0r/Annie)" },
       signal: combined,
-      redirect: "error",
+      redirect: "manual",
     });
     if (!res.ok) {
       return { summary: `Could not read feed (HTTP ${res.status}).`, items: [] };
