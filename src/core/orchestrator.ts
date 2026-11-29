@@ -159,7 +159,9 @@ export async function runPipeline(
         runId,
         actor: "system",
         type: "parse",
-        summary: `Parsed intent '${parsed.intent}' (confidence ${parsed.confidence})`,
+        summary: `Parsed intent '${parsed.intent}' (confidence ${parsed.confidence}${
+          parsed.meta ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}` : ""
+        })`,
         payload: parsed,
       },
       opts.traceDir

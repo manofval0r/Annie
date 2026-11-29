@@ -40,6 +40,12 @@ export interface ParsedIntent {
   missingFields?: string[];
   clarifyingQuestion?: string;
   params: Record<string, unknown>;
+  meta?: {
+    provider: "groq" | "gemini" | "ollama" | "deterministic";
+    model: string;
+    latencyMs: number;
+    failover?: boolean;
+  };
 }
 
 export type ToolRisk = "read" | "reversible" | "irreversible";
