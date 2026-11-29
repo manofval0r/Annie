@@ -44,11 +44,13 @@ import { SpotlightCard } from "./components/SpotlightCard";
 type TabKey = "chat" | "integrations" | "reminders" | "monitor";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
 type MonitorFilter = "all" | "quarantined" | "policy" | "tools";
+type ChatGroupKey = "All" | "Calendar" | "Gmail" | "Briefs" | "News" | "General";
 
 interface ChatMessage {
   id: string;
   role: "user" | "annie" | "proactive";
   text: string;
+  channel?: string;
   ts: string;
   runId?: string;
   reminderId?: string;
@@ -56,6 +58,70 @@ interface ChatMessage {
   uiCard?: UiCard;
   usedTools?: string[];
 }
+
+function classifyChatGroup(prompt: string, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
+  const tools = (reply?.usedTools ?? []).join(" ").toLowerCase();
+  const card = reply?.uiCard?.type;
+  const p = prompt.toLowerCase();
+  if (card === "calendar" || reply?.reminderId || tools.includes("calendar") || /\b(calendar|remind|schedule|event)\b/.test(p)) {
+    return "Calendar";
+  }
+  if (card === "emails" || tools.includes("gmail") || /\b(gmail|email|inbox|mail)\b/.test(p)) {
+    return "Gmail";
+  }
+  if (card === "briefing" || tools.includes("weather") || /\b(brief|weather|holiday)\b/.test(p)) {
+    return "Briefs";
+  }
+  if (card === "news_prefs" || tools.includes("news") || tools.includes("rss") || /\b(news|headline|rss|feed)\b/.test(p)) {
+    return "News";
+  }
+  return "General";
+}
+
+function isQuickFillerTurn(prompt: string, reply?: ChatMessage): boolean {
+  if (reply?.uiCard || reply?.reminderId) return false;
+  const trimmed = prompt.trim();
+  return trimmed.length <= 24 && /^(hi|hey|hello|sup|yo|thanks|thank you|ok|okay|cool|nice|we all good\??|good morning|good evening)\b/i.test(trimmed);
+}
+
+function inferWorkingStatus(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Fetching news from feeds...";
+  if (/\b(gmail|email|inbox|mail)\b/.test(lower)) return "Searching your Gmail...";
+  if (/\b(calendar|remind|schedule|event|meeting|due)\b/.test(lower)) return "Checking Google Calendar...";
+  if (/\b(brief|weather|today)\b/.test(lower)) return "Building your daily brief...";
+  if (/\b(pharmacy|cafe|nearby|near|place|restaurant)\b/.test(lower)) return "Searching nearby places...";
+  if (/\b(github|pr|pull request|repo)\b/.test(lower)) return "Querying GitHub...";
+  if (/\b(search console|analytics|traffic)\b/.test(lower)) return "Pulling Search Console stats...";
+  return "Thinking...";
+}
+
+const BUILTIN_TOOLS: Array<{ key: string; name: string; desc: string; prompt: string }> = [
+  { key: "weather", name: "Weather & Air Quality", desc: "Live Open-Meteo forecasts, rain chance, and UV alerts", prompt: "Brief me for today" },
+  { key: "news", name: "Personalized News Feeds", desc: "Tech, Nigerian Politics, Economy, and World RSS saved to memory", prompt: "Any interesting news?" },
+  { key: "places", name: "Nearby Places & Routes", desc: "OpenStreetMap Overpass places plus OSRM live ETA directions", prompt: "Find a pharmacy near school" },
+  { key: "holidays", name: "Public Holidays", desc: "Upcoming national holidays factored into your daily briefs", prompt: "Brief me for today" },
+  { key: "knowledge", name: "Wikipedia & Groceries", desc: "Fast factual lookups and OpenFoodFacts nutrition checks", prompt: "Look up Lisbon" },
+  { key: "github_pub", name: "GitHub Public Repos", desc: "Check open issues, PRs, and stars with zero setup", prompt: "Check open pull requests on manofval0r/Annie" },
+];
+
+const INTEGRATION_SPOTLIGHTS = [
+  {
+    eyebrow: "Welcome to the Integration Family",
+    title: "Connect Google once, use it everywhere",
+    desc: "Gmail, Google Calendar, and Search Console share one encrypted vault across Web, Telegram, WhatsApp, and iMessage.",
+  },
+  {
+    eyebrow: "One-Tap Phone Pairing",
+    title: "Take Annie into Telegram and WhatsApp",
+    desc: "Tap Pair Phone to open @nianniebot with a single-use deep link. Every message syncs back to your web timeline.",
+  },
+  {
+    eyebrow: "Built-In Zero-Setup Tools",
+    title: "Weather, curated news, routes, and memory work out of the box",
+    desc: "Ask for your daily brief, local places, or personalized news beats with zero API keys required.",
+  },
+];
 
 interface TraceEvent {
   runId: string;
@@ -264,9 +330,14 @@ export default function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [workingStatus, setWorkingStatus] = useState<string>("Thinking...");
   const [composerDraft, setComposerDraft] = useState<string>("");
   const [activeTools, setActiveTools] = useState<string[]>([]);
   const [toolIndex, setToolIndex] = useState(0);
+  const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
+  const [foldFillers, setFoldFillers] = useState(true);
+  const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
+  const [spotlightIdx, setSpotlightIdx] = useState(0);
   const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
     null
   );
@@ -449,9 +520,11 @@ export default function App() {
   }, [messages.length, busy, tab]);
 
   const handleSend = async (text: string) => {
-    pushMsg({ role: "user", text });
+    pushMsg({ role: "user", text, channel: "web" });
     setBusy(true);
-    setActiveTools(["Annie Brain"]);
+    const statusText = inferWorkingStatus(text);
+    setWorkingStatus(statusText);
+    setActiveTools([statusText.replace(/\.\.\.$/, "")]);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     try {
       const data = await postJson<{
@@ -469,6 +542,7 @@ export default function App() {
       pushMsg({
         role: "annie",
         text: data.reply || "Done.",
+        channel: "web",
         runId: data.runId,
         reminderId: data.reminderId,
         uiCard: data.uiCard,
@@ -712,22 +786,105 @@ export default function App() {
     return prompts.slice(0, 4);
   }, [connectedKeys]);
 
-  const chatTurns = useMemo<ChatTurnAnchor[]>(() => {
-    const turns: ChatTurnAnchor[] = [];
+  // Pair messages into logical turns with pre-computed topic groups & filler flags (upstream of render)
+  const structuredTurns = useMemo(() => {
+    const turns: Array<{
+      id: string;
+      user: ChatMessage;
+      reply?: ChatMessage;
+      group: Exclude<ChatGroupKey, "All">;
+      filler: boolean;
+      channel: string;
+    }> = [];
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (m.role === "user") {
-        const next = messages[i + 1];
+        const next = messages[i + 1] && messages[i + 1].role !== "user" ? messages[i + 1] : undefined;
+        const group = classifyChatGroup(m.text, next);
         turns.push({
           id: m.id,
-          prompt: m.text,
-          replyPreview: next && next.role !== "user" ? next.text : "",
-          timestamp: formatClock(m.ts),
+          user: m,
+          reply: next,
+          group,
+          filler: isQuickFillerTurn(m.text, next),
+          channel: m.channel || next?.channel || "web",
+        });
+        if (next) i++;
+      } else {
+        // Standalone proactive / system message
+        turns.push({
+          id: m.id,
+          user: { id: `sys-${m.id}`, role: "user", text: "", ts: m.ts, channel: m.channel || "web" },
+          reply: m,
+          group: classifyChatGroup("", m),
+          filler: false,
+          channel: m.channel || "web",
         });
       }
     }
     return turns;
   }, [messages]);
+
+  const visibleTurns = useMemo(() => {
+    if (chatGroupFilter === "All") return structuredTurns;
+    return structuredTurns.filter((t) => t.group === chatGroupFilter);
+  }, [structuredTurns, chatGroupFilter]);
+
+  const groupCounts = useMemo(() => {
+    const counts: Record<ChatGroupKey, number> = {
+      All: structuredTurns.length,
+      Calendar: 0,
+      Gmail: 0,
+      Briefs: 0,
+      News: 0,
+      General: 0,
+    };
+    for (const t of structuredTurns) counts[t.group]++;
+    return counts;
+  }, [structuredTurns]);
+
+  const handleExportChatJson = () => {
+    const payload = {
+      version: "1.0.0",
+      exported_at: new Date().toISOString(),
+      user: me ? { id: me.userId, name: me.name, email: me.email } : { id: "guest" },
+      groups: (["Calendar", "Gmail", "Briefs", "News", "General"] as const).map((g) => ({
+        group: g,
+        count: groupCounts[g],
+        turns: structuredTurns
+          .filter((t) => t.group === g)
+          .map((t) => ({
+            id: t.id,
+            channel: t.channel,
+            timestamp: t.user.ts,
+            prompt: t.user.text,
+            reply: t.reply?.text ?? "",
+            used_tools: t.reply?.usedTools ?? [],
+          })),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `annie-chat-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const chatTurns = useMemo<ChatTurnAnchor[]>(() => {
+    return visibleTurns
+      .filter((t) => Boolean(t.user.text))
+      .map((t) => ({
+        id: t.id,
+        prompt: t.user.text,
+        replyPreview: t.reply?.text ?? "",
+        timestamp: formatClock(t.user.ts),
+        group: t.group,
+        channel: t.channel,
+        isMajor: !t.filler && (Boolean(t.reply?.uiCard) || Boolean(t.reply?.reminderId) || t.group !== "General"),
+      }));
+  }, [visibleTurns]);
 
   const handleJumpToTurn = (id: string) => {
     setActiveTurnId(id);
@@ -896,39 +1053,45 @@ export default function App() {
         </header>
 
         <main ref={mainRef} className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
-          {/* Top-right live API / Integration switcher pill (Chat view only) */}
+          {/* Reactive rectangular top-right API / Integration badge (Chat view only) */}
           <AnimatePresence>
             {tab === "chat" && (busy || activeTools.length > 0) && (
               <motion.div
-                key="api-pill"
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
+                key="api-badge"
+                initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                transition={{ duration: 0.18, ease: [0.05, 0.7, 0.1, 1] }}
                 className="pointer-events-none fixed right-5 top-4 z-30 hidden sm:flex"
               >
-                <div className="flex items-center gap-2.5 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20]/90 px-3.5 py-2 shadow-xl backdrop-blur-md">
+                <div
+                  className={`flex items-center gap-3 rounded-xl border bg-[#14161B]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
+                    busy ? "border-[#F4F6F8]/45" : "border-[#A8B0B8]/25"
+                  }`}
+                >
                   <span
-                    className={`h-2 w-2 rounded-full ${
-                      busy ? "animate-pulse bg-[#F4F6F8]" : "bg-[#D6DCE2]"
+                    className={`h-4 w-1 rounded-full transition-colors ${
+                      busy ? "animate-pulse bg-[#F4F6F8]" : "bg-[#A8B0B8]/65"
                     }`}
                   />
-                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                    {busy ? "Using" : "Active"}
-                  </span>
-                  <div className="relative h-4 min-w-[108px] overflow-hidden">
-                    <AnimatePresence mode="wait">
-                      <motion.span
-                        key={busy ? "working" : activeTools[toolIndex] || "Annie"}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.22, ease: [0.05, 0.7, 0.1, 1] }}
-                        className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
-                      >
-                        {busy ? activeTools[0] || "Annie Brain" : activeTools[toolIndex]}
-                      </motion.span>
-                    </AnimatePresence>
+                  <div className="min-w-[124px]">
+                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
+                      {busy ? "Running" : "Active Tool"}
+                    </div>
+                    <div className="relative h-4 overflow-hidden">
+                      <AnimatePresence mode="wait">
+                        <motion.span
+                          key={busy ? workingStatus : activeTools[toolIndex] || "Annie"}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -8 }}
+                          transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
+                          className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
+                        >
+                          {busy ? workingStatus : activeTools[toolIndex]}
+                        </motion.span>
+                      </AnimatePresence>
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -943,11 +1106,13 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-8 pt-8 sm:pr-12"
+                className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pb-8 pt-6 sm:pr-14"
               >
                 {messages.length === 0 ? (
                   <div className="my-auto flex flex-col items-center pb-28 text-center">
-                    <AnnieMascot size={84} state={busy ? "thinking" : "idle"} className="mb-4" />
+                    <motion.div layoutId="annie-mascot-hero" className="mb-4">
+                      <AnnieMascot size={84} state={busy ? "thinking" : "idle"} />
+                    </motion.div>
                     <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
                       What should I handle?
                     </h1>
@@ -955,7 +1120,7 @@ export default function App() {
                       Ask once. I schedule your calendar, check weather and routes before you leave,
                       triage bills, remember notes, and pull updates from your connected accounts.
                     </p>
-                    <div className="mt-7 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="mt-7 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {suggestedPrompts.map((prompt) => (
                         <SpotlightCard key={prompt} className="p-0">
                           <button
@@ -970,112 +1135,180 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-3.5">
-                    {messages.map((m) => (
-                      <motion.div
-                        key={m.id}
-                        ref={(el) => {
-                          if (m.role === "user") msgRefs.current[m.id] = el;
-                        }}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18 }}
-                        className={
-                          m.role === "user"
-                            ? "ml-auto max-w-[84%] rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-3 text-[15px] font-semibold leading-relaxed text-[#0D0E11]"
-                            : "max-w-[88%]"
-                        }
-                      >
-                        {m.role === "user" ? (
-                          m.text
-                        ) : (
-                          <SpotlightCard
-                            className={`px-4 py-3.5 text-[15px] leading-relaxed text-[#F4F6F8] ${
-                              m.role === "proactive" ? "border-[#D6DCE2]/40" : ""
-                            }`}
-                          >
-                            <MarkdownText content={m.text} />
-                            {m.uiCard && (
-                              <ChatInlineCard
-                                card={m.uiCard}
-                                onAskDraft={handleAskInChat}
-                                onSendPrompt={(p) => void handleSend(p)}
-                              />
-                            )}
-                            {(m.reminderId || m.mapsUrl) && (
-                              <div className="mt-3 flex flex-wrap gap-2">
-                                {m.reminderId &&
-                                  (googleCalendarConnected ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTab("reminders")}
-                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                    >
-                                      <Check className="h-4 w-4" />
-                                      Synced to Calendar
-                                    </button>
-                                  ) : (
-                                    <a
-                                      href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
-                                      download
-                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                    >
-                                      <Download className="h-4 w-4" />
-                                      Calendar File
-                                    </a>
-                                  ))}
-                                {m.mapsUrl && (
-                                  <>
-                                    <a
-                                      href={m.mapsUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                    >
-                                      <ExternalLink className="h-4 w-4" />
-                                      Open Directions
-                                    </a>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleSpeak(m.text)}
-                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                    >
-                                      <Volume2 className="h-4 w-4" />
-                                      Speak Alert
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </SpotlightCard>
-                        )}
-                      </motion.div>
-                    ))}
-                    <AnimatePresence>
-                      {busy && (
-                        <motion.div
-                          key="thinking-bubble"
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.18 }}
-                          className="max-w-[75%]"
+                  <div className="flex flex-col gap-5">
+                    {/* Forever-Chat Group Filter Bar + Filler Fold + JSON Export */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 pb-3">
+                      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Chat topic groups">
+                        {(["All", "Calendar", "Gmail", "Briefs", "News"] as ChatGroupKey[]).map((g) => {
+                          const count = groupCounts[g];
+                          if (g !== "All" && count === 0) return null;
+                          const active = chatGroupFilter === g;
+                          return (
+                            <button
+                              key={g}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setChatGroupFilter(g)}
+                              className={`min-h-[32px] rounded-lg px-3 text-[12px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+                                active
+                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
+                                  : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                              }`}
+                            >
+                              {g}
+                              {count > 0 && <span className="ml-1.5 opacity-70">{count}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFoldFillers((f) => !f)}
+                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
                         >
-                          <SpotlightCard className="inline-flex items-center gap-3 px-4 py-3">
-                            <AnnieMascot size={28} state="thinking" interactive={false} />
-                            <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#D6DCE2]">
-                              <span>Annie is working</span>
-                              <span className="inline-flex gap-1 pl-0.5" aria-hidden="true">
-                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#F4F6F8] [animation-delay:0ms]" />
-                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#D6DCE2] [animation-delay:140ms]" />
-                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A8B0B8] [animation-delay:280ms]" />
-                              </span>
+                          {foldFillers ? "Quick chats folded" : "Showing all"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportChatJson}
+                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Export JSON
+                        </button>
+                      </div>
+                    </div>
+
+                    {visibleTurns.map((turn, idx) => {
+                      const prevGroup = idx > 0 ? visibleTurns[idx - 1].group : null;
+                      const showGroupHeader = turn.group !== "General" && turn.group !== prevGroup;
+                      const isFolded = foldFillers && turn.filler && !expandedFillers[turn.id];
+
+                      if (isFolded) {
+                        return (
+                          <button
+                            key={turn.id}
+                            ref={(el) => {
+                              msgRefs.current[turn.id] = el as unknown as HTMLDivElement;
+                            }}
+                            type="button"
+                            onClick={() => setExpandedFillers((prev) => ({ ...prev, [turn.id]: true }))}
+                            className="flex items-center gap-2 self-start rounded-lg px-2 py-1 text-[12px] font-semibold text-[#A8B0B8] transition hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#A8B0B8]/40" />
+                            <span>Quick chat: &ldquo;{turn.user.text}&rdquo;</span>
+                            {turn.channel !== "web" && (
+                              <span className="capitalize opacity-70">· via {turn.channel}</span>
+                            )}
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        );
+                      }
+
+                      const m = turn.reply;
+                      return (
+                        <div
+                          key={turn.id}
+                          ref={(el) => {
+                            msgRefs.current[turn.id] = el;
+                          }}
+                          className="flex flex-col gap-3"
+                        >
+                          {showGroupHeader && (
+                            <div className="flex items-center gap-2 pt-1 text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
+                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
+                              <span>{turn.group}</span>
+                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
                             </div>
-                          </SpotlightCard>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                    <div ref={chatBottomRef} className="h-36 shrink-0" aria-hidden="true" />
+                          )}
+
+                          {/* User prompt pill */}
+                          {turn.user.text && (
+                            <div className="ml-auto flex max-w-[82%] flex-col items-end gap-1">
+                              <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11]">
+                                {turn.user.text}
+                              </div>
+                              {turn.channel !== "web" && (
+                                <span className="pr-1 text-[11px] font-bold capitalize text-[#A8B0B8]">
+                                  via {turn.channel} · {formatClock(turn.user.ts)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Annie editorial response directly on canvas (controlled wide cards only for structured data) */}
+                          {m && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className={`w-full ${
+                                turn.group !== "General" ? "border-l-2 border-[#A8B0B8]/25 pl-4" : "pl-1"
+                              }`}
+                            >
+                              <MarkdownText content={m.text} />
+
+                              {m.uiCard && (
+                                <ChatInlineCard
+                                  card={m.uiCard}
+                                  onAskDraft={handleAskInChat}
+                                  onSendPrompt={(p) => void handleSend(p)}
+                                />
+                              )}
+
+                              {(m.reminderId || m.mapsUrl) && (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  {m.reminderId &&
+                                    (googleCalendarConnected ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setTab("reminders")}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 text-[12.5px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        Synced to Calendar
+                                      </button>
+                                    ) : (
+                                      <a
+                                        href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
+                                        download
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                      >
+                                        <Download className="h-3.5 w-3.5" />
+                                        Calendar File
+                                      </a>
+                                    ))}
+                                  {m.mapsUrl && (
+                                    <>
+                                      <a
+                                        href={m.mapsUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                      >
+                                        <ExternalLink className="h-3.5 w-3.5" />
+                                        Open Directions
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleSpeak(m.text)}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/30 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]"
+                                      >
+                                        <Volume2 className="h-3.5 w-3.5" />
+                                        Speak Alert
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </motion.div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <div ref={chatBottomRef} className="h-40 shrink-0" aria-hidden="true" />
                   </div>
                 )}
               </motion.div>
@@ -1126,6 +1359,36 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* Welcome to the Integration Family Spotlight Carousel */}
+                <SpotlightCard className="mb-6 p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="max-w-xl">
+                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
+                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].eyebrow}
+                      </div>
+                      <div className="mt-1 text-[17px] font-extrabold text-[#F4F6F8]">
+                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].title}
+                      </div>
+                      <p className="mt-1 text-[13.5px] leading-relaxed text-[#D6DCE2]">
+                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].desc}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 self-end">
+                      {INTEGRATION_SPOTLIGHTS.map((s, i) => (
+                        <button
+                          key={s.title}
+                          type="button"
+                          onClick={() => setSpotlightIdx(i)}
+                          aria-label={`Spotlight ${i + 1}`}
+                          className={`h-2 rounded-full transition-all ${
+                            spotlightIdx === i ? "w-6 bg-[#F4F6F8]" : "w-2 bg-[#A8B0B8]/35 hover:bg-[#D6DCE2]"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </SpotlightCard>
 
                 {/* Filter Tabs + Linked Counter */}
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#A8B0B8]/15 pb-3">
@@ -1331,6 +1594,42 @@ export default function App() {
                     })}
                   </div>
                 )}
+
+                {/* Built Into Annie (Zero Setup) Section */}
+                <div className="mt-8 border-t border-[#A8B0B8]/15 pt-6">
+                  <div className="mb-4 flex items-end justify-between gap-2">
+                    <div>
+                      <h2 className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">
+                        Built Into Annie
+                      </h2>
+                      <p className="mt-0.5 text-[13px] text-[#A8B0B8]">
+                        Ready out of the box — no sign-in or API keys needed.
+                      </p>
+                    </div>
+                    <span className="text-[12px] font-bold text-[#A8B0B8]">{BUILTIN_TOOLS.length} included</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {BUILTIN_TOOLS.map((tool) => (
+                      <SpotlightCard key={tool.key} className="flex flex-col justify-between gap-3 p-4">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[14.5px] font-bold text-[#F4F6F8]">{tool.name}</span>
+                            <span className="text-[11.5px] font-bold text-[#A8B0B8]">Included</span>
+                          </div>
+                          <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{tool.desc}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleTryIntegration(tool.prompt)}
+                          className="inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+                        >
+                          <span>Try in Chat</span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
+                        </button>
+                      </SpotlightCard>
+                    ))}
+                  </div>
+                </div>
               </motion.div>
             )}
 
@@ -1638,6 +1937,8 @@ export default function App() {
               disabled={busy}
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}
+              showCat={messages.length > 0}
+              statusLabel={workingStatus}
             />
           </>
         )}

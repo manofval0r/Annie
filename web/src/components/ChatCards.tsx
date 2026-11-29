@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Calendar, CalendarPlus, ChevronDown, CloudSun, Mail, MapPin, PlugZap } from "lucide-react";
+import { Calendar, CalendarPlus, ChevronDown, CloudSun, Mail, MapPin, Newspaper, PlugZap } from "lucide-react";
 
 export type UiCard =
   | {
@@ -42,6 +42,10 @@ export type UiCard =
       events: Array<{ id: string; title: string; timeLabel: string; location?: string | null }>;
       unreadCount: number | null;
       holiday: { name: string; date: string } | null;
+    }
+  | {
+      type: "news_prefs";
+      options: Array<{ label: string; prompt: string }>;
     };
 
 interface ChatCardProps {
@@ -135,7 +139,7 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         {card.items.length === 0 ? (
           <div className="px-4 py-3 text-[13px] text-[#A8B0B8]">Zero unread messages.</div>
         ) : (
-          <div className="divide-y divide-[#A8B0B8]/10">
+          <div className="max-h-[300px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
             {card.items.map((item) => {
               const open = expandedId === item.id;
               return (
@@ -175,6 +179,29 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             })}
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (card.type === "news_prefs") {
+    return (
+      <div className="mt-3 rounded-xl border border-[#A8B0B8]/20 bg-[#14161B] p-4">
+        <div className="mb-2.5 flex items-center gap-2 text-[13px] font-extrabold text-[#F4F6F8]">
+          <Newspaper className="h-4 w-4 text-[#D6DCE2]" />
+          <span>Choose your news beat</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {card.options.map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              onClick={() => onSendPrompt(opt.prompt)}
+              className="min-h-[42px] rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
     );
   }

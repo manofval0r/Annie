@@ -41,4 +41,34 @@ describe("Multi-turn context, parameter resolution, and policy scope", () => {
     expect(promos.intent).toBe("gmail_check");
     expect(promos.params.query).toBe("category:promotions");
   });
+
+  it("ignores negated dates ('not tomorrow, december 6th') and supports reminder renames", () => {
+    const now = new Date("2026-11-29T20:00:00.000Z");
+    const corrected = enrichIntentParams(
+      { intent: "schedule_reminder", confidence: 0.9, params: {} },
+      "not tomorrow, december 6th",
+      now
+    );
+    expect(corrected.params.isUpdate).toBe(true);
+    expect(String(corrected.params.eventAt)).toContain("2026-12-06");
+
+    const renamed = enrichIntentParams(
+      { intent: "schedule_reminder", confidence: 0.9, params: {} },
+      "change the name to Dad's Birthday",
+      now
+    );
+    expect(renamed.params.isUpdate).toBe(true);
+    expect(renamed.params.title).toBe("Dad's Birthday");
+    expect(renamed.params.hasExplicitDate).toBe(false);
+  });
+
+  it("routes personalized news queries to rss_check with topic extraction", () => {
+    const ask = parseIntentDeterministic("any interesting news?");
+    expect(ask.intent).toBe("rss_check");
+    expect(ask.params.topic).toBe("");
+
+    const ng = parseIntentDeterministic("Get me Nigerian politics news");
+    expect(ng.intent).toBe("rss_check");
+    expect(ng.params.topic).toBe("nigerian_politics");
+  });
 });
