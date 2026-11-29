@@ -1,13 +1,13 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
-const EPHEMERAL_DEV_KEY = randomBytes(32).toString("hex");
+let ephemeralDevKey: string | null = null;
 
 function resolveKey(hexKey?: string): Buffer {
   const envKey = process.env.ENCRYPTION_KEY;
   if (!hexKey && !envKey && process.env.NODE_ENV === "production") {
     throw new Error("ENCRYPTION_KEY must be set in production");
   }
-  const raw = hexKey || envKey || EPHEMERAL_DEV_KEY;
+  const raw = hexKey || envKey || (ephemeralDevKey ??= randomBytes(32).toString("hex"));
   const buf = Buffer.from(raw, "hex");
   if (buf.length !== 32) {
     throw new Error("ENCRYPTION_KEY must be a 64-character hex string (32 bytes)");
