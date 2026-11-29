@@ -1,8 +1,10 @@
 // Load local .env natively on Node >=20.12 (zero external dotenv dependency)
 try {
   process.loadEnvFile();
-} catch {
-  // .env is optional; zero-key defaults apply
+} catch (err) {
+  if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+    console.warn("Could not load .env:", err);
+  }
 }
 
 import { serve } from "@hono/node-server";

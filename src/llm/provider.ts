@@ -278,18 +278,29 @@ export function selectHybridOrder(rawText: string, nowMs = Date.now()): Array<"g
   const preferGemini = rawText.length > 220 || COMPLEX_PROMPT_RE.test(rawText);
   const desired: Array<"groq" | "gemini"> = preferGemini ? ["gemini", "groq"] : ["groq", "gemini"];
 
-  const available = desired.filter((p) => (p === "groq" ? hasGroq : hasGemini));
-  const healthy = available.filter((p) => !isCoolingDown(p, nowMs));
-  return healthy.length > 0 ? healthy : available;
+  return desired.filter((p) => (p === "groq" ? hasGroq : hasGemini) && !isCoolingDown(p, nowMs));
+}
+
+function safeParseJsonObject(raw: string): unknown | null {
+  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
 }
 
 function enrichScheduleParams(intent: ParsedIntent, rawText: string, now: Date): ParsedIntent {
   if (intent.intent !== "schedule_reminder") return intent;
   const params = { ...intent.params };
+  const chronoDate = chrono.parseDate(rawText, now, { forwardDate: true });
   const rawEventAt = typeof params.eventAt === "string" ? params.eventAt : "";
-  if (!rawEventAt || !Number.isFinite(Date.parse(rawEventAt))) {
-    const chronoDate = chrono.parseDate(rawText, now, { forwardDate: true });
-    params.eventAt = (chronoDate ?? new Date(now.getTime() + 24 * 3600_000)).toISOString();
+  const llmMs = Date.parse(rawEventAt);
+
+  if (chronoDate && Number.isFinite(chronoDate.getTime())) {
+    params.eventAt = chronoDate.toISOString();
+  } else if (!rawEventAt || !Number.isFinite(llmMs) || llmMs < now.getTime()) {
+    params.eventAt = new Date(now.getTime() + 24 * 3600_000).toISOString();
   }
   if (!params.title || typeof params.title !== "string") {
     params.title = rawText.replace(/^remind\s+me\s+to\s+/i, "").trim() || "Scheduled Reminder";
@@ -303,6 +314,7 @@ async function callOpenAiCompat(
   now: Date,
   signal?: AbortSignal
 ): Promise<ParsedIntent | null> {
+  if (signal?.aborted) throw new Error("killed_by_user");
   const rawBase =
     provider === "groq"
       ? "https://api.groq.com/openai/v1"
@@ -315,13 +327,14 @@ async function callOpenAiCompat(
 
   const model =
     provider === "groq"
-      ? (process.env.GROQ_MODEL || "llama-3.1-8b-instant").trim()
+      ? (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim()
       : (process.env.OLLAMA_MODEL || "qwen3:4b").trim();
 
   const started = Date.now();
   const timeoutSignal = AbortSignal.timeout(12_000);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
+  let content: string | undefined;
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -346,20 +359,23 @@ async function callOpenAiCompat(
       return null;
     }
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) return null;
-    const parsed = ParsedIntentSchema.safeParse(JSON.parse(content));
-    if (!parsed.success) return null;
-    return enrichScheduleParams(
-      { ...parsed.data, meta: { provider, model, latencyMs: Date.now() - started } },
-      rawText,
-      now
-    );
-  } catch (err) {
-    if (signal?.aborted) throw err;
+    content = data.choices?.[0]?.message?.content;
+  } catch {
+    if (signal?.aborted) throw new Error("killed_by_user");
     if (provider === "groq") markCooldown("groq");
     return null;
   }
+
+  if (!content) return null;
+  const rawObj = safeParseJsonObject(content);
+  if (!rawObj) return null;
+  const parsed = ParsedIntentSchema.safeParse(rawObj);
+  if (!parsed.success) return null;
+  return enrichScheduleParams(
+    { ...parsed.data, meta: { provider, model, latencyMs: Date.now() - started } },
+    rawText,
+    now
+  );
 }
 
 async function callGemini(
@@ -367,9 +383,12 @@ async function callGemini(
   now: Date,
   signal?: AbortSignal
 ): Promise<ParsedIntent | null> {
+  if (signal?.aborted) throw new Error("killed_by_user");
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
-  const model = (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim().replace(/[^a-zA-Z0-9._-]/g, "");
+  const model =
+    (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
+    "gemini-3.1-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   if (!isUrlAllowed(url).allowed) return null;
 
@@ -377,6 +396,7 @@ async function callGemini(
   const timeoutSignal = AbortSignal.timeout(12_000);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
+  let content: string | undefined;
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -402,20 +422,23 @@ async function callGemini(
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
-    const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!content) return null;
-    const parsed = ParsedIntentSchema.safeParse(JSON.parse(content));
-    if (!parsed.success) return null;
-    return enrichScheduleParams(
-      { ...parsed.data, meta: { provider: "gemini", model, latencyMs: Date.now() - started } },
-      rawText,
-      now
-    );
-  } catch (err) {
-    if (signal?.aborted) throw err;
+    content = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  } catch {
+    if (signal?.aborted) throw new Error("killed_by_user");
     markCooldown("gemini");
     return null;
   }
+
+  if (!content) return null;
+  const rawObj = safeParseJsonObject(content);
+  if (!rawObj) return null;
+  const parsed = ParsedIntentSchema.safeParse(rawObj);
+  if (!parsed.success) return null;
+  return enrichScheduleParams(
+    { ...parsed.data, meta: { provider: "gemini", model, latencyMs: Date.now() - started } },
+    rawText,
+    now
+  );
 }
 
 /**
@@ -430,14 +453,18 @@ export async function parseIntent(
   signal?: AbortSignal,
   now = new Date()
 ): Promise<ParsedIntent> {
+  if (signal?.aborted) throw new Error("killed_by_user");
   const provider = (process.env.LLM_PROVIDER || "mock").toLowerCase();
   if (provider === "mock") {
     const det = parseIntentDeterministic(rawText, now);
     return { ...det, meta: { provider: "deterministic", model: "rules-v1", latencyMs: 0 } };
   }
 
-  // Deterministic fast-path for exact control commands (LINK-XXXXXX, YES apr-xxxx, cancel run)
-  if (/^\s*(?:LINK-\d{6}|YES\s+[a-zA-Z0-9_-]+)\s*$/i.test(rawText)) {
+  // Deterministic fast-path for exact control commands (LINK-XXXXXX, YES apr-xxxx, cancel/stop/kill run)
+  if (
+    /^\s*(?:LINK-\d{6}|YES\s+[a-zA-Z0-9_-]+)\s*$/i.test(rawText) ||
+    /\b(?:cancel|stop|kill)\s+(?:run\s+[a-z0-9_-]+|r-[a-f0-9]{4,})\b/i.test(rawText)
+  ) {
     const det = parseIntentDeterministic(rawText, now);
     return { ...det, meta: { provider: "deterministic", model: "control-fastpath", latencyMs: 0 } };
   }
@@ -445,6 +472,7 @@ export async function parseIntent(
   if (provider === "hybrid") {
     const order = selectHybridOrder(rawText);
     for (let i = 0; i < order.length; i++) {
+      if (signal?.aborted) throw new Error("killed_by_user");
       const target = order[i];
       const result =
         target === "groq"
@@ -459,11 +487,14 @@ export async function parseIntent(
     return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
   }
 
-  if (provider === "gemini") {
+  if (provider === "gemini" && !isCoolingDown("gemini")) {
     const res = await callGemini(rawText, now, signal);
     if (res) return res;
-  } else if (provider === "groq" || provider === "ollama") {
-    const res = await callOpenAiCompat(provider, rawText, now, signal);
+  } else if (provider === "groq" && !isCoolingDown("groq")) {
+    const res = await callOpenAiCompat("groq", rawText, now, signal);
+    if (res) return res;
+  } else if (provider === "ollama") {
+    const res = await callOpenAiCompat("ollama", rawText, now, signal);
     if (res) return res;
   }
 

@@ -451,7 +451,10 @@ export async function runPipeline(
       'Annie supports: (1) Smart reminders & T-30m directions ("Remind me to go to school Tuesday 6pm"), (2) Weekend/errand planning, (3) Bill/renewal triage, (4) Pro analytics (Search Console, AdSense, TikTok), and (5) Status/Kill switch.';
     return finishRun(db, runId, parsed.intent, "completed", helpReply, opts.traceDir, sanitised.suspicions);
   } catch (err) {
-    const isKilled = err instanceof Error && err.message === "killed_by_user";
+    const isKilled =
+      (err instanceof Error && err.message === "killed_by_user") ||
+      err === "killed_by_user" ||
+      controller.signal.aborted;
     const status = isKilled ? "killed_by_user" : "failed";
     const summary = isKilled ? "Run aborted mid-flight by kill switch" : `Run failed: ${String(err)}`;
     appendAuditEvent(db, { runId, actor: "system", type: status, summary }, opts.traceDir);
