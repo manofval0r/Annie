@@ -22,7 +22,7 @@ import {
   Volume2,
   Zap,
 } from "lucide-react";
-import { AnnieMascot, RoamingPixelCat } from "./components/AnnieMascot";
+import { AnnieMascot } from "./components/AnnieMascot";
 import {
   CalendarIcon,
   GitHubIcon,
@@ -282,6 +282,7 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
 
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const mainRef = useRef<HTMLElement | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
   const refreshMessages = async () => {
@@ -434,11 +435,17 @@ export default function App() {
     return id;
   };
 
-  // Auto-scroll chat to latest message / thinking indicator so nothing hides behind the floating composer
+  // Auto-scroll the <main> container all the way past the bottom spacer so replies never sit behind FloatingComposer
   useEffect(() => {
     if (tab !== "chat") return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    chatBottomRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+    const frame = window.requestAnimationFrame(() => {
+      const el = mainRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [messages.length, busy, tab]);
 
   const handleSend = async (text: string) => {
@@ -888,7 +895,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
+        <main ref={mainRef} className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
           {/* Top-right live API / Integration switcher pill (Chat view only) */}
           <AnimatePresence>
             {tab === "chat" && (busy || activeTools.length > 0) && (
@@ -936,11 +943,11 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-48 pt-8 sm:pr-12"
+                className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-8 pt-8 sm:pr-12"
               >
                 {messages.length === 0 ? (
-                  <div className="my-auto flex flex-col items-center text-center">
-                    <RoamingPixelCat busy={busy} className="mb-3" />
+                  <div className="my-auto flex flex-col items-center pb-28 text-center">
+                    <AnnieMascot size={84} state={busy ? "thinking" : "idle"} className="mb-4" />
                     <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
                       What should I handle?
                     </h1>
@@ -1068,7 +1075,7 @@ export default function App() {
                         </motion.div>
                       )}
                     </AnimatePresence>
-                    <div ref={chatBottomRef} className="h-4 shrink-0" />
+                    <div ref={chatBottomRef} className="h-36 shrink-0" aria-hidden="true" />
                   </div>
                 )}
               </motion.div>
@@ -1167,14 +1174,25 @@ export default function App() {
                             Send this code to @nianniebot on Telegram, WhatsApp, or iMessage to link your vault.
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => copyText("link", linkCode)}
-                          className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full border border-[#D6DCE2]/30 bg-[#0D0E11] px-4 text-[15px] font-extrabold tracking-widest text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                        >
-                          <span>{linkCode}</span>
-                          {copiedKey === "link" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4 text-[#A8B0B8]" />}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={`https://t.me/nianniebot?start=${encodeURIComponent(linkCode)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                            Open in Telegram
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => copyText("link", linkCode)}
+                            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full border border-[#D6DCE2]/30 bg-[#0D0E11] px-4 text-[14px] font-extrabold tracking-widest text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                          >
+                            <span>{linkCode}</span>
+                            {copiedKey === "link" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4 text-[#A8B0B8]" />}
+                          </button>
+                        </div>
                       </SpotlightCard>
                     </motion.div>
                   )}
@@ -1614,13 +1632,6 @@ export default function App() {
         {tab === "chat" && (
           <>
             <ChatTickNav turns={chatTurns} activeId={activeTurnId} onJump={handleJumpToTurn} />
-            {messages.length > 0 && (
-              <div className="pointer-events-none fixed bottom-[calc(8.1rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex justify-center px-8 md:bottom-[4.9rem] md:left-60">
-                <div className="pointer-events-auto w-full max-w-2xl">
-                  <RoamingPixelCat busy={busy} compact />
-                </div>
-              </div>
-            )}
             <FloatingComposer
               onSend={handleSend}
               onAttachFile={handleAttach}

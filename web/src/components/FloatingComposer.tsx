@@ -31,7 +31,7 @@ export function FloatingComposer({ onSend, onAttachFile, disabled, draft, onDraf
   };
 
   return (
-    <div className="pointer-events-none fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex justify-center px-4 md:bottom-6 md:left-60">
+    <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex justify-center bg-gradient-to-t from-[#0D0E11] via-[#0D0E11]/95 to-transparent px-4 pb-3 pt-8 md:bottom-0 md:left-60 md:pb-6">
       <div className="flex w-full max-w-2xl items-center gap-3">
         <input
           ref={fileRef}

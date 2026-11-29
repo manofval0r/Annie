@@ -219,6 +219,49 @@ function makeGoogleConnectCard(reason: string) {
   };
 }
 
+function buildUnlinkedGoogleResponse(
+  channel: string,
+  userId: string,
+  serviceName: string,
+  webReason: string
+): { reply: string; extra: Record<string, unknown> } {
+  if (channel === "web") {
+    return {
+      reply: `Your **${serviceName}** isn't connected yet. Tap below to link your Google account right here.`,
+      extra: {
+        usedTools: [serviceName],
+        uiCard: makeGoogleConnectCard(webReason),
+      },
+    };
+  }
+  const isUnpairedMessagingUser = userId.startsWith("usr-");
+  const channelLabel = channel === "telegram" ? "Telegram" : channel === "whatsapp" ? "WhatsApp" : "iMessage";
+  if (isUnpairedMessagingUser && !userId.startsWith("usr-g-")) {
+    const reply =
+      channel === "bluebubbles"
+        ? `Your ${channelLabel} isn't paired to your Annie Web account yet. Open https://anny-bre.pages.dev, sign in with Google, tap Pair Phone, and send your LINK-XXXXXX code here so your ${serviceName} credentials carry over automatically.`
+        : `Your **${channelLabel}** isn't paired to your Annie Web account yet.\n\n**Share your existing Google credentials in 2 steps:**\n1. Open **Annie Web** and tap **Pair Phone**.\n2. Tap **Open in Telegram** (or send your \`LINK-XXXXXX\` code here) — your **${serviceName}** will work here right away.`;
+    return {
+      reply,
+      extra: {
+        usedTools: [serviceName],
+        buttons: [{ label: "Pair on Annie Web", action: "open_web", url: "https://anny-bre.pages.dev" }],
+      },
+    };
+  }
+  const reply =
+    channel === "bluebubbles"
+      ? `Your Google account isn't connected yet for ${serviceName}. Open https://anny-bre.pages.dev and click Sign in with Google once — it will automatically sync here.`
+      : `Your **${serviceName}** isn't connected yet. Open **Annie Web** and sign in with Google once — it will sync to ${channelLabel} automatically.`;
+  return {
+    reply,
+    extra: {
+      usedTools: [serviceName],
+      buttons: [{ label: "Connect Google", action: "open_web", url: "https://anny-bre.pages.dev" }],
+    },
+  };
+}
+
 function sha256(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
@@ -498,18 +541,53 @@ async function runD1Pipeline(
     );
   }
 
-  // Warm, guided onboarding for /start and /connect across Telegram, WhatsApp, iMessage, and Web
-  const cleanLower = sanitised.clean.trim().toLowerCase();
+  // Warm, guided onboarding for /start (including one-tap deep-link /start LINK-123456) and /connect
+  const cleanTrim = sanitised.clean.trim();
+  const cleanLower = cleanTrim.toLowerCase();
+  const deepLinkMatch = cleanTrim.match(/^\/start\s+(LINK-\d{6})\b/i);
+  if (deepLinkMatch) {
+    const code = deepLinkMatch[1].toUpperCase();
+    const row = await db
+      .prepare("SELECT code, user_id, expires_at, used FROM link_codes WHERE code = ?")
+      .bind(code)
+      .first<{ code: string; user_id: string; expires_at: string; used: number }>();
+    if (!row || row.used || new Date(row.expires_at).getTime() < now.getTime()) {
+      return finish(
+        "link_channel",
+        "completed",
+        "That pairing link has expired or was already used. Open **Annie Web**, tap **Pair Phone** for a fresh code, and try again.",
+        {
+          usedTools: ["Channel Pairing"],
+          buttons: [{ label: "Open Annie Web", action: "open_web", url: "https://anny-bre.pages.dev" }],
+        }
+      );
+    }
+    await db.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(code).run();
+    await db
+      .prepare(
+        `INSERT INTO channel_identities (id, channel, sender_id, user_id, verified_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(channel, sender_id) DO UPDATE SET user_id = excluded.user_id, verified_at = excluded.verified_at`
+      )
+      .bind(`ci-${randomBytes(4).toString("hex")}`, msg.channel, msg.senderId, row.user_id, now.toISOString())
+      .run();
+    return finish(
+      "link_channel",
+      "completed",
+      "**Paired!** Your Telegram is now connected to your Annie Web vault. Your **Gmail**, **Google Calendar**, **Search Console**, and saved memory all work right here.\n\nTry asking *\"Check my unread emails\"* or *\"Any events on my calendar today?\"*.",
+      { usedTools: ["Channel Pairing"] }
+    );
+  }
+
   if (/^\/start\b/.test(cleanLower)) {
     const startReply = [
       "**Hey, I'm Annie** — your personal life-admin agent.",
       "",
       "I manage your **Google Calendar**, search & triage your **Gmail**, give you **daily briefs**, remember notes, and send proactive **T-30m weather + route alerts** before you head out.",
       "",
-      "**Connect to your Web Vault (30 seconds):**",
-      "1. Open [Annie Web](https://anny-bre.pages.dev) and sign in with Google.",
-      "2. Tap **Pair Phone** to get a 6-digit code like `LINK-123456`.",
-      "3. Send that code right here — your Gmail, Calendar, and memory will sync instantly.",
+      "**Connect to your Web Vault (one tap):**",
+      "1. Open **Annie Web** and sign in with Google.",
+      "2. Tap **Pair Phone** → tap **Open in Telegram** (or send your `LINK-123456` code here).",
       "",
       "Send `/connect` anytime for pairing steps, or ask me *\"Brief me for today\"*.",
     ].join("\n");
@@ -523,8 +601,8 @@ async function runD1Pipeline(
     const connectReply = [
       "**Pair this chat with your Annie Web Vault:**",
       "1. Open [anny-bre.pages.dev](https://anny-bre.pages.dev) and sign in with Google.",
-      "2. Tap **Pair Phone** in the sidebar (or Integrations) to generate a one-time `LINK-XXXXXX` code.",
-      "3. Paste and send that `LINK-XXXXXX` code right here.",
+      "2. Tap **Pair Phone** in the sidebar (or Integrations).",
+      "3. Tap **Open in Telegram** for one-tap pairing, or paste your `LINK-XXXXXX` code right here.",
       "",
       "Once paired, this chat shares your encrypted Gmail, Google Calendar, reminders, and memory.",
     ].join("\n");
@@ -534,7 +612,32 @@ async function runD1Pipeline(
     });
   }
 
-  const parsed = await parseIntent(sanitised.clean, undefined, now);
+  // Load recent conversation history + connected services so Annie has real multi-turn context
+  let recentHistory: Array<{ role: "user" | "assistant"; text: string }> = [];
+  let connectedProviders: string[] = [];
+  try {
+    await ensureChatTable(db);
+    const [histRes, connRes] = await Promise.all([
+      db
+        .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 8")
+        .bind(userId)
+        .all<{ role: string; text: string }>(),
+      db
+        .prepare("SELECT provider FROM oauth_connections WHERE user_id = ?")
+        .bind(userId)
+        .all<{ provider: string }>(),
+    ]);
+    recentHistory = histRes.results.reverse().map((r) => ({
+      role: r.role === "user" ? "user" : "assistant",
+      text: r.text,
+    }));
+    connectedProviders = connRes.results.map((r) => r.provider);
+  } catch {
+    // non-fatal
+  }
+  const conversationCtx = { history: recentHistory, channel: msg.channel, connectedProviders };
+
+  const parsed = await parseIntent(sanitised.clean, undefined, now, conversationCtx);
   await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
   await d1AppendAudit(db, {
     runId,
@@ -686,15 +789,13 @@ async function runD1Pipeline(
 
     const usedTools = gcalData.connected ? ["Google Calendar"] : ["Reminders"];
     if (!gcalData.connected && merged.length === 0) {
-      return finish(
-        parsed.intent,
-        "completed",
-        "Your Google Calendar isn't connected yet and you have no scheduled reminders for **" + rangeLabel + "**.",
-        {
-          usedTools,
-          uiCard: makeGoogleConnectCard("Connect Google to view your live Google Calendar events and sync reminders automatically."),
-        }
+      const unlinked = buildUnlinkedGoogleResponse(
+        msg.channel,
+        userId,
+        "Google Calendar",
+        "Connect Google to view your live Google Calendar events and sync reminders automatically."
       );
+      return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
     }
 
     const reply =
@@ -874,15 +975,13 @@ async function runD1Pipeline(
   if (parsed.intent === "gmail_check") {
     let token = await getGoogleTokenD1(db, userId, "google_gmail");
     if (!token) {
-      return finish(
-        parsed.intent,
-        "completed",
-        "Your **Gmail** isn't connected yet. Tap below to link your Google account right here.",
-        {
-          usedTools: ["Gmail"],
-          uiCard: makeGoogleConnectCard("Authorize read-only Gmail, Google Calendar, and Search Console access once across Web and phone."),
-        }
+      const unlinked = buildUnlinkedGoogleResponse(
+        msg.channel,
+        userId,
+        "Gmail",
+        "Authorize read-only Gmail, Google Calendar, and Search Console access once across Web and phone."
       );
+      return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
     }
     if (token.startsWith("sandbox-") || token.startsWith("sandbox_")) {
       return finish(parsed.intent, "completed", 'Gmail (Sandbox): 2 unread \u2014 "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update".', {
@@ -959,10 +1058,13 @@ async function runD1Pipeline(
     if (source === "search_console") {
       let gscToken = await getGoogleTokenD1(db, userId, "google_search_console");
       if (!gscToken) {
-        return finish(parsed.intent, "completed", "**Search Console** isn't connected yet. Connect Google below to pull live verified properties.", {
-          usedTools: ["Search Console"],
-          uiCard: makeGoogleConnectCard("Connect Google to inspect verified Search Console properties, clicks, and queries."),
-        });
+        const unlinked = buildUnlinkedGoogleResponse(
+          msg.channel,
+          userId,
+          "Search Console",
+          "Connect Google to inspect verified Search Console properties, clicks, and queries."
+        );
+        return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
       }
       if (gscToken && !gscToken.startsWith("sandbox")) {
         let sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
@@ -1081,8 +1183,8 @@ async function runD1Pipeline(
     return finish(parsed.intent, "completed", `Could not fetch GitHub repo \`${repo}\`.`, { usedTools: ["GitHub"] });
   }
 
-  // Handle simple everyday conversation and general questions naturally via Hybrid LLM
-  const quick = await generateQuickReply(sanitised.clean);
+  // Handle simple everyday conversation and general questions naturally via Hybrid LLM with full multi-turn context
+  const quick = await generateQuickReply(sanitised.clean, conversationCtx);
   if (quick) {
     return finish(parsed.intent, "completed", quick.text, { usedTools: [quick.provider] });
   }
@@ -1604,7 +1706,7 @@ app.post("/webhooks/whatsapp", async (c) => {
     return c.json({ ok: true, ignored: true });
   }
   const result = await runD1Pipeline(c.env.DB, msg);
-  await whatsappAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  await whatsappAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined).catch(() => {});
   return c.json(result);
 });
 
