@@ -12,6 +12,7 @@ run_worker_first = ["/api/*", "/auth/*", "/webhooks/*", "/artifacts/*", "/calend
 LLM_PROVIDER = "hybrid"
 ALLOW_PAYMENTS = "false"
 MAX_ESTIMATED_COST_USD = "0.01"
+GOOGLE_REDIRECT_URI = "https://anny-bre.pages.dev/auth/google/callback"
 
 [triggers]
 # Proactive T-30m heartbeat every 5 minutes (Cloudflare Workers Free Tier)
