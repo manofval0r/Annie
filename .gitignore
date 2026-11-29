@@ -1,6 +1,8 @@
 node_modules/
 web/node_modules/
 dist/
+.wrangler/
+public/_worker.js
 .env
 .env.*
 !.env.example
