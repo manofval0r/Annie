@@ -8,9 +8,9 @@ interface AnnieMascotProps {
 }
 
 /**
- * Refined 16x16 2D pixelated companion glyph for Annie.
- * Features stepped pixel silhouette, ear-node accents, subtle specular eye glints,
- * pointer-tracking gaze, natural blinking, click wink, and thinking scanline.
+ * Minimalist 2D pixelated companion glyph for Annie (16x16 crispEdges).
+ * Designed as a sleek, pointed-ear nocturnal companion silhouette (non-robotic)
+ * with cursor-tracking pixel eyes, natural blinking, click wink, and thinking orbit.
  */
 export function AnnieMascot({
   size = 36,
@@ -57,7 +57,7 @@ export function AnnieMascot({
     const interval = window.setInterval(() => {
       setBlink(true);
       blinkTimeout = window.setTimeout(() => setBlink(false), 130);
-    }, 4000);
+    }, 4100);
     return () => {
       window.clearInterval(interval);
       if (blinkTimeout) window.clearTimeout(blinkTimeout);
@@ -67,7 +67,7 @@ export function AnnieMascot({
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced || state !== "thinking") return;
-    const id = window.setInterval(() => setTick((t) => (t + 1) % 6), 160);
+    const id = window.setInterval(() => setTick((t) => (t + 1) % 4), 170);
     return () => window.clearInterval(id);
   }, [state]);
 
@@ -82,10 +82,10 @@ export function AnnieMascot({
     }, 260);
   };
 
-  const border = state === "alert" ? "#F4F6F8" : "#D6DCE2";
+  const outline = state === "alert" ? "#F4F6F8" : "#D6DCE2";
   const eyeXLeft = 5 + gaze.x;
   const eyeXRight = 10 + gaze.x;
-  const eyeY = 6 + gaze.y;
+  const eyeY = 7 + gaze.y;
 
   return (
     <button
@@ -93,7 +93,7 @@ export function AnnieMascot({
       type="button"
       disabled={!interactive}
       onClick={handleClick}
-      aria-label="Annie pixel glyph"
+      aria-label="Annie pixel companion"
       style={{ width: size, height: size }}
       className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
         interactive ? "cursor-pointer hover:scale-105 active:scale-90" : "cursor-default"
@@ -107,42 +107,39 @@ export function AnnieMascot({
         className="overflow-visible"
         aria-hidden="true"
       >
-        {/* Top antenna */}
-        <rect x="7" y="0" width="2" height="1" fill="#F4F6F8" />
-        <rect x="7" y="1" width="2" height="1" fill="#A8B0B8" />
+        {/* Pointed pixel ears (non-robotic silhouette) */}
+        <rect x="3" y="1" width="1" height="1" fill={outline} />
+        <rect x="12" y="1" width="1" height="1" fill={outline} />
+        <rect x="3" y="2" width="2" height="1" fill={outline} />
+        <rect x="11" y="2" width="2" height="1" fill={outline} />
+        <rect x="3" y="3" width="3" height="1" fill={outline} />
+        <rect x="10" y="3" width="3" height="1" fill={outline} />
 
-        {/* Stepped rounded-pixel outer shell */}
-        <rect x="4" y="2" width="8" height="1" fill={border} />
-        <rect x="3" y="3" width="1" height="1" fill={border} />
-        <rect x="12" y="3" width="1" height="1" fill={border} />
-        <rect x="2" y="4" width="1" height="7" fill={border} />
-        <rect x="13" y="4" width="1" height="7" fill={border} />
-        <rect x="3" y="11" width="1" height="1" fill={border} />
-        <rect x="12" y="11" width="1" height="1" fill={border} />
-        <rect x="4" y="12" width="8" height="1" fill={border} />
+        {/* Crown & organic stepped cheeks */}
+        <rect x="6" y="4" width="4" height="1" fill={outline} />
+        <rect x="2" y="4" width="1" height="6" fill={outline} />
+        <rect x="13" y="4" width="1" height="6" fill={outline} />
+        <rect x="3" y="10" width="1" height="2" fill={outline} />
+        <rect x="12" y="10" width="1" height="2" fill={outline} />
+        <rect x="4" y="12" width="8" height="1" fill={outline} />
 
-        {/* Side ear nodes */}
-        <rect x="1" y="6" width="1" height="3" fill="#A8B0B8" />
-        <rect x="14" y="6" width="1" height="3" fill="#A8B0B8" />
+        {/* Subtle inner ear & charcoal face fill */}
+        <rect x="4" y="3" width="1" height="1" fill="#A8B0B8" opacity="0.6" />
+        <rect x="11" y="3" width="1" height="1" fill="#A8B0B8" opacity="0.6" />
+        <rect x="3" y="4" width="10" height="8" fill="#14161A" />
+        <rect x="6" y="5" width="4" height="1" fill="#1A1C20" />
 
-        {/* Inner charcoal bezel + obsidian visor */}
-        <rect x="4" y="3" width="8" height="9" fill="#1A1C20" />
-        <rect x="3" y="4" width="10" height="7" fill="#0D0E11" />
-        {/* Subtle top visor highlight */}
-        <rect x="4" y="4" width="8" height="1" fill="#1A1C20" />
-
-        {/* Interactive eyes or thinking scanner */}
+        {/* Expressive pixel eyes or thinking pulse */}
         {state === "thinking" ? (
           <>
-            <rect x={4 + tick} y="7" width="2" height="1" fill="#F4F6F8" />
-            <rect x={4 + ((tick + 2) % 6)} y="7" width="1" height="1" fill="#A8B0B8" />
-            <rect x={4 + ((tick + 3) % 6)} y="7" width="1" height="1" fill="#A8B0B8" opacity="0.45" />
+            <rect x={4 + tick * 2} y="8" width="2" height="1" fill="#F4F6F8" />
+            <rect x={4 + ((tick + 1) % 4) * 2} y="8" width="1" height="1" fill="#A8B0B8" opacity="0.55" />
           </>
         ) : (
           <>
-            {/* Left eye (2x2 with glint when open) */}
+            {/* Left eye */}
             {blink ? (
-              <rect x={eyeXLeft} y="7" width="2" height="1" fill="#D6DCE2" />
+              <rect x={eyeXLeft} y="8" width="2" height="1" fill="#D6DCE2" />
             ) : (
               <>
                 <rect x={eyeXLeft} y={eyeY} width="2" height="2" fill="#D6DCE2" />
@@ -152,7 +149,7 @@ export function AnnieMascot({
 
             {/* Right eye (winks on click) */}
             {blink || wink ? (
-              <rect x={eyeXRight} y="7" width="2" height="1" fill="#F4F6F8" />
+              <rect x={eyeXRight} y="8" width="2" height="1" fill="#F4F6F8" />
             ) : (
               <>
                 <rect x={eyeXRight} y={eyeY} width="2" height="2" fill="#D6DCE2" />
@@ -160,13 +157,13 @@ export function AnnieMascot({
               </>
             )}
 
-            {/* Stepped pixel smile */}
-            <rect x="6" y="10" width="4" height="1" fill={wink ? "#F4F6F8" : "#A8B0B8"} opacity={wink ? 1 : 0.75} />
+            {/* Tiny pixel nose & collar glint */}
+            <rect x="7" y="10" width="2" height="1" fill={wink ? "#F4F6F8" : "#A8B0B8"} />
           </>
         )}
 
         {/* Ground shadow */}
-        <rect x="5" y="14" width="6" height="1" fill="#A8B0B8" opacity="0.35" />
+        <rect x="5" y="14" width="6" height="1" fill="#A8B0B8" opacity="0.3" />
       </svg>
     </button>
   );
