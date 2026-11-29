@@ -22,7 +22,7 @@ import {
   Volume2,
   Zap,
 } from "lucide-react";
-import { AnnieMascot } from "./components/AnnieMascot";
+import { AnnieMascot, RoamingPixelCat } from "./components/AnnieMascot";
 import {
   CalendarIcon,
   GitHubIcon,
@@ -282,6 +282,21 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
 
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+
+  const refreshMessages = async () => {
+    try {
+      const res = await fetch("/api/messages");
+      if (res.ok) {
+        const data = (await res.json()) as { messages?: ChatMessage[] };
+        if (data.messages && data.messages.length > 0) {
+          setMessages(data.messages);
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+  };
 
   const refreshMe = async () => {
     try {
@@ -348,7 +363,7 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       await refreshMe();
-      await Promise.all([refreshReminders(), refreshConnections(), refreshEvents()]);
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshEvents()]);
     })();
 
     const params = new URLSearchParams(window.location.search);
@@ -419,10 +434,18 @@ export default function App() {
     return id;
   };
 
+  // Auto-scroll chat to latest message / thinking indicator so nothing hides behind the floating composer
+  useEffect(() => {
+    if (tab !== "chat") return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    chatBottomRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+  }, [messages.length, busy, tab]);
+
   const handleSend = async (text: string) => {
     pushMsg({ role: "user", text });
     setBusy(true);
     setActiveTools(["Annie Brain"]);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     try {
       const data = await postJson<{
         runId?: string;
@@ -430,7 +453,7 @@ export default function App() {
         reminderId?: string;
         uiCard?: UiCard;
         usedTools?: string[];
-      }>("/message", { channel: "web", senderId: "web-sandbox", text });
+      }>("/message", { channel: "web", senderId: "web-sandbox", text, timeZone });
       if (data.runId) setLastRunId(data.runId);
       if (data.usedTools && data.usedTools.length > 0) {
         setActiveTools(data.usedTools);
@@ -913,11 +936,11 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-36 pt-8 sm:pr-12"
+                className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-48 pt-8 sm:pr-12"
               >
                 {messages.length === 0 ? (
                   <div className="my-auto flex flex-col items-center text-center">
-                    <AnnieMascot size={76} state={busy ? "thinking" : "idle"} className="mb-5" />
+                    <RoamingPixelCat busy={busy} className="mb-3" />
                     <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
                       What should I handle?
                     </h1>
@@ -1045,6 +1068,7 @@ export default function App() {
                         </motion.div>
                       )}
                     </AnimatePresence>
+                    <div ref={chatBottomRef} className="h-4 shrink-0" />
                   </div>
                 )}
               </motion.div>
@@ -1590,6 +1614,13 @@ export default function App() {
         {tab === "chat" && (
           <>
             <ChatTickNav turns={chatTurns} activeId={activeTurnId} onJump={handleJumpToTurn} />
+            {messages.length > 0 && (
+              <div className="pointer-events-none fixed bottom-[calc(8.1rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex justify-center px-8 md:bottom-[4.9rem] md:left-60">
+                <div className="pointer-events-auto w-full max-w-2xl">
+                  <RoamingPixelCat busy={busy} compact />
+                </div>
+              </div>
+            )}
             <FloatingComposer
               onSend={handleSend}
               onAttachFile={handleAttach}

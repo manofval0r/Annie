@@ -82,13 +82,20 @@ export const bluebubblesAdapter: ChannelAdapter = {
     if (!base) throw new Error("Invalid or unsafe BLUEBUBBLES_SERVER_URL");
 
     const url = `${base}/api/v1/message/text?password=${encodeURIComponent(password)}`;
+    // iMessage is plain text; strip Markdown markers cleanly
+    const plain = text
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\*([^*]+)\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1");
+
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chatGuid: senderId,
-          message: text,
+          message: plain,
           method: "apple-script",
         }),
         signal: AbortSignal.timeout(8_000),

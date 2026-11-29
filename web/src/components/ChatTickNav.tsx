@@ -18,6 +18,18 @@ interface ChatTickNavProps {
  * Replaces the native scrollbar with crisp horizontal chrome ticks; hovering any tick
  * reveals a floating preview card of that turn so users can jump straight back to it.
  */
+function cleanPreviewText(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, "[code]")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,3}\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -49,7 +61,7 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
           </div>
           {hoveredTurn.replyPreview && (
             <div className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[#D6DCE2]">
-              {hoveredTurn.replyPreview}
+              {cleanPreviewText(hoveredTurn.replyPreview)}
             </div>
           )}
         </div>

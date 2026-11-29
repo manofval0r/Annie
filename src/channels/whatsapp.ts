@@ -58,6 +58,11 @@ export const whatsappAdapter: ChannelAdapter = {
     const check = isUrlAllowed(url);
     if (!check.allowed) throw new Error(`SSRF blocked WhatsApp: ${check.reason}`);
 
+    // WhatsApp uses single *bold* and plain URLs
+    const formatted = text
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
+      .replace(/\*\*([^*]+)\*\*/g, "*$1*");
+
     await fetch(url, {
       method: "POST",
       headers: {
@@ -68,7 +73,7 @@ export const whatsappAdapter: ChannelAdapter = {
         messaging_product: "whatsapp",
         to: senderId,
         type: "text",
-        text: { body: text },
+        text: { body: formatted },
       }),
       signal: AbortSignal.timeout(8_000),
       redirect: "manual",

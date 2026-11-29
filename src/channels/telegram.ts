@@ -13,6 +13,27 @@ interface TelegramUpdate {
   };
 }
 
+function markdownToTelegramHtml(md: string): string {
+  // Escape HTML first, then convert safe Markdown constructs to Telegram HTML
+  const escaped = md
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[\s(])\*([^*]+)\*/g, "$1<i>$2</i>");
+}
+
+function stripMarkdownPlain(md: string): string {
+  return md
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1");
+}
+
 export const telegramAdapter: ChannelAdapter = {
   channel: "telegram",
 
@@ -52,7 +73,12 @@ export const telegramAdapter: ChannelAdapter = {
     const check = isUrlAllowed(url);
     if (!check.allowed) throw new Error(`SSRF blocked Telegram: ${check.reason}`);
 
-    const body: Record<string, unknown> = { chat_id: senderId, text };
+    const body: Record<string, unknown> = {
+      chat_id: senderId,
+      text: markdownToTelegramHtml(text),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    };
     if (buttons && buttons.length > 0) {
       body.reply_markup = {
         inline_keyboard: [
@@ -65,13 +91,25 @@ export const telegramAdapter: ChannelAdapter = {
       };
     }
 
-    const res = await fetch(url, {
+    let res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8_000),
       redirect: "manual",
     });
+    if (res.status === 400) {
+      // Fallback to clean plain text if Telegram rejects any HTML markup
+      delete body.parse_mode;
+      body.text = stripMarkdownPlain(text);
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+    }
     if (!res.ok) console.warn(`Telegram sendReply returned HTTP ${res.status}`);
   },
 };
