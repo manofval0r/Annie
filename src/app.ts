@@ -114,12 +114,6 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     return c.body(readFileSync(p, "utf8"), 200, { "Content-Type": "application/javascript" });
   });
 
-  app.get("/annie-mascot.json", (c) => {
-    const p = join(publicDir, "annie-mascot.json");
-    if (!existsSync(p)) return c.notFound();
-    return c.body(readFileSync(p, "utf8"), 200, { "Content-Type": "application/json" });
-  });
-
   app.get("/assets/:filename", (c) => {
     const filename = c.req.param("filename");
     if (!/^[a-zA-Z0-9_-]+\.(js|css|svg|png|woff2|map)$/.test(filename)) return c.notFound();

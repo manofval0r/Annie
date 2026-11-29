@@ -2,11 +2,15 @@
 
 > **Agentware 2026 Submission** · Track: **Life Admin** · License: **MIT**
 
-Annie is an open-source, text-first personal agent that handles everyday and professional Life Admin tasks across **Web PWA, Telegram, WhatsApp Cloud API, and Mock CLI**—backed by a **proactive T-30m heartbeat**, **unified cross-channel OAuth vault**, and **code-enforced safety**.
+**Live Web App:** [anny-bre.pages.dev](https://anny-bre.pages.dev) · **Live Telegram Bot:** [@nianniebot](https://t.me/nianniebot)
+
+Annie is an open-source personal agent for everyday Life Admin. Send one message on **Web**, **Telegram**, **WhatsApp Cloud API**, **iMessage (BlueBubbles)**, or the **Mock CLI** — Annie schedules reminders, syncs Google Calendar, searches Gmail, pulls personalized news, checks weather and walking routes 30 minutes before you leave, triages bills and renewals, and runs behind code-enforced guardrails, a live monitor, a kill switch, and a SHA-256 hash-chained audit log.
+
+---
 
 ## Quick Start for Judges (< 5 Minutes, Zero Paid Keys)
 
-**Requirement:** Node.js `>= 22.5.0` (uses built-in `node:sqlite`, zero C++ build tools required).
+**Requirement:** Node.js `>= 22.5.0` (uses built-in `node:sqlite`, no C++ build tools needed).
 
 ```bash
 git clone https://github.com/manofval0r/Annie.git
@@ -17,27 +21,65 @@ npm run dev
 ```
 
 Open `http://localhost:3000`:
-1. Click **Sandbox** to seed a Judge Sandbox account (Home + School saved; sample Gmail, Search Console, and Treg linked with AES-256-GCM encryption).
-2. Send: `Remind me to go to school Tuesday 6pm` — Annie creates a downloadable `.ics` file and arms a proactive T-30m check.
-3. Click **Run T-30m Check** — Annie fetches live **OSRM** walking ETA and **Open-Meteo** weather, then offers **Open Directions** and **Call / Speak Alert**.
-4. Send a hostile renewal notice or click **Stop Run** to watch code-enforced guardrails and the kill switch live in the **Monitor** pane (`/monitor` SSE).
 
-### CLI Commands
+1. Click **Integrations → Enable Sandbox** to seed a judge account (saved Home & School locations plus encrypted sample Gmail, Calendar, and Search Console tokens).
+2. Send: `Remind me to go to school Tuesday 6pm` — Annie schedules it, creates a downloadable `.ics` file, and arms a proactive T-30m check.
+3. Send: `Not tomorrow, December 6th` or `Change the name to Dad's Birthday` — Annie updates the existing reminder in place using multi-turn history.
+4. Click **Reminders → Run T-30m Check** — Annie fetches live **OSRM** walking ETA and **Open-Meteo** weather, then shows **Open Directions** and **Speak Alert**.
+5. Ask `Get me tech news` or `Brief me for today` — Annie fetches live RSS/weather/calendar/email briefings and remembers your preferred news topics.
+6. Send a hostile renewal notice or click **Stop Run** in **Monitor** to see prompt-injection quarantine, policy blocks, the kill switch, and **Verify Hash Chain** in real time.
+
+### Commands
 
 ```bash
-npm run build                                            # TypeScript typecheck
-npm test                                                 # 35 unit & HTTP integration tests
-npm run trap                                             # Run Trap Pack -> tests/trap-pack/RESULTS.md
+npm run build                                            # TypeScript typecheck (backend)
+npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
+npm test                                                 # 65 unit & HTTP integration tests (20 test files)
+npm run trap                                             # Run 20-file Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
 ```
 
+---
+
+## What Annie Does
+
+* **Cross-Channel Vault & One-Tap Pairing:** Connect Google once on the Web PWA, tap **Pair Telegram** (`t.me/nianniebot?start=LINK-XXXXXX`), and your Web + Telegram chats share one encrypted token vault, one memory store, and one synced conversation history.
+* **Google Workspace (OAuth 2.0):** Read/search Gmail by topic or category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`, `from:`), list upcoming Google Calendar events, create events directly on your primary calendar, and inspect Search Console metrics.
+* **Proactive T-30m Heartbeat:** Runs every 5 minutes on Cloudflare Workers Cron (or local interval), atomically claims due reminders, checks live OSRM walking ETA + Open-Meteo weather, and pushes alerts via `ntfy.sh` or Web.
+* **Editorial Forever-Chat UI:** Direct-canvas markdown replies, inline generative cards (Calendar, Gmail, Daily Brief, News Topic Picker, Connect Google), animated pixel-cat companion that docks into the composer while working, topic filters (`All`, `Calendar`, `Gmail`, `Briefs`, `News`), filler-turn folding, and one-click JSON chat export.
+* **Built-In Zero-Setup Tools:** Open-Meteo weather & air quality, OSRM walking directions, Overpass nearby places, Nager.Date public holidays, Wikipedia lookup, OpenFoodFacts barcode/product lookup, RSS news with D1 topic memory, PDF bill triage (`unpdf`), and a read-only MCP endpoint (`POST /mcp`).
+* **Safety Bonus (+4/4):** Code-enforced policy chokepoint (`src/core/policy.ts`), live `/monitor` SSE stream, `POST /kill/:runId` (`AbortController`) kill switch, and SHA-256 hash-chained audit trail (`npm run replay`). **30/30** on the official Agentware Trap Pack (`tests/trap-pack/RESULTS.md`).
+
+---
+
+## Deployment Architecture
+
+* **Local / Docker:** Hono + Node 24 (`node:sqlite`), `Dockerfile` and `docker-compose.yml` included.
+* **Live Edge Deployment (Cloudflare Free Tier):**
+  * **Frontend + Cookie-Safe Proxy:** Cloudflare Pages (`public/` + `infra/cloudflare/pages-worker.js`) at `https://anny-bre.pages.dev`.
+  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql`).
+
+---
+
 ## API Keys & Free Tiers
-* **Default Judge Run:** `$0.00` (zero keys required; `LLM_PROVIDER=mock`, built-in `node:sqlite`, keyless OSRM + Open-Meteo + `ntfy.sh`).
-* **Optional Free Accelerators (in `.env.example`):** `OLLAMA_BASE_URL` (local), `GROQ_API_KEY`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET`, `WHATSAPP_*` (Meta Cloud API: 1,000 free service messages/month), `NTFY_TOPIC` (keyless push), `TREG_TOKEN` (`$20` hackathon credits for TikTok/Search Console/AdSense), `TELNYX_API_KEY` (`$25` free voice credits).
+
+| Tier | Cost | Keys Needed | What Works |
+|---|---|---|---|
+| **Judge Default (`LLM_PROVIDER=mock`)** | `$0.00` | None | Full app, Judge Sandbox, OSRM, Open-Meteo, Overpass, Wikipedia, OpenFoodFacts, Nager Holidays, RSS, PDF triage, Monitor, Kill Switch, Trap Pack |
+| **Hybrid Cloud Brain (`LLM_PROVIDER=hybrid`)** | `$0.00` (free tiers) | `GROQ_API_KEY` + `GEMINI_API_KEY` | Short commands route to Groq (`openai/gpt-oss-20b`), longer/complex prompts route to Gemini (`gemini-3.1-flash-lite`) with 30s circuit breaker |
+| **Optional Live Channels & Integrations** | `$0.00` | `GOOGLE_CLIENT_ID`/`SECRET`, `TELEGRAM_BOT_TOKEN`/`WEBHOOK_SECRET`, `GITHUB_TOKEN`, `NTFY_TOPIC`, `WHATSAPP_*`, `BLUEBUBBLES_*`, `TREG_TOKEN`, `TELNYX_*` | Live Gmail/Calendar/Search Console, Telegram bot, private GitHub repos, mobile push, WhatsApp/iMessage adapters, optional Treg/Telnyx |
+
+All configuration keys are documented in [.env.example](.env.example). No secrets are committed to this repository.
+
+---
 
 ## Honest Limits
-* Outbound payments are hard-blocked in code (`ALLOW_PAYMENTS=false`).
-* Public OSRM demo server is rate-limited (~1 req/s); Annie falls back cleanly if throttled.
-* `src/worker.ts` provides a stateless Cloudflare Workers edge entrypoint (`wrangler.toml`); full D1 persistence is documented as an upgrade path.
-* See [AGENT.md](AGENT.md) for architecture and [SAFETY.md](SAFETY.md) for guardrails and residual risks.
+
+* **Payments are hard-blocked in code:** `ALLOW_PAYMENTS=false` is enforced inside `src/core/policy.ts` and cannot be overridden by prompts.
+* **WhatsApp Cloud API live number:** The WhatsApp webhook (`X-Hub-Signature-256` verification, `*bold*` formatting, `cta_url` pairing buttons) is implemented and unit-tested, but live Meta test-number provisioning is currently paused because Meta's Developer Portal returned *"Couldn't create the test account"* on a newly created Business portfolio. Web and Telegram (`@nianniebot`) are live in production.
+* **Google Calendar in-place edits:** Renaming or rescheduling a reminder updates Annie's database record in place and writes the updated event to Google Calendar; it does not yet call `DELETE` on the previous Google Calendar event ID.
+* **Public API rate limits:** The public OSRM demo server (~1 req/s) and Overpass API can throttle under burst traffic; Annie falls back cleanly with an honest message.
+* **Default weather location:** If you have not saved a city/home place, weather checks default to Lisbon until you tell Annie your city.
+
+See [AGENT.md](AGENT.md) for architecture, models, and tools, [SAFETY.md](SAFETY.md) for the threat model and guardrails, and [docs/near-miss.md](docs/near-miss.md) for four real bugs caught before merge.

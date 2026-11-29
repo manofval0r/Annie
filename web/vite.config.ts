@@ -28,7 +28,6 @@ export default defineConfig({
       "/kill": "http://localhost:3000",
       "/artifacts": "http://localhost:3000",
       "/auth": "http://localhost:3000",
-      "/annie-mascot.json": "http://localhost:3000",
     },
   },
 });
