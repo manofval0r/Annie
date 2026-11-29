@@ -7,467 +7,151 @@ interface AnnieMascotProps {
   interactive?: boolean;
 }
 
-type CatBehavior = "walk" | "sit" | "stretch" | "pounce" | "sleep";
+type IdleMode = "rest" | "groom" | "nap" | "purr";
 
-const P = {
-  O: "#5A6372", // crisp gunmetal rim
-  H: "#9CA6B4", // brushed chrome highlight
-  B: "#15171D", // obsidian fur
-  S: "#232732", // carbon charcoal shading
-  M: "#3A4252", // inner ear / paw pad
-  W: "#F4F6F8", // metallic white catchlight
-  E: "#D6DCE2", // luminous silver eye
-  K: "#0D0E11", // pupil
+const PALETTE: Record<string, string> = {
+  O: "#565F6D", // crisp gunmetal rim
+  H: "#9CA6B4", // brushed chrome top specular
+  B: "#14161C", // deep obsidian fur
+  S: "#222631", // carbon charcoal shading
+  M: "#394150", // inner ear & paw highlight
+  N: "#929BA8", // tiny silver nose
 };
 
-/**
- * Side-profile 32x24 animated pixel cat SVG with true 4-frame leg walk cycle,
- * stretch, pounce, sit, and sleep poses. Faces right by default; flip with scaleX(-1).
- */
-function SideCatSvg({
-  pose,
-  frame,
-  blink,
-  facingLeft,
-  size = 56,
-}: {
-  pose: CatBehavior;
-  frame: number;
-  blink: boolean;
-  facingLeft: boolean;
-  size?: number;
-}) {
-  const stepBob = pose === "walk" && (frame === 1 || frame === 3) ? -1 : 0;
-  const tailShift = frame % 2 === 0 ? 0 : 1;
+// Classic rested sitting cat silhouette (32x32, true to reference)
+const HEAD_GRID: string[] = [
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  ".....OBMBBHHHHBBMBO.............",
+  ".....OBBBSSSSSSBBBO.............",
+  ".....OBBBBBBBBBBBBO.............",
+  ".....OSBBBBBBBBBBSO.............",
+  ".....OSBBBBBBBBBBSO.............",
+  ".....OBBBBBNNBBBBBO.............",
+  "......OBSBSSSSBSBO..............",
+  ".......OBBSSSSBBO...............",
+  "........OOBBBBOO................",
+];
 
-  return (
-    <svg
-      viewBox="0 0 32 24"
-      width={size}
-      height={Math.round((size * 24) / 32)}
-      shapeRendering="crispEdges"
-      style={{ transform: facingLeft ? "scaleX(-1)" : undefined }}
-      className="overflow-visible"
-      aria-hidden="true"
-    >
-      {/* Ground shadow */}
-      <rect
-        x={pose === "pounce" ? 9 : 7}
-        y="22"
-        width={pose === "pounce" ? 14 : 18}
-        height="1"
-        fill="#A8B0B8"
-        opacity={pose === "pounce" ? 0.14 : 0.24}
-      />
+const BODY_GRID: string[] = [
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "................................",
+  "........OSSBBBBO................",
+  "........OSSBBBBBO...............",
+  ".......OSSBBBBBBBO..............",
+  ".......OSBBBBBSBBBO.............",
+  ".......OSBBBBBBSSBBO............",
+  ".......OSBBSBBBSSBBO............",
+  ".......OBBBSBBBBSSBBO...........",
+  ".......OBSBSBBBBSSBBO...........",
+  ".......OBSBSBBBBBSSBO...........",
+  ".......OBSBSBBBBBBBBO...........",
+  ".......OBSBSBBBBBBBBO...........",
+  ".......OBSMBSBMBBBBBO...........",
+  "......OBMMOBMMOBBBBBO...........",
+  "......OOOOOOOOOOOOOOO...........",
+];
 
-      {pose === "sleep" ? (
-        /* === COZY CURLED SLEEPING CAT === */
-        <g>
-          {/* Curled body loaf */}
-          <rect x="8" y="15" width="15" height="1" fill={P.O} />
-          <rect x="7" y="16" width="1" height="5" fill={P.O} />
-          <rect x="23" y="16" width="1" height="5" fill={P.O} />
-          <rect x="8" y="16" width="15" height="5" fill={P.B} />
-          <rect x="9" y="16" width="8" height="2" fill={P.S} />
-          <rect x="10" y="15" width="5" height="1" fill={P.H} />
-          {/* Tail wrapped around front */}
-          <rect x="8" y="21" width="15" height="1" fill={P.O} />
-          <rect x="9" y="20" width="9" height="1" fill={P.S} />
-          <rect x="18" y="20" width="3" height="1" fill={P.M} />
-          {/* Tucked head + ears */}
-          <rect x="19" y="13" width="2" height="2" fill={P.O} />
-          <rect x="20" y="14" width="1" height="1" fill={P.M} />
-          <rect x="23" y="13" width="2" height="2" fill={P.O} />
-          <rect x="23" y="14" width="1" height="1" fill={P.M} />
-          <rect x="18" y="15" width="8" height="5" fill={P.B} />
-          <rect x="25" y="15" width="1" height="5" fill={P.O} />
-          {/* Closed peaceful eye */}
-          <rect x="21" y="17" width="3" height="1" fill={P.H} />
-          {/* Floating z Z */}
-          <rect x={25 + tailShift} y={9 - tailShift} width="2" height="1" fill={P.E} opacity="0.85" />
-          <rect x={26 + tailShift} y={10 - tailShift} width="1" height="1" fill={P.E} opacity="0.85" />
-          <rect x={25 + tailShift} y={11 - tailShift} width="2" height="1" fill={P.E} opacity="0.85" />
-        </g>
-      ) : pose === "stretch" ? (
-        /* === CLASSIC ARCHED DOWNWARD CAT STRETCH === */
-        <g>
-          {/* High tail */}
-          <rect x="6" y="4" width="2" height="1" fill={P.H} />
-          <rect x="5" y="5" width="1" height="5" fill={P.O} />
-          <rect x="6" y="5" width="1" height="6" fill={P.B} />
-          <rect x="7" y="6" width="1" height="5" fill={P.O} />
-          {/* High hips & sloped back */}
-          <rect x="7" y="10" width="6" height="1" fill={P.O} />
-          <rect x="8" y="10" width="3" height="1" fill={P.H} />
-          <rect x="6" y="11" width="1" height="5" fill={P.O} />
-          <rect x="7" y="11" width="7" height="5" fill={P.B} />
-          <rect x="8" y="12" width="4" height="3" fill={P.S} />
-          <rect x="13" y="12" width="5" height="4" fill={P.B} />
-          <rect x="13" y="11" width="4" height="1" fill={P.O} />
-          <rect x="17" y="13" width="4" height="4" fill={P.B} />
-          {/* Back legs standing tall */}
-          <rect x="7" y="16" width="1" height="6" fill={P.O} />
-          <rect x="8" y="16" width="2" height="5" fill={P.B} />
-          <rect x="10" y="16" width="1" height="6" fill={P.O} />
-          <rect x="8" y="21" width="3" height="1" fill={P.M} />
-          {/* Low head + happy closed stretch eyes */}
-          <rect x="20" y="11" width="1" height="2" fill={P.H} />
-          <rect x="21" y="12" width="1" height="1" fill={P.M} />
-          <rect x="24" y="11" width="1" height="2" fill={P.H} />
-          <rect x="19" y="13" width="7" height="5" fill={P.B} />
-          <rect x="19" y="13" width="7" height="1" fill={P.O} />
-          <rect x="26" y="14" width="1" height="4" fill={P.O} />
-          <rect x="22" y="15" width="3" height="1" fill={P.W} />
-          {/* Extended front paws stretching forward */}
-          <rect x="21" y="19" width="7" height="2" fill={P.B} />
-          <rect x="21" y="18" width="7" height="1" fill={P.O} />
-          <rect x="26" y="20" width="3" height="1" fill={P.H} />
-          <rect x="21" y="21" width="8" height="1" fill={P.O} />
-        </g>
-      ) : (
-        /* === WALK / SIT / POUNCE CAT === */
-        <g transform={`translate(0, ${pose === "pounce" ? -3 : stepBob})`}>
-          {/* Curved animated tail */}
-          <rect x={4 + tailShift} y="5" width="3" height="1" fill={P.H} />
-          <rect x={3 + tailShift} y="6" width="1" height="2" fill={P.O} />
-          <rect x={6 + tailShift} y="6" width="1" height="4" fill={P.O} />
-          <rect x={5 + tailShift} y="6" width="1" height="5" fill={P.B} />
-          <rect x={6 + tailShift} y="10" width="2" height="3" fill={P.B} />
-          <rect x={5 + tailShift} y="10" width="1" height="3" fill={P.O} />
-          <rect x={7 + tailShift} y="12" width="2" height="2" fill={P.S} />
+const TAIL_FRAMES: Array<Array<[number, number, string]>> = [
+  [
+    [21, 26, "O"], [22, 26, "O"], [21, 27, "B"], [22, 27, "O"],
+    [22, 25, "O"], [23, 25, "O"], [23, 26, "O"],
+    [23, 24, "B"], [24, 24, "O"], [22, 24, "O"],
+    [23, 23, "B"], [24, 23, "O"], [22, 23, "O"],
+    [23, 22, "S"], [24, 22, "O"], [22, 22, "O"],
+    [22, 21, "S"], [23, 21, "O"], [21, 21, "O"],
+    [22, 20, "B"], [23, 20, "O"], [21, 20, "O"],
+    [22, 19, "B"], [23, 19, "O"], [21, 19, "O"],
+    [23, 18, "S"], [24, 18, "O"], [22, 18, "O"],
+    [24, 17, "S"], [25, 17, "O"], [23, 17, "O"],
+    [24, 16, "B"], [25, 16, "H"], [26, 16, "O"], [23, 16, "O"],
+    [24, 15, "H"], [25, 15, "H"], [26, 15, "O"],
+    [26, 17, "S"], [27, 17, "O"],
+    [26, 18, "O"],
+  ],
+  [
+    [21, 26, "O"], [22, 26, "O"], [21, 27, "B"], [22, 27, "O"],
+    [22, 25, "O"], [23, 25, "O"], [23, 26, "O"],
+    [23, 24, "B"], [24, 24, "O"], [22, 24, "O"],
+    [24, 23, "B"], [25, 23, "O"], [23, 23, "O"],
+    [24, 22, "S"], [25, 22, "O"], [23, 22, "O"],
+    [23, 21, "S"], [24, 21, "O"], [22, 21, "O"],
+    [23, 20, "B"], [24, 20, "O"], [22, 20, "O"],
+    [23, 19, "B"], [24, 19, "O"], [22, 19, "O"],
+    [24, 18, "S"], [25, 18, "O"], [23, 18, "O"],
+    [25, 17, "S"], [26, 17, "O"], [24, 17, "O"],
+    [25, 16, "B"], [26, 16, "H"], [27, 16, "O"], [24, 16, "O"],
+    [25, 15, "H"], [26, 15, "H"], [27, 15, "O"],
+    [27, 17, "S"], [28, 17, "O"],
+    [27, 18, "O"],
+  ],
+  [
+    [21, 26, "O"], [22, 26, "O"], [21, 27, "B"], [22, 27, "O"],
+    [22, 25, "O"], [23, 25, "O"], [23, 26, "O"],
+    [23, 24, "B"], [24, 24, "O"], [22, 24, "O"],
+    [23, 23, "B"], [24, 23, "O"], [22, 23, "O"],
+    [22, 22, "S"], [23, 22, "O"], [21, 22, "O"],
+    [22, 21, "S"], [23, 21, "O"], [21, 21, "O"],
+    [21, 20, "B"], [22, 20, "O"], [20, 20, "O"],
+    [21, 19, "B"], [22, 19, "O"], [20, 19, "O"],
+    [22, 18, "S"], [23, 18, "O"], [21, 18, "O"],
+    [23, 17, "S"], [24, 17, "O"], [22, 17, "O"],
+    [23, 16, "B"], [24, 16, "H"], [25, 16, "O"], [22, 16, "O"],
+    [23, 15, "H"], [24, 15, "H"], [25, 15, "O"],
+    [25, 17, "S"], [26, 17, "O"],
+    [25, 18, "O"],
+  ],
+];
 
-          {/* Sleek horizontal torso */}
-          <rect x="9" y="11" width="11" height="1" fill={P.O} />
-          <rect x="11" y="11" width="5" height="1" fill={P.H} />
-          <rect x="8" y="12" width="1" height="5" fill={P.O} />
-          <rect x="9" y="12" width="12" height="5" fill={P.B} />
-          <rect x="10" y="12" width="6" height="2" fill={P.S} />
-          <rect x="18" y="13" width="3" height="3" fill={P.S} />
-          <rect x="9" y="17" width="12" height="1" fill={P.O} />
+const TAIL_CYCLE = [0, 1, 2, 1];
 
-          {/* === 4 REAL ANIMATED LEGS === */}
-          {pose === "pounce" ? (
-            /* Playful pounce: front paws leaping forward, back legs kicking! */
-            <>
-              {/* Back legs kicking back */}
-              <rect x="7" y="17" width="2" height="3" fill={P.B} />
-              <rect x="6" y="19" width="2" height="2" fill={P.O} />
-              <rect x="10" y="17" width="2" height="3" fill={P.S} />
-              {/* Front paws reaching out playfully */}
-              <rect x="20" y="16" width="4" height="2" fill={P.B} />
-              <rect x="23" y="16" width="2" height="2" fill={P.H} />
-              <rect x="19" y="18" width="4" height="1" fill={P.O} />
-            </>
-          ) : pose === "sit" ? (
-            /* Seated legs with gentle paw tap */
-            <>
-              <rect x="9" y="17" width="4" height="4" fill={P.B} />
-              <rect x="8" y="17" width="1" height="4" fill={P.O} />
-              <rect x="9" y="21" width="5" height="1" fill={P.O} />
-              <rect x="17" y="17" width="3" height="4" fill={P.B} />
-              <rect x="16" y="17" width="1" height="4" fill={P.O} />
-              <rect x="20" y="17" width="1" height="4" fill={P.O} />
-              <rect x="17" y={21 - (frame % 2)} width="4" height="1" fill={frame % 2 ? P.H : P.M} />
-            </>
-          ) : frame === 0 ? (
-            /* Walk frame 0: wide stride */
-            <>
-              {/* Back-left far back */}
-              <rect x="8" y="17" width="2" height="4" fill={P.S} />
-              <rect x="7" y="20" width="2" height="2" fill={P.O} />
-              {/* Back-right slightly forward */}
-              <rect x="11" y="17" width="2" height="4" fill={P.B} />
-              <rect x="11" y="21" width="3" height="1" fill={P.M} />
-              {/* Front-left back */}
-              <rect x="16" y="17" width="2" height="4" fill={P.S} />
-              <rect x="16" y="21" width="2" height="1" fill={P.O} />
-              {/* Front-right reaching forward */}
-              <rect x="19" y="17" width="2" height="4" fill={P.B} />
-              <rect x="20" y="20" width="2" height="2" fill={P.H} />
-            </>
-          ) : frame === 1 ? (
-            /* Walk frame 1: passing mid-stride */
-            <>
-              <rect x="10" y="17" width="2" height="4" fill={P.B} />
-              <rect x="10" y="21" width="3" height="1" fill={P.M} />
-              <rect x="12" y="17" width="2" height="3" fill={P.S} />
-              <rect x="17" y="17" width="2" height="4" fill={P.B} />
-              <rect x="17" y="21" width="3" height="1" fill={P.M} />
-              <rect x="19" y="17" width="2" height="3" fill={P.S} />
-            </>
-          ) : frame === 2 ? (
-            /* Walk frame 2: opposite stride */
-            <>
-              {/* Back-right reaching forward */}
-              <rect x="12" y="17" width="2" height="4" fill={P.B} />
-              <rect x="13" y="20" width="2" height="2" fill={P.H} />
-              {/* Back-left trailing */}
-              <rect x="9" y="17" width="2" height="4" fill={P.S} />
-              <rect x="8" y="21" width="2" height="1" fill={P.O} />
-              {/* Front-right pushing off */}
-              <rect x="17" y="17" width="2" height="4" fill={P.B} />
-              <rect x="16" y="21" width="3" height="1" fill={P.O} />
-              {/* Front-left reaching forward */}
-              <rect x="20" y="17" width="2" height="4" fill={P.S} />
-              <rect x="21" y="20" width="2" height="2" fill={P.M} />
-            </>
-          ) : (
-            /* Walk frame 3: passing gather */
-            <>
-              <rect x="9" y="17" width="2" height="4" fill={P.B} />
-              <rect x="9" y="21" width="3" height="1" fill={P.M} />
-              <rect x="11" y="17" width="2" height="3" fill={P.S} />
-              <rect x="18" y="17" width="2" height="4" fill={P.B} />
-              <rect x="18" y="21" width="3" height="1" fill={P.M} />
-              <rect x="16" y="17" width="2" height="3" fill={P.S} />
-            </>
-          )}
-
-          {/* === HEAD + POINTED EARS + EXPRESSIVE EYES === */}
-          {/* Back ear */}
-          <rect x="19" y="4" width="1" height="2" fill={P.H} />
-          <rect x="20" y="5" width="1" height="2" fill={P.M} />
-          {/* Front ear */}
-          <rect x="24" y="4" width="1" height="2" fill={P.H} />
-          <rect x="23" y="5" width="1" height="2" fill={P.M} />
-          {/* Head shape */}
-          <rect x="19" y="6" width="6" height="1" fill={P.O} />
-          <rect x="20" y="6" width="4" height="1" fill={P.H} />
-          <rect x="18" y="7" width="1" height="6" fill={P.O} />
-          <rect x="19" y="7" width="7" height="6" fill={P.B} />
-          <rect x="26" y="7" width="1" height="5" fill={P.O} />
-          <rect x="20" y="13" width="6" height="1" fill={P.O} />
-          {/* Tiny silver nose */}
-          <rect x="26" y="10" width="1" height="1" fill={P.H} />
-          {/* Whiskers */}
-          <rect x="27" y="10" width="2" height="1" fill="#A8B0B8" opacity="0.4" />
-          <rect x="27" y="12" width="2" height="1" fill="#A8B0B8" opacity="0.3" />
-
-          {/* Expressive eye */}
-          {pose === "pounce" ? (
-            /* Joyful ^ eye + sparkles */
-            <>
-              <rect x="22" y="10" width="1" height="1" fill={P.E} />
-              <rect x="23" y="9" width="1" height="1" fill={P.W} />
-              <rect x="24" y="10" width="1" height="1" fill={P.E} />
-              <rect x="27" y="3" width="1" height="3" fill={P.W} />
-              <rect x="26" y="4" width="3" height="1" fill={P.W} />
-            </>
-          ) : blink ? (
-            <rect x="22" y="9" width="3" height="1" fill={P.H} />
-          ) : (
-            <>
-              <rect x="22" y="8" width="3" height="2" fill={P.E} />
-              <rect x="22" y="8" width="1" height="1" fill={P.W} />
-              <rect x="24" y="9" width="1" height="1" fill={P.K} />
-            </>
-          )}
-        </g>
-      )}
-    </svg>
-  );
+function toRects(grid: string[]) {
+  const out: Array<{ x: number; y: number; w: number; fill: string }> = [];
+  for (let y = 0; y < grid.length; y++) {
+    const row = grid[y];
+    let x = 0;
+    while (x < row.length) {
+      const fill = PALETTE[row[x]];
+      if (!fill) {
+        x++;
+        continue;
+      }
+      let w = 1;
+      while (x + w < row.length && row[x + w] === row[x]) w++;
+      out.push({ x, y, w, fill });
+      x += w;
+    }
+  }
+  return out;
 }
 
-/**
- * Interactive Roaming Pixel Cat Stage:
- * Walks across the track with a real 4-legged stride cycle, pauses to stretch,
- * sits, naps, bats a rolling silver pixel yarn ball, and trots toward wherever you click!
- */
-export function RoamingPixelCat({
-  busy = false,
-  compact = false,
-  className = "",
-}: {
-  busy?: boolean;
-  compact?: boolean;
-  className?: string;
-}) {
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [xPct, setXPct] = useState(46);
-  const [facingLeft, setFacingLeft] = useState(false);
-  const [pose, setPose] = useState<CatBehavior>("walk");
-  const [frame, setFrame] = useState(0);
-  const [blink, setBlink] = useState(false);
-  const [ballPct, setBallPct] = useState(68);
-  const targetRef = useRef<number | null>(null);
-  const reducedRef = useRef(false);
-
-  useEffect(() => {
-    reducedRef.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reducedRef.current) {
-      setPose("sit");
-      return;
-    }
-
-    // Blink timer
-    let blinkTimer: number | undefined;
-    const blinkInt = window.setInterval(() => {
-      setBlink(true);
-      blinkTimer = window.setTimeout(() => setBlink(false), 140);
-    }, 3900);
-
-    // Leg & animation frame ticker
-    const frameInt = window.setInterval(() => {
-      setFrame((f) => (f + 1) % 4);
-    }, busy ? 130 : 190);
-
-    return () => {
-      window.clearInterval(blinkInt);
-      window.clearInterval(frameInt);
-      if (blinkTimer) window.clearTimeout(blinkTimer);
-    };
-  }, [busy]);
-
-  // Autonomous walking / stretching / playing / napping state machine
-  useEffect(() => {
-    if (reducedRef.current) return;
-    let poseTimer = 0;
-
-    const tick = window.setInterval(() => {
-      poseTimer += 1;
-
-      setXPct((curX) => {
-        // If user clicked a target, trot right over to it!
-        if (targetRef.current !== null) {
-          const diff = targetRef.current - curX;
-          if (Math.abs(diff) < 3) {
-            targetRef.current = null;
-            setPose("pounce");
-            setBallPct((b) => (diff >= 0 ? Math.min(90, curX + 14) : Math.max(10, curX - 14)));
-            poseTimer = 0;
-            return curX;
-          }
-          setPose("walk");
-          setFacingLeft(diff < 0);
-          return curX + Math.sign(diff) * 2.4;
-        }
-
-        // Autonomous playful behavior
-        if (busy) {
-          setPose("walk");
-          const next = curX + (facingLeft ? -1.8 : 1.8);
-          if (next > 84) setFacingLeft(true);
-          if (next < 12) setFacingLeft(false);
-          return Math.max(10, Math.min(86, next));
-        }
-
-        if (pose === "pounce" && poseTimer > 9) {
-          setPose("walk");
-          poseTimer = 0;
-        } else if (pose === "stretch" && poseTimer > 16) {
-          setPose("walk");
-          poseTimer = 0;
-        } else if (pose === "sit" && poseTimer > 20) {
-          setPose(poseTimer % 2 === 0 ? "stretch" : "walk");
-          poseTimer = 0;
-        } else if (pose === "sleep" && poseTimer > 32) {
-          setPose("stretch");
-          poseTimer = 0;
-        } else if (pose === "walk") {
-          const step = facingLeft ? -1.3 : 1.3;
-          const next = curX + step;
-          // Bat the pixel yarn ball if cat walks into it!
-          if (Math.abs(next - ballPct) < 5) {
-            setPose("pounce");
-            setBallPct(facingLeft ? Math.max(8, next - 18) : Math.min(92, next + 18));
-            poseTimer = 0;
-            return curX;
-          }
-          if (next > 84) {
-            setFacingLeft(true);
-            if (poseTimer > 24) {
-              setPose("sit");
-              poseTimer = 0;
-            }
-          } else if (next < 12) {
-            setFacingLeft(false);
-            if (poseTimer > 24) {
-              setPose("stretch");
-              poseTimer = 0;
-            }
-          } else if (poseTimer > 42) {
-            setPose(Math.random() > 0.45 ? "stretch" : "sleep");
-            poseTimer = 0;
-          }
-          return Math.max(10, Math.min(86, next));
-        }
-        return curX;
-      });
-    }, 110);
-
-    return () => window.clearInterval(tick);
-  }, [busy, pose, facingLeft, ballPct]);
-
-  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const el = stageRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const clickPct = Math.max(10, Math.min(86, ((e.clientX - rect.left) / rect.width) * 100));
-    if (Math.abs(clickPct - xPct) < 10) {
-      // Tapped right on the cat -> instant joyful pounce & bat yarn!
-      setPose("pounce");
-      setBallPct((b) => (b > 50 ? Math.max(12, xPct - 20) : Math.min(88, xPct + 20)));
-      targetRef.current = null;
-    } else {
-      // Clicked elsewhere on the track -> cat trots over and pounces!
-      targetRef.current = clickPct;
-      setBallPct(clickPct);
-      setPose("walk");
-    }
-  };
-
-  const catSize = compact ? 44 : 68;
-
-  return (
-    <div
-      ref={stageRef}
-      onClick={handleStageClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          setPose("pounce");
-          setBallPct((b) => (b > 50 ? 22 : 78));
-        }
-      }}
-      aria-label="Interactive Annie pixel cat playground — click to play"
-      title="Tap anywhere to play with Annie"
-      className={`relative w-full cursor-pointer select-none overflow-visible ${
-        compact ? "h-10" : "h-20 max-w-md"
-      } ${className}`}
-    >
-      {/* Subtle chrome floor track */}
-      {!compact && (
-        <div className="absolute bottom-1 left-4 right-4 h-px bg-gradient-to-r from-transparent via-[#A8B0B8]/25 to-transparent" />
-      )}
-
-      {/* Playable rolling silver pixel yarn ball */}
-      <div
-        className="pointer-events-none absolute bottom-1.5 transition-all duration-500 ease-out"
-        style={{ left: `${ballPct}%`, transform: "translateX(-50%)" }}
-      >
-        <svg viewBox="0 0 6 6" width={compact ? 9 : 12} height={compact ? 9 : 12} shapeRendering="crispEdges" aria-hidden="true">
-          <rect x="2" y="1" width="2" height="4" fill="#A8B0B8" />
-          <rect x="1" y="2" width="4" height="2" fill="#D6DCE2" />
-          <rect x="2" y="2" width="1" height="1" fill="#F4F6F8" />
-        </svg>
-      </div>
-
-      {/* Walking, stretching, pouncing cat */}
-      <div
-        className="pointer-events-none absolute bottom-0.5 transition-[left] duration-100 ease-linear"
-        style={{ left: `${xPct}%`, transform: "translateX(-50%)" }}
-      >
-        <SideCatSvg pose={pose} frame={frame} blink={blink} facingLeft={facingLeft} size={catSize} />
-      </div>
-    </div>
-  );
-}
+const HEAD_RECTS = toRects(HEAD_GRID);
+const BODY_RECTS = toRects(BODY_GRID);
 
 /**
- * Compact AnnieMascot for sidebar / mobile header / thinking indicator.
- * Uses the animated side-profile cat (walks while thinking, sits/stretches/pounces on tap!).
+ * Rested, charming 32x32 sitting pixel cat companion in Obsidian & Brushed Chrome.
+ * Stays calmly in one spot while cycling natural cat behaviors:
+ * - Rested breathing, curled tail sway, cursor-tracking eyes, natural blinks
+ * - Periodic paw-licking / face grooming
+ * - Occasional cozy nap (z Z) that wakes on hover/click or when thinking
+ * - Gentle subtle shift in place + joyful purr hop (^ ^ + :3 + sparkles) on tap
  */
 export function AnnieMascot({
   size = 44,
@@ -475,61 +159,250 @@ export function AnnieMascot({
   state = "idle",
   interactive = true,
 }: AnnieMascotProps) {
-  const [frame, setFrame] = useState(0);
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const purrTimerRef = useRef<number | null>(null);
+
+  const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [blink, setBlink] = useState(false);
-  const [tapPose, setTapPose] = useState<CatBehavior | null>(null);
-  const tapTimerRef = useRef<number | null>(null);
-  const tapCountRef = useRef(0);
+  const [tailStep, setTailStep] = useState(0);
+  const [subFrame, setSubFrame] = useState(0);
+  const [mode, setMode] = useState<IdleMode>("rest");
+  const [shiftX, setShiftX] = useState(0);
 
   useEffect(() => {
     return () => {
-      if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
+      if (purrTimerRef.current !== null) window.clearTimeout(purrTimerRef.current);
     };
   }, []);
 
+  // Wake up immediately when Annie starts thinking
+  useEffect(() => {
+    if (state === "thinking" && (mode === "nap" || mode === "groom")) {
+      setMode("rest");
+    }
+  }, [state, mode]);
+
+  // Cursor-tracking pupils
+  useEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !interactive) return;
+    const onMove = (e: PointerEvent) => {
+      const el = ref.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const dx = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / 240));
+      setGaze({ x: dx > 0.35 ? 1 : dx < -0.35 ? -1 : 0, y: 0 });
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [interactive]);
+
+  // Natural periodic blink
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const ms = state === "thinking" ? 150 : 520;
-    const id = window.setInterval(() => setFrame((f) => (f + 1) % 4), ms);
-    let blinkTimeout: number | undefined;
-    const blinkId = window.setInterval(() => {
+    let t: number | undefined;
+    const i = window.setInterval(() => {
       setBlink(true);
-      blinkTimeout = window.setTimeout(() => setBlink(false), 140);
+      t = window.setTimeout(() => setBlink(false), 140);
     }, 4200);
     return () => {
-      window.clearInterval(id);
-      window.clearInterval(blinkId);
-      if (blinkTimeout) window.clearTimeout(blinkTimeout);
+      window.clearInterval(i);
+      if (t) window.clearTimeout(t);
     };
-  }, [state]);
+  }, []);
+
+  // Tail sway & grooming sub-frame ticker
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const ms = state === "thinking" ? 210 : mode === "groom" ? 320 : 820;
+    const i = window.setInterval(() => {
+      setTailStep((s) => (s + 1) % TAIL_CYCLE.length);
+      setSubFrame((f) => (f + 1) % 4);
+    }, ms);
+    return () => window.clearInterval(i);
+  }, [state, mode]);
+
+  // Natural rested idle cycle: rest -> groom (lick paw) -> rest -> small shift -> cozy nap
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (state === "thinking" || !interactive) return;
+
+    let step = 0;
+    const id = window.setInterval(() => {
+      step = (step + 1) % 10;
+      setMode((cur) => {
+        if (cur === "purr") return cur;
+        if (step === 3 || step === 4) return "groom"; // lick paw for ~5s
+        if (step === 7) {
+          setShiftX((s) => (s === 0 ? 1.5 : s > 0 ? -1.5 : 0)); // tiny calm shift in place
+          return "rest";
+        }
+        if (step === 8 || step === 9) return "nap"; // brief cozy nap
+        return "rest";
+      });
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, [state, interactive]);
 
   const handleClick = () => {
     if (!interactive) return;
-    if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
-    const cycle: CatBehavior[] = ["pounce", "stretch", "walk"];
-    const next = cycle[tapCountRef.current % cycle.length];
-    tapCountRef.current += 1;
-    setTapPose(next);
-    tapTimerRef.current = window.setTimeout(() => {
-      tapTimerRef.current = null;
-      setTapPose(null);
-    }, 1000);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (purrTimerRef.current !== null) window.clearTimeout(purrTimerRef.current);
+    setMode("purr");
+    setTailStep((s) => (s + 1) % TAIL_CYCLE.length);
+    purrTimerRef.current = window.setTimeout(() => {
+      purrTimerRef.current = null;
+      setMode("rest");
+    }, 950);
   };
 
-  const activePose: CatBehavior = tapPose ?? (state === "thinking" ? "walk" : "sit");
+  const tailFrame = TAIL_CYCLE[tailStep];
+  const lickUp = mode === "groom" && subFrame % 2 === 1;
+  const headBobY = mode === "purr" ? -1 : mode === "groom" ? (lickUp ? 0.6 : 0) : subFrame % 2 === 0 ? 0 : 0.25;
+  const earTwitch = mode === "purr" ? -1 : mode === "groom" && lickUp ? 1 : 0;
 
   return (
     <button
+      ref={ref}
       type="button"
       disabled={!interactive}
       onClick={handleClick}
+      onMouseEnter={() => {
+        if (mode === "nap") setMode("rest");
+      }}
       aria-label="Annie pixel cat companion"
-      style={{ width: size, height: size }}
-      className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+      style={{
+        width: size,
+        height: size,
+        transform: `translate3d(${shiftX}px, ${mode === "purr" ? -3 : 0}px, 0)`,
+      }}
+      className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-300 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
         interactive ? "cursor-pointer hover:scale-105 active:scale-95" : "cursor-default"
       } ${className}`}
     >
-      <SideCatSvg pose={activePose} frame={frame} blink={blink} facingLeft={false} size={Math.round(size * 1.15)} />
+      <svg
+        viewBox="0 0 32 32"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        className="overflow-visible"
+        aria-hidden="true"
+      >
+        {/* Soft ground shadow */}
+        <rect
+          x={mode === "purr" ? 8 : 6}
+          y="29"
+          width={mode === "purr" ? 13 : 16}
+          height="1"
+          fill="#A8B0B8"
+          opacity={mode === "purr" ? 0.14 : 0.24}
+        />
+
+        {/* === ANIMATED CURLED TAIL === */}
+        {TAIL_FRAMES[tailFrame].map(([x, y, code], idx) => (
+          <rect key={`t-${idx}`} x={x} y={y} width="1" height="1" fill={PALETTE[code]} />
+        ))}
+
+        {/* === RESTED SITTING BODY === */}
+        {BODY_RECTS.map((r, idx) => (
+          <rect key={`b-${idx}`} x={r.x} y={r.y} width={r.w} height="1" fill={r.fill} />
+        ))}
+
+        {/* === HEAD + EARS + EXPRESSIONS === */}
+        <g transform={`translate(0, ${headBobY})`}>
+          {/* Left ear */}
+          <rect x="6" y={3 + earTwitch} width="1" height="1" fill="#9CA6B4" />
+          <rect x="7" y={3 + earTwitch} width="1" height="1" fill="#565F6D" />
+          <rect x="6" y={4 + earTwitch} width="1" height="2" fill="#565F6D" />
+          <rect x="7" y={4 + earTwitch} width="1" height="2" fill="#394150" />
+          <rect x="8" y={4 + earTwitch} width="1" height="1" fill="#565F6D" />
+          <rect x="8" y={5 + earTwitch} width="1" height="1" fill="#14161C" />
+          <rect x="9" y={5 + earTwitch} width="1" height="1" fill="#565F6D" />
+
+          {/* Right ear */}
+          <rect x="17" y={3 + (mode === "purr" ? -1 : 0)} width="1" height="1" fill="#9CA6B4" />
+          <rect x="16" y={3 + (mode === "purr" ? -1 : 0)} width="1" height="1" fill="#565F6D" />
+          <rect x="17" y={4 + (mode === "purr" ? -1 : 0)} width="1" height="2" fill="#565F6D" />
+          <rect x="16" y={4 + (mode === "purr" ? -1 : 0)} width="1" height="2" fill="#394150" />
+          <rect x="15" y={4 + (mode === "purr" ? -1 : 0)} width="1" height="1" fill="#565F6D" />
+          <rect x="15" y={5 + (mode === "purr" ? -1 : 0)} width="1" height="1" fill="#14161C" />
+          <rect x="14" y={5 + (mode === "purr" ? -1 : 0)} width="1" height="1" fill="#565F6D" />
+
+          {/* Head pixels */}
+          {HEAD_RECTS.map((r, idx) => (
+            <rect key={`h-${idx}`} x={r.x} y={r.y} width={r.w} height="1" fill={r.fill} />
+          ))}
+
+          {/* Subtle whiskers */}
+          <rect x="3" y="10" width="2" height="1" fill="#A8B0B8" opacity="0.35" />
+          <rect x="4" y="12" width="2" height="1" fill="#A8B0B8" opacity="0.25" />
+          <rect x="19" y="10" width="2" height="1" fill="#A8B0B8" opacity="0.35" />
+          <rect x="18" y="12" width="2" height="1" fill="#A8B0B8" opacity="0.25" />
+
+          {/* === EYES BY STATE === */}
+          {mode === "purr" ? (
+            <>
+              <rect x="8" y="10" width="1" height="1" fill="#D6DCE2" />
+              <rect x="9" y="9" width="1" height="1" fill="#F4F6F8" />
+              <rect x="10" y="10" width="1" height="1" fill="#D6DCE2" />
+              <rect x="13" y="10" width="1" height="1" fill="#D6DCE2" />
+              <rect x="14" y="9" width="1" height="1" fill="#F4F6F8" />
+              <rect x="15" y="10" width="1" height="1" fill="#D6DCE2" />
+              <rect x="10" y="12" width="1" height="1" fill="#9CA6B4" />
+              <rect x="13" y="12" width="1" height="1" fill="#9CA6B4" />
+            </>
+          ) : mode === "nap" || mode === "groom" || blink ? (
+            <>
+              <rect x="8" y="10" width="3" height="1" fill="#9CA6B4" />
+              <rect x="13" y="10" width="3" height="1" fill="#9CA6B4" />
+              {/* Tiny tongue pixel during paw-lick */}
+              {mode === "groom" && lickUp && <rect x="11" y="12" width="2" height="1" fill="#D6DCE2" />}
+            </>
+          ) : (
+            <>
+              <rect x="8" y="9" width="3" height="2" fill="#D6DCE2" />
+              <rect x="8" y="9" width="1" height="1" fill="#F4F6F8" />
+              <rect x={9 + (state === "thinking" ? (tailFrame === 1 ? 1 : 0) : gaze.x)} y="10" width="1" height="1" fill="#0D0E11" />
+
+              <rect x="13" y="9" width="3" height="2" fill="#D6DCE2" />
+              <rect x="13" y="9" width="1" height="1" fill="#F4F6F8" />
+              <rect x={14 + (state === "thinking" ? (tailFrame === 1 ? 1 : 0) : gaze.x)} y="10" width="1" height="1" fill="#0D0E11" />
+            </>
+          )}
+        </g>
+
+        {/* === PAW-LICKING / GROOMING OVERLAY === */}
+        {mode === "groom" && (
+          <g transform={`translate(0, ${lickUp ? -1 : 0})`}>
+            <rect x="6" y="13" width="4" height="1" fill="#565F6D" />
+            <rect x="6" y="14" width="4" height="2" fill="#14161C" />
+            <rect x="7" y="14" width="2" height="1" fill="#9CA6B4" />
+            <rect x="6" y="16" width="4" height="1" fill="#565F6D" />
+          </g>
+        )}
+
+        {/* === FLOATING MOOD PIXELS === */}
+        {mode === "purr" && (
+          <g>
+            <rect x="21" y="4" width="1" height="3" fill="#F4F6F8" />
+            <rect x="20" y="5" width="3" height="1" fill="#F4F6F8" />
+            <rect x="3" y="5" width="1" height="1" fill="#D6DCE2" />
+          </g>
+        )}
+        {mode === "nap" && (
+          <g opacity="0.8">
+            <rect x={21 + (subFrame % 2)} y={6 - (subFrame % 2)} width="2" height="1" fill="#D6DCE2" />
+            <rect x={22 + (subFrame % 2)} y={7 - (subFrame % 2)} width="1" height="1" fill="#D6DCE2" />
+            <rect x={21 + (subFrame % 2)} y={8 - (subFrame % 2)} width="2" height="1" fill="#D6DCE2" />
+          </g>
+        )}
+        {state === "thinking" && mode !== "purr" && (
+          <g>
+            <rect x={21 + tailFrame} y="6" width="1" height="1" fill="#F4F6F8" />
+            <rect x={23 + ((tailFrame + 1) % 3)} y="4" width="1" height="1" fill="#A8B0B8" />
+          </g>
+        )}
+      </svg>
     </button>
   );
 }

@@ -49,7 +49,7 @@ export const whatsappAdapter: ChannelAdapter = {
     };
   },
 
-  async sendReply(senderId: string, text: string): Promise<void> {
+  async sendReply(senderId: string, text: string, buttons?: Array<{ label: string; action: string; url?: string }>): Promise<void> {
     const token = process.env.WHATSAPP_ACCESS_TOKEN;
     const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
     if (!token || !phoneId) return;
@@ -58,10 +58,37 @@ export const whatsappAdapter: ChannelAdapter = {
     const check = isUrlAllowed(url);
     if (!check.allowed) throw new Error(`SSRF blocked WhatsApp: ${check.reason}`);
 
-    // WhatsApp uses single *bold* and plain URLs
+    // WhatsApp uses single *bold* and plain URLs (never [label](url))
     const formatted = text
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
       .replace(/\*\*([^*]+)\*\*/g, "*$1*");
+
+    const urlBtn = buttons?.find((b) => b.url?.startsWith("https://"));
+    const payload = urlBtn?.url
+      ? {
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: senderId,
+          type: "interactive",
+          interactive: {
+            type: "cta_url",
+            body: { text: formatted.slice(0, 1024) },
+            action: {
+              name: "cta_url",
+              parameters: {
+                // Meta Cloud API enforces plain-text label <= 20 chars
+                display_text: urlBtn.label.replace(/[*_`~]/g, "").slice(0, 20),
+                url: urlBtn.url,
+              },
+            },
+          },
+        }
+      : {
+          messaging_product: "whatsapp",
+          to: senderId,
+          type: "text",
+          text: { body: formatted },
+        };
 
     await fetch(url, {
       method: "POST",
@@ -69,12 +96,7 @@ export const whatsappAdapter: ChannelAdapter = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        to: senderId,
-        type: "text",
-        text: { body: formatted },
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8_000),
       redirect: "manual",
     });
