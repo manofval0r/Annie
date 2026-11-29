@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { parseIntentDeterministic } from "../../src/llm/provider.js";
+import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2ANegotiation } from "../../src/tools/a2a.js";
+import { validateBrowseUrl } from "../../src/tools/browser.js";
+
+describe("Headless Browser SSRF & Intent Routing", () => {
+  it("blocks non-HTTPS and private/local hosts", () => {
+    expect(validateBrowseUrl("http://example.com").ok).toBe(false);
+    expect(validateBrowseUrl("https://127.0.0.1/admin").ok).toBe(false);
+    expect(validateBrowseUrl("https://169.254.169.254/latest/meta-data").ok).toBe(false);
+    expect(validateBrowseUrl("https://192.168.1.5").ok).toBe(false);
+    expect(validateBrowseUrl("https://news.ycombinator.com").ok).toBe(true);
+  });
+
+  it("parses browse_web, watch_url, and book_venue intents", () => {
+    const b = parseIntentDeterministic("Browse https://news.ycombinator.com");
+    expect(b.intent).toBe("browse_web");
+    expect(b.params.url).toBe("https://news.ycombinator.com");
+
+    const w = parseIntentDeterministic("Watch https://example.com for ticket drops");
+    expect(w.intent).toBe("watch_url");
+    expect(w.params.url).toBe("https://example.com");
+
+    const r = parseIntentDeterministic("Book a table for 4 at Osteria tonight at 8pm");
+    expect(r.intent).toBe("book_venue");
+
+    const c = parseIntentDeterministic("Check available seats for Dune tonight and hold 2 tickets");
+    expect(c.intent).toBe("book_venue");
+  });
+});
+
+describe("Linux Foundation A2A v1.0 Protocol & Venue Negotiation", () => {
+  it("publishes a valid A2A v1.0 Agent Card for Annie", () => {
+    const card = buildAnnieAgentCard("https://anny-bre.pages.dev");
+    expect(card.supportedInterfaces[0].protocolVersion).toBe("1.0");
+    expect(card.supportedInterfaces[0].url).toBe("https://anny-bre.pages.dev/a2a");
+    expect(card.skills.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("negotiates restaurant tables and avoids calendar conflicts", async () => {
+    const res = await runA2ANegotiation({
+      prompt: "Book a table for 2 tonight",
+      origin: "https://anny-bre.pages.dev",
+      busyHours: [19], // busy at 7pm -> skips 7:15 PM, negotiates 8:45 PM
+    });
+    expect(res.venueType).toBe("restaurant");
+    expect(res.slotLabel).toBe("8:45 PM");
+    expect(res.conflictNote).toMatch(/Skipped 7:15 PM/i);
+    expect(res.transcript.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("negotiates cinema seat grid and skips already-taken seats", async () => {
+    const res = await runA2ANegotiation({
+      prompt: "Check available seats for Dune tonight and hold 2 tickets",
+      origin: "https://anny-bre.pages.dev",
+      existingCinemaSeats: ["F4", "F5"],
+    });
+    expect(res.venueType).toBe("cinema");
+    expect(res.seatsOrParty).toContain("G4");
+    expect(res.seatsOrParty).toContain("G5");
+    expect(res.seatGrid?.length).toBe(24);
+  });
+
+  it("handles JSON-RPC message/send on Restaurant and Cinema A2A endpoints", () => {
+    const r = handleRestaurantA2ARpc(
+      { jsonrpc: "2.0", id: 1, method: "message/send", params: { text: "Table for 4" } },
+      ["7:15 PM"]
+    );
+    expect((r.result as any).artifacts[0].data.partySize).toBe(4);
+    expect((r.result as any).artifacts[0].data.recommendedSlot).toBe("8:00 PM");
+
+    const c = handleCinemaA2ARpc(
+      { jsonrpc: "2.0", id: 2, method: "message/send", params: { text: "2 tickets" } },
+      []
+    );
+    expect((c.result as any).artifacts[0].data.heldSeats).toEqual(["F4", "F5"]);
+  });
+});

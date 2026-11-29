@@ -1,6 +1,6 @@
 const UPSTREAM = "https://annie-agent.drawr-edge.workers.dev";
-const API_PREFIXES = ["/api/", "/auth/", "/webhooks/", "/artifacts/", "/calendar/", "/kill/"];
-const API_EXACT = new Set(["/message", "/monitor", "/mcp", "/health"]);
+const API_PREFIXES = ["/api/", "/auth/", "/webhooks/", "/artifacts/", "/calendar/", "/kill/", "/a2a", "/.well-known/"];
+const API_EXACT = new Set(["/message", "/monitor", "/mcp", "/health", "/a2a"]);
 
 export default {
   async fetch(request, env) {

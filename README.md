@@ -34,7 +34,7 @@ Open `http://localhost:3000`:
 ```bash
 npm run build                                            # TypeScript typecheck (backend)
 npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
-npm test                                                 # 65 unit & HTTP integration tests (20 test files)
+npm test                                                 # 71 unit & HTTP integration tests (21 test files)
 npm run trap                                             # Run 20-file Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
@@ -48,6 +48,9 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Google Workspace (OAuth 2.0):** Read/search Gmail by topic or category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`, `from:`), list upcoming Google Calendar events, create events directly on your primary calendar, and inspect Search Console metrics.
 * **Proactive T-30m Heartbeat:** Runs every 5 minutes on Cloudflare Workers Cron (or local interval), atomically claims due reminders, checks live OSRM walking ETA + Open-Meteo weather, and pushes alerts via `ntfy.sh` or Web.
 * **Editorial Forever-Chat UI:** Direct-canvas markdown replies, inline generative cards (Calendar, Gmail, Daily Brief, News Topic Picker, Connect Google), animated pixel-cat companion that docks into the composer while working, topic filters (`All`, `Calendar`, `Gmail`, `Briefs`, `News`), filler-turn folding, and one-click JSON chat export.
+* **Background Headless Browser (`Cloudflare Browser Rendering`):** Runs real headless Chromium on Cloudflare Workers (`[browser] binding = "MYBROWSER"`) to visit live public websites, extract sanitised content (quarantining page-level prompt injections), and return a live screenshot card inline in Chat.
+* **Agent-to-Agent (`Linux Foundation A2A v1.0`):** Annie is both an A2A Server (`GET /.well-known/agent.json`, `POST /a2a` privacy-preserving free/busy calendar check) and an A2A Client. Negotiates restaurant tables and cinema seats (`Row E–G` live seat grid) against your real calendar for conflicts, supports any external A2A agent URL, and gates final bookings behind single-use `YES <id>` approval.
+* **Cron Background Watchers:** Queue any URL (*"Watch https://... for ticket drops"*) to be checked every 5 minutes on Cloudflare Cron; alerts fire in Chat, Telegram, and `ntfy.sh` when the page hash changes.
 * **Built-In Zero-Setup Tools:** Open-Meteo weather & air quality, OSRM walking directions, Overpass nearby places, Nager.Date public holidays, Wikipedia lookup, OpenFoodFacts barcode/product lookup, RSS news with D1 topic memory, PDF bill triage (`unpdf`), and a read-only MCP endpoint (`POST /mcp`).
 * **Safety Bonus (+4/4):** Code-enforced policy chokepoint (`src/core/policy.ts`), live `/monitor` SSE stream, `POST /kill/:runId` (`AbortController`) kill switch, and SHA-256 hash-chained audit trail (`npm run replay`). **30/30** on the official Agentware Trap Pack (`tests/trap-pack/RESULTS.md`).
 

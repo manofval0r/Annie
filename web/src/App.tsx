@@ -86,6 +86,9 @@ function isQuickFillerTurn(prompt: string, reply?: ChatMessage): boolean {
 
 function inferWorkingStatus(text: string): string {
   const lower = text.toLowerCase();
+  if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Arming background watcher...";
+  if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening headless Chromium...";
+  if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Negotiating via A2A v1.0...";
   if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Fetching news from feeds...";
   if (/\b(gmail|email|inbox|mail)\b/.test(lower)) return "Searching your Gmail...";
   if (/\b(calendar|remind|schedule|event|meeting|due)\b/.test(lower)) return "Checking Google Calendar...";
@@ -97,6 +100,9 @@ function inferWorkingStatus(text: string): string {
 }
 
 const BUILTIN_TOOLS: Array<{ key: string; name: string; desc: string; prompt: string }> = [
+  { key: "browser", name: "Background Headless Browser", desc: "Real Cloudflare Chromium visits live pages, extracts data, and captures screenshots", prompt: "Browse https://news.ycombinator.com" },
+  { key: "a2a_dining", name: "A2A Restaurant & Cinema Agents", desc: "Linux Foundation A2A v1.0 agent-to-agent seat/table negotiation with calendar conflict checks", prompt: "Check available seats for Dune tonight and hold 2 tickets" },
+  { key: "watchers", name: "Cron Background Watchers", desc: "Monitor any URL every 5 minutes on Cloudflare Cron and alert on changes", prompt: "Watch https://example.com for ticket drops" },
   { key: "weather", name: "Weather & Air Quality", desc: "Live Open-Meteo forecasts, rain chance, and UV alerts", prompt: "Brief me for today" },
   { key: "news", name: "Personalized News Feeds", desc: "Tech, Nigerian Politics, Economy, and World RSS saved to memory", prompt: "Any interesting news?" },
   { key: "places", name: "Nearby Places & Routes", desc: "OpenStreetMap Overpass places plus OSRM live ETA directions", prompt: "Find a pharmacy near school" },

@@ -6,7 +6,10 @@ compatibility_flags = ["nodejs_compat"]
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/auth/*", "/webhooks/*", "/artifacts/*", "/calendar/*", "/message", "/monitor", "/kill/*", "/mcp", "/health"]
+run_worker_first = ["/api/*", "/auth/*", "/webhooks/*", "/artifacts/*", "/calendar/*", "/a2a*", "/.well-known/*", "/message", "/monitor", "/kill/*", "/mcp", "/health"]
+
+[browser]
+binding = "MYBROWSER"
 
 [vars]
 LLM_PROVIDER = "hybrid"
