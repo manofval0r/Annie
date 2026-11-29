@@ -1,3 +1,12 @@
+// Load local .env natively on Node >=20.12 (zero external dotenv dependency)
+try {
+  process.loadEnvFile();
+} catch (err) {
+  if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+    console.warn("Could not load .env:", err);
+  }
+}
+
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { tickHeartbeat } from "./core/heartbeat.js";
