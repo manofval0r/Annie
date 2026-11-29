@@ -1,15 +1,26 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Paperclip } from "lucide-react";
 
 interface FloatingComposerProps {
   onSend: (text: string) => Promise<void>;
   onAttachFile: (file: File) => Promise<void>;
   disabled?: boolean;
+  draft?: string;
+  onDraftConsumed?: () => void;
 }
 
-export function FloatingComposer({ onSend, onAttachFile, disabled }: FloatingComposerProps) {
+export function FloatingComposer({ onSend, onAttachFile, disabled, draft, onDraftConsumed }: FloatingComposerProps) {
   const [text, setText] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (draft) {
+      setText(draft);
+      onDraftConsumed?.();
+      window.setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [draft, onDraftConsumed]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +62,7 @@ export function FloatingComposer({ onSend, onAttachFile, disabled }: FloatingCom
           className="pointer-events-auto flex flex-1 items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
         >
           <input
+            ref={inputRef}
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
