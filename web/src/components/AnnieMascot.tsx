@@ -8,8 +8,9 @@ interface AnnieMascotProps {
 }
 
 /**
- * Minimalist 2D pixelated glyph companion for Annie (11x11 crispEdges grid).
- * Tracks pointer subtly with pixel eyes, blinks naturally, and responds to clicks.
+ * Refined 16x16 2D pixelated companion glyph for Annie.
+ * Features stepped pixel silhouette, ear-node accents, subtle specular eye glints,
+ * pointer-tracking gaze, natural blinking, click wink, and thinking scanline.
  */
 export function AnnieMascot({
   size = 36,
@@ -40,9 +41,9 @@ export function AnnieMascot({
       const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
-      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 260));
-      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 260));
-      setGaze({ x: Math.round(dx * 2) * 0.25, y: Math.round(dy * 2) * 0.25 });
+      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 240));
+      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 240));
+      setGaze({ x: Math.round(dx * 2) * 0.35, y: Math.round(dy * 2) * 0.35 });
     };
 
     window.addEventListener("pointermove", onMove, { passive: true });
@@ -55,8 +56,8 @@ export function AnnieMascot({
     let blinkTimeout: number | undefined;
     const interval = window.setInterval(() => {
       setBlink(true);
-      blinkTimeout = window.setTimeout(() => setBlink(false), 140);
-    }, 4200);
+      blinkTimeout = window.setTimeout(() => setBlink(false), 130);
+    }, 4000);
     return () => {
       window.clearInterval(interval);
       if (blinkTimeout) window.clearTimeout(blinkTimeout);
@@ -66,7 +67,7 @@ export function AnnieMascot({
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced || state !== "thinking") return;
-    const id = window.setInterval(() => setTick((t) => (t + 1) % 5), 180);
+    const id = window.setInterval(() => setTick((t) => (t + 1) % 6), 160);
     return () => window.clearInterval(id);
   }, [state]);
 
@@ -81,7 +82,10 @@ export function AnnieMascot({
     }, 260);
   };
 
-  const frameColor = state === "alert" ? "#F4F6F8" : "#D6DCE2";
+  const border = state === "alert" ? "#F4F6F8" : "#D6DCE2";
+  const eyeXLeft = 5 + gaze.x;
+  const eyeXRight = 10 + gaze.x;
+  const eyeY = 6 + gaze.y;
 
   return (
     <button
@@ -92,58 +96,77 @@ export function AnnieMascot({
       aria-label="Annie pixel glyph"
       style={{ width: size, height: size }}
       className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-        interactive ? "cursor-pointer active:scale-90" : "cursor-default"
+        interactive ? "cursor-pointer hover:scale-105 active:scale-90" : "cursor-default"
       } ${className}`}
     >
       <svg
-        viewBox="0 0 11 11"
+        viewBox="0 0 16 16"
         width={size}
         height={size}
         shapeRendering="crispEdges"
         className="overflow-visible"
         aria-hidden="true"
       >
-        {/* Outer pixel antenna & frame */}
-        <rect x="5" y="0" width="1" height="1" fill="#A8B0B8" />
-        <rect x="2" y="1" width="7" height="1" fill={frameColor} />
-        <rect x="1" y="2" width="1" height="6" fill={frameColor} />
-        <rect x="9" y="2" width="1" height="6" fill={frameColor} />
-        <rect x="2" y="8" width="7" height="1" fill={frameColor} />
-        {/* Pixel base shadow / stand */}
-        <rect x="3" y="10" width="5" height="1" fill="#A8B0B8" opacity="0.45" />
+        {/* Top antenna */}
+        <rect x="7" y="0" width="2" height="1" fill="#F4F6F8" />
+        <rect x="7" y="1" width="2" height="1" fill="#A8B0B8" />
 
-        {/* Obsidian face screen */}
-        <rect x="2" y="2" width="7" height="6" fill="#0D0E11" />
+        {/* Stepped rounded-pixel outer shell */}
+        <rect x="4" y="2" width="8" height="1" fill={border} />
+        <rect x="3" y="3" width="1" height="1" fill={border} />
+        <rect x="12" y="3" width="1" height="1" fill={border} />
+        <rect x="2" y="4" width="1" height="7" fill={border} />
+        <rect x="13" y="4" width="1" height="7" fill={border} />
+        <rect x="3" y="11" width="1" height="1" fill={border} />
+        <rect x="12" y="11" width="1" height="1" fill={border} />
+        <rect x="4" y="12" width="8" height="1" fill={border} />
 
-        {/* Interactive eyes */}
+        {/* Side ear nodes */}
+        <rect x="1" y="6" width="1" height="3" fill="#A8B0B8" />
+        <rect x="14" y="6" width="1" height="3" fill="#A8B0B8" />
+
+        {/* Inner charcoal bezel + obsidian visor */}
+        <rect x="4" y="3" width="8" height="9" fill="#1A1C20" />
+        <rect x="3" y="4" width="10" height="7" fill="#0D0E11" />
+        {/* Subtle top visor highlight */}
+        <rect x="4" y="4" width="8" height="1" fill="#1A1C20" />
+
+        {/* Interactive eyes or thinking scanner */}
         {state === "thinking" ? (
           <>
-            <rect x={3 + tick} y="4" width="1" height="1" fill="#F4F6F8" />
-            <rect x={3 + ((tick + 1) % 5)} y="4" width="1" height="1" fill="#A8B0B8" />
-            <rect x={3 + ((tick + 2) % 5)} y="4" width="1" height="1" fill="#A8B0B8" opacity="0.4" />
+            <rect x={4 + tick} y="7" width="2" height="1" fill="#F4F6F8" />
+            <rect x={4 + ((tick + 2) % 6)} y="7" width="1" height="1" fill="#A8B0B8" />
+            <rect x={4 + ((tick + 3) % 6)} y="7" width="1" height="1" fill="#A8B0B8" opacity="0.45" />
           </>
         ) : (
           <>
-            {/* Left eye */}
-            <rect
-              x={3 + gaze.x}
-              y={blink ? 5 : 4 + gaze.y}
-              width="1"
-              height={blink ? 1 : 2}
-              fill="#F4F6F8"
-            />
+            {/* Left eye (2x2 with glint when open) */}
+            {blink ? (
+              <rect x={eyeXLeft} y="7" width="2" height="1" fill="#D6DCE2" />
+            ) : (
+              <>
+                <rect x={eyeXLeft} y={eyeY} width="2" height="2" fill="#D6DCE2" />
+                <rect x={eyeXLeft} y={eyeY} width="1" height="1" fill="#F4F6F8" />
+              </>
+            )}
+
             {/* Right eye (winks on click) */}
-            <rect
-              x={7 + gaze.x}
-              y={blink || wink ? 5 : 4 + gaze.y}
-              width="1"
-              height={blink || wink ? 1 : 2}
-              fill="#F4F6F8"
-            />
-            {/* Subtle pixel smile / neutral glyph */}
-            <rect x="4" y="7" width="3" height="1" fill={wink ? "#F4F6F8" : "#A8B0B8"} opacity={wink ? 1 : 0.65} />
+            {blink || wink ? (
+              <rect x={eyeXRight} y="7" width="2" height="1" fill="#F4F6F8" />
+            ) : (
+              <>
+                <rect x={eyeXRight} y={eyeY} width="2" height="2" fill="#D6DCE2" />
+                <rect x={eyeXRight} y={eyeY} width="1" height="1" fill="#F4F6F8" />
+              </>
+            )}
+
+            {/* Stepped pixel smile */}
+            <rect x="6" y="10" width="4" height="1" fill={wink ? "#F4F6F8" : "#A8B0B8"} opacity={wink ? 1 : 0.75} />
           </>
         )}
+
+        {/* Ground shadow */}
+        <rect x="5" y="14" width="6" height="1" fill="#A8B0B8" opacity="0.35" />
       </svg>
     </button>
   );
