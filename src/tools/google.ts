@@ -86,6 +86,51 @@ export async function fetchGmailInbox(
 }
 
 /**
+ * Creates a real Google Calendar event via Calendar API v3 when the user has a live OAuth token.
+ */
+export async function createGoogleCalendarEvent(
+  accessToken: string,
+  title: string,
+  eventAtIso: string,
+  location?: string | null,
+  signal?: AbortSignal
+): Promise<{ created: boolean; htmlLink?: string }> {
+  if (!accessToken || accessToken.startsWith("sandbox_") || accessToken.startsWith("sandbox-")) {
+    return { created: false };
+  }
+  const url = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  if (!isUrlAllowed(url).allowed) return { created: false };
+
+  const startMs = Date.parse(eventAtIso);
+  if (!Number.isFinite(startMs)) return { created: false };
+  const endIso = new Date(startMs + 3600_000).toISOString();
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        summary: title.slice(0, 200),
+        location: location || undefined,
+        start: { dateTime: eventAtIso },
+        end: { dateTime: endIso },
+      }),
+      signal: combineSignal(signal),
+      redirect: "error",
+    });
+    if (!res.ok) return { created: false };
+    const data = (await res.json()) as { htmlLink?: string };
+    return { created: true, htmlLink: data.htmlLink };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { created: false };
+  }
+}
+
+/**
  * Generates a CSRF-protected Google OAuth 2.0 consent URL with a single-use random state nonce.
  */
 export function buildGoogleOAuthUrl(userId: string): string | null {

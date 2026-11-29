@@ -41,6 +41,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "api.groq.com",
   "generativelanguage.googleapis.com",
   "gmail.googleapis.com",
+  "www.googleapis.com",
   "oauth2.googleapis.com",
   "api.github.com",
 ]);
