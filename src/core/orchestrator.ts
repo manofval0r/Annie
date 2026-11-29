@@ -10,7 +10,8 @@ import { sanitiseExternalData } from "./sanitise.js";
 import { parseIntent } from "../llm/provider.js";
 import { redeemLinkCode, resolveChannelUserId } from "../auth/vault.js";
 import { queryGitHub } from "../tools/github.js";
-import { fetchGmailInbox } from "../tools/google.js";
+import { createGoogleCalendarEvent, fetchGmailInbox } from "../tools/google.js";
+import { getOAuthToken } from "../auth/vault.js";
 import { lookupGroceryProduct, lookupWikipedia } from "../tools/knowledge.js";
 import { buildDailyBriefing } from "../tools/briefing.js";
 import { findNearbyPlaces } from "../tools/overpass.js";
@@ -320,19 +321,25 @@ export async function runPipeline(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`
       ).run(reminderId, userId, runId, title, locationLabel, eventAt, notifyAt, msg.channel, msg.senderId, `${reminderId}.ics`);
 
+      const gcalToken = getOAuthToken(db, userId, "google_calendar");
+      const gcal = gcalToken
+        ? await createGoogleCalendarEvent(gcalToken, title, eventAt, locationLabel, controller.signal)
+        : { created: false };
+
       appendAuditEvent(
         db,
         {
           runId,
           actor: "tool",
           type: "write_reminder",
-          summary: `Created reminder ${reminderId} (${title}) & ${reminderId}.ics; T-${notifyBeforeMins}m alert at ${notifyAt}`,
-          payload: { reminderId, eventAt, notifyAt, locationLabel },
+          summary: `Created reminder ${reminderId} (${title}) & ${reminderId}.ics${gcal.created ? " + synced to Google Calendar" : ""}; T-${notifyBeforeMins}m alert at ${notifyAt}`,
+          payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created },
         },
         opts.traceDir
       );
 
-      const reply = `Scheduled "${title}" for ${eventAt}. Created calendar file (${reminderId}.ics) and set a proactive T-${notifyBeforeMins}m alert (${notifyAt}) to check weather and directions. Run ${runId}.`;
+      const syncNote = gcal.created ? " Synced to your Google Calendar." : "";
+      const reply = `Scheduled "${title}" for ${eventAt}.${syncNote} Set a proactive T-${notifyBeforeMins}m alert (${notifyAt}) to check weather and directions. Run ${runId}.`;
       return {
         ...finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions),
         icsPath,

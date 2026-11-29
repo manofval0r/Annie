@@ -1,16 +1,20 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
+import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
 import { parseIntent } from "./llm/provider.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
+import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
 import { buildWeekendPlan } from "./tools/planner.js";
+import { fetchRssSummary } from "./tools/rss.js";
 import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
 
 interface D1PreparedStatement {
@@ -42,6 +46,13 @@ interface WorkerEnv {
   TREG_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
+  WHATSAPP_ACCESS_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  WHATSAPP_APP_SECRET?: string;
+  WHATSAPP_VERIFY_TOKEN?: string;
+  BLUEBUBBLES_SERVER_URL?: string;
+  BLUEBUBBLES_PASSWORD?: string;
+  BLUEBUBBLES_WEBHOOK_SECRET?: string;
   NTFY_TOPIC?: string;
   ANNIE_MCP_TOKEN?: string;
 }
@@ -62,6 +73,13 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "TREG_TOKEN",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_WEBHOOK_SECRET",
+  "WHATSAPP_ACCESS_TOKEN",
+  "WHATSAPP_PHONE_NUMBER_ID",
+  "WHATSAPP_APP_SECRET",
+  "WHATSAPP_VERIFY_TOKEN",
+  "BLUEBUBBLES_SERVER_URL",
+  "BLUEBUBBLES_PASSWORD",
+  "BLUEBUBBLES_WEBHOOK_SECRET",
   "NTFY_TOPIC",
   "ANNIE_MCP_TOKEN",
 ];
@@ -158,6 +176,53 @@ async function d1VerifyChain(db: D1Database, runId: string) {
     expectedSeq += 1;
   }
   return { valid: true, count: results.length };
+}
+
+async function getGoogleTokenD1(db: D1Database, userId: string, provider: string): Promise<string | null> {
+  const conn = await db
+    .prepare("SELECT encrypted_access_token, encrypted_refresh_token FROM oauth_connections WHERE user_id = ? AND provider = ?")
+    .bind(userId, provider)
+    .first<{ encrypted_access_token: string; encrypted_refresh_token: string | null }>();
+  if (!conn) return null;
+  const access = decryptSecret(conn.encrypted_access_token);
+  if (access.startsWith("sandbox-") || access.startsWith("sandbox_")) return access;
+
+  if (!conn.encrypted_refresh_token || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    return access;
+  }
+  // Return current token; callers can call refreshGoogleTokenD1 on 401
+  return access;
+}
+
+async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: string): Promise<string | null> {
+  const conn = await db
+    .prepare("SELECT encrypted_refresh_token FROM oauth_connections WHERE user_id = ? AND provider = ?")
+    .bind(userId, provider)
+    .first<{ encrypted_refresh_token: string | null }>();
+  if (!conn?.encrypted_refresh_token || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    return null;
+  }
+  const refresh = decryptSecret(conn.encrypted_refresh_token);
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      refresh_token: refresh,
+      client_id: process.env.GOOGLE_CLIENT_ID,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      grant_type: "refresh_token",
+    }),
+    redirect: "error",
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { access_token?: string };
+  if (!data.access_token) return null;
+  const enc = encryptSecret(data.access_token);
+  await db
+    .prepare("UPDATE oauth_connections SET encrypted_access_token = ? WHERE user_id = ? AND provider LIKE 'google_%'")
+    .bind(enc, userId)
+    .run();
+  return data.access_token;
 }
 
 async function resolveUserId(db: D1Database, channel: string, senderId: string): Promise<string> {
@@ -346,18 +411,26 @@ async function runD1Pipeline(
       .bind(reminderId, userId, runId, title, locationLabel, eventAt, notifyAt, msg.channel, msg.senderId, `${reminderId}.ics`)
       .run();
 
+    const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar");
+    let gcal = gcalToken ? await createGoogleCalendarEvent(gcalToken, title, eventAt, locationLabel) : { created: false };
+    if (!gcal.created && gcalToken && !gcalToken.startsWith("sandbox")) {
+      const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
+      if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, title, eventAt, locationLabel);
+    }
+
     await d1AppendAudit(db, {
       runId,
       actor: "tool",
       type: "write_reminder",
-      summary: `Created reminder ${reminderId} (${title}); T-30m alert at ${notifyAt}`,
-      payload: { reminderId, eventAt, notifyAt, locationLabel },
+      summary: `Created reminder ${reminderId} (${title})${gcal.created ? " + synced to Google Calendar" : ""}; T-30m alert at ${notifyAt}`,
+      payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created },
     });
 
+    const syncNote = gcal.created ? " Synced directly to your Google Calendar." : "";
     return finish(
       parsed.intent,
       "completed",
-      `Scheduled "${title}" for ${eventAt}. Created calendar file (${reminderId}.ics) and set a proactive T-30m alert (${notifyAt}). Run ${runId}.`,
+      `Scheduled "${title}" for ${eventAt}.${syncNote} Set a proactive T-30m alert (${notifyAt}) to check weather and directions. Run ${runId}.`,
       { reminderId }
     );
   }
@@ -460,26 +533,128 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "gmail_check") {
-    const conn = await db
-      .prepare("SELECT encrypted_access_token FROM oauth_connections WHERE user_id = ? AND provider = 'google_gmail'")
-      .bind(userId)
-      .first<{ encrypted_access_token: string }>();
-    if (!conn) {
+    let token = await getGoogleTokenD1(db, userId, "google_gmail");
+    if (!token) {
       return finish(parsed.intent, "completed", "Gmail is not connected yet. Click Connect Google or Enable Sandbox in Integrations.");
     }
-    const token = decryptSecret(conn.encrypted_access_token);
-    if (token.startsWith("sandbox-")) {
+    if (token.startsWith("sandbox-") || token.startsWith("sandbox_")) {
       return finish(parsed.intent, "completed", `Gmail (Sandbox): 2 unread — "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update". Run ${runId}.`);
     }
-    const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=3";
-    if (isUrlAllowed(url).allowed) {
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
-      if (res.ok) {
-        const data = (await res.json()) as { resultSizeEstimate?: number };
-        return finish(parsed.intent, "completed", `Gmail (Live): ${data.resultSizeEstimate ?? 0} unread message(s) in your inbox. Run ${runId}.`);
+    const listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=3";
+    let listRes = isUrlAllowed(listUrl).allowed
+      ? await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" })
+      : null;
+    if (listRes?.status === 401) {
+      const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail");
+      if (refreshed) {
+        token = refreshed;
+        listRes = await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
       }
     }
+    if (listRes?.ok) {
+      const data = (await listRes.json()) as { messages?: Array<{ id?: string }> };
+      const ids = (data.messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id)).slice(0, 3);
+      if (ids.length === 0) return finish(parsed.intent, "completed", `Gmail inbox: 0 unread messages. Run ${runId}.`);
+      const snippets = (
+        await Promise.all(
+          ids.map(async (id) => {
+            const mRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`,
+              { headers: { Authorization: `Bearer ${token}` }, redirect: "error" }
+            );
+            if (!mRes.ok) return null;
+            const m = (await mRes.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
+            const subj = m.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value || "(no subject)";
+            return sanitiseExternalData(`${subj}: ${m.snippet || ""}`).clean.slice(0, 100);
+          })
+        )
+      ).filter(Boolean);
+      return finish(parsed.intent, "completed", `Gmail unread (${snippets.length}): ${snippets.join(" | ")}. Run ${runId}.`);
+    }
     return finish(parsed.intent, "completed", `Gmail token could not be refreshed; reconnect Google in Integrations. Run ${runId}.`);
+  }
+
+  if (parsed.intent === "pro_analytics") {
+    const source = String(parsed.params.source || "search_console");
+    if (source === "search_console") {
+      let gscToken = await getGoogleTokenD1(db, userId, "google_search_console");
+      if (gscToken && !gscToken.startsWith("sandbox")) {
+        let sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
+          headers: { Authorization: `Bearer ${gscToken}` },
+          redirect: "error",
+        });
+        if (sitesRes.status === 401) {
+          const refreshed = await refreshGoogleTokenD1(db, userId, "google_search_console");
+          if (refreshed) {
+            gscToken = refreshed;
+            sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
+              headers: { Authorization: `Bearer ${gscToken}` },
+              redirect: "error",
+            });
+          }
+        }
+        if (sitesRes.ok) {
+          const data = (await sitesRes.json()) as { siteEntry?: Array<{ siteUrl?: string; permissionLevel?: string }> };
+          const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter(Boolean).slice(0, 3);
+          const msgText = sites.length
+            ? `Search Console (Live): connected sites — ${sites.join(", ")}.`
+            : "Search Console (Live): no verified sites found on this Google account yet.";
+          return finish(parsed.intent, "completed", `${msgText} Run ${runId}.`);
+        }
+      }
+    }
+    return finish(
+      parsed.intent,
+      "completed",
+      `Pro Analytics (${source}, Sandbox): 1,420 clicks, 18.4k impressions (+14% WoW), top query "annie personal agent". Connect Google or set TREG_TOKEN for live data. Run ${runId}.`
+    );
+  }
+
+  if (parsed.intent === "nearby_places") {
+    const amenity = String(parsed.params.amenity || "pharmacy").toLowerCase();
+    const label = parsed.params.placeLabel ? String(parsed.params.placeLabel).toLowerCase() : "home";
+    const place = await db
+      .prepare("SELECT label, lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
+      .bind(userId, label)
+      .first<{ label: string; lat: number; lon: number }>();
+    const lat = place?.lat ?? 38.7223;
+    const lon = place?.lon ?? -9.1393;
+    const tagMap: Record<string, [string, string]> = {
+      pharmacy: ["amenity", "pharmacy"],
+      cafe: ["amenity", "cafe"],
+      library: ["amenity", "library"],
+      clinic: ["amenity", "clinic"],
+      hospital: ["amenity", "hospital"],
+      supermarket: ["shop", "supermarket"],
+      restaurant: ["amenity", "restaurant"],
+      park: ["leisure", "park"],
+      bank: ["amenity", "bank"],
+    };
+    const tag = tagMap[amenity];
+    if (!tag) return finish(parsed.intent, "completed", `Supported nearby searches: ${Object.keys(tagMap).join(", ")}.`);
+    const q = `[out:json][timeout:8];nwr(around:1200,${lat},${lon})["${tag[0]}"="${tag[1]}"];out center 3;`;
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "AnnieAgent/1.0" },
+      body: `data=${encodeURIComponent(q)}`,
+      redirect: "error",
+    }).catch(() => null);
+    if (res?.ok) {
+      const data = (await res.json()) as { elements?: Array<{ lat?: number; lon?: number; center?: { lat?: number; lon?: number }; tags?: { name?: string } }> };
+      const list = (data.elements ?? []).slice(0, 3).map((e, i) => {
+        const elat = e.lat ?? e.center?.lat ?? lat;
+        const elon = e.lon ?? e.center?.lon ?? lon;
+        const name = sanitiseExternalData(e.tags?.name || `${amenity} #${i + 1}`).clean.slice(0, 50);
+        return `${name} (https://www.openstreetmap.org/?mlat=${elat}&mlon=${elon}#map=17/${elat}/${elon})`;
+      });
+      if (list.length) return finish(parsed.intent, "completed", `Nearby ${amenity} near ${place?.label ?? "Lisbon"}: ${list.join("; ")}. Run ${runId}.`);
+    }
+    return finish(parsed.intent, "completed", `No nearby ${amenity} found right now. Run ${runId}.`);
+  }
+
+  if (parsed.intent === "rss_check") {
+    const res = await fetchRssSummary(String(parsed.params.url || ""));
+    return finish(parsed.intent, "completed", `${res.summary} Run ${runId}.`);
   }
 
   if (parsed.intent === "lookup_info") {
@@ -867,6 +1042,51 @@ app.post("/webhooks/telegram", async (c) => {
   }
   const result = await runD1Pipeline(c.env.DB, msg);
   await telegramAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  return c.json(result);
+});
+
+app.get("/webhooks/whatsapp", (c) => {
+  const mode = c.req.query("hub.mode");
+  const token = c.req.query("hub.verify_token") || "";
+  const challenge = c.req.query("hub.challenge") || "";
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN || "";
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (mode === "subscribe" && expected && a.length === b.length && timingSafeEqual(a, b)) {
+    return c.text(challenge, 200);
+  }
+  return c.text("Forbidden", 403);
+});
+
+app.post("/webhooks/whatsapp", async (c) => {
+  const rawBody = await c.req.text();
+  if (!whatsappAdapter.verifySignature || !(await whatsappAdapter.verifySignature(c.req.raw.headers, rawBody))) {
+    return c.json({ error: "Invalid WhatsApp signature" }, 401);
+  }
+  let msg;
+  try {
+    msg = await whatsappAdapter.normalize(JSON.parse(rawBody));
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+  const result = await runD1Pipeline(c.env.DB, msg);
+  await whatsappAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  return c.json(result);
+});
+
+app.post("/webhooks/bluebubbles", async (c) => {
+  const rawBody = await c.req.text();
+  if (!bluebubblesAdapter.verifySignature || !(await bluebubblesAdapter.verifySignature(c.req.raw.headers, rawBody))) {
+    return c.json({ error: "Invalid BlueBubbles secret" }, 401);
+  }
+  let msg;
+  try {
+    msg = await bluebubblesAdapter.normalize(JSON.parse(rawBody));
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+  const result = await runD1Pipeline(c.env.DB, msg);
+  await bluebubblesAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
   return c.json(result);
 });
 
