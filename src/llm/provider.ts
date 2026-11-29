@@ -102,12 +102,48 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 6. Gmail / Inbox check
-  if (/\b(gmail|unread\s+emails?|check\s+(?:my\s+)?(?:mail|inbox|emails?))\b/i.test(lower)) {
+  // 6. Gmail / Inbox check (supports specific search queries & Gmail categories)
+  if (
+    /\b(gmail|unread\s+emails?|check\s+(?:my\s+)?(?:mail|inbox|emails?)|in\s+(?:my\s+|the\s+)?(?:emails?|inbox|gmail)|emails?\s+(?:about|from|for))\b/i.test(
+      lower
+    )
+  ) {
+    let query = "";
+    let filterLabel = "Unread";
+    const fromMatch = text.match(/\bfrom\s+([a-zA-Z0-9._@-]{2,40})/i);
+    if (fromMatch) {
+      query = `from:${fromMatch[1]}`;
+      filterLabel = `From ${fromMatch[1]}`;
+    } else if (/\b(promotions?|promos?|deals?|offers?)\b/i.test(lower)) {
+      query = "category:promotions";
+      filterLabel = "Promotions";
+    } else if (/\b(updates?|notifications?)\b/i.test(lower)) {
+      query = "category:updates";
+      filterLabel = "Updates";
+    } else if (/\b(social)\b/i.test(lower)) {
+      query = "category:social";
+      filterLabel = "Social";
+    } else if (/\b(starred|important)\b/i.test(lower)) {
+      query = "is:starred";
+      filterLabel = "Starred";
+    } else if (/\b(jobs?|hiring|interview|application|career|recruiter)\b/i.test(lower)) {
+      query = "(job OR jobs OR hiring OR interview OR application OR recruiter)";
+      filterLabel = "Jobs";
+    } else if (/\b(receipts?|invoices?|bills?|payments?|orders?|shipping|delivery)\b/i.test(lower)) {
+      query = "(receipt OR invoice OR bill OR payment OR order OR delivery)";
+      filterLabel = "Bills & Orders";
+    } else {
+      const aboutMatch = text.match(/\b(?:about|for|matching|search)\s+([a-zA-Z0-9\s-]{2,32}?)(?:\s+in\s+(?:my\s+|the\s+)?(?:emails?|inbox|gmail)|[?!.]|$)/i);
+      if (aboutMatch && !/^(my|the|any|unread|recent|latest|new)$/i.test(aboutMatch[1].trim())) {
+        const cleanTopic = aboutMatch[1].trim();
+        query = cleanTopic;
+        filterLabel = cleanTopic;
+      }
+    }
     return {
       intent: "gmail_check",
-      confidence: 0.93,
-      params: {},
+      confidence: 0.94,
+      params: { query, filterLabel },
     };
   }
 
@@ -145,13 +181,17 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     return { intent: "rss_check", confidence: 0.93, params: { url: rssMatch[1].replace(/[.,;!?)\]]+$/, "") } };
   }
 
-  // 7d. Read Calendar / Upcoming Events (placed BEFORE schedule_reminder so "any events on the calendar today?" lists events instead of creating one)
+  // 7d. Read Calendar / Upcoming Events (placed BEFORE schedule_reminder so calendar queries list events instead of creating one)
   if (
-    /\b(?:any\s+events?|what(?:'s|\s+is|\s+are)\s+(?:on\s+)?(?:my\s+)?(?:calendar|schedule)|show\s+(?:my\s+)?(?:calendar|events?|schedule)|my\s+events?\s+(?:today|tomorrow|this\s+week)|upcoming\s+(?:events?|meetings?)|do\s+i\s+have\s+anything)\b/i.test(
+    /\b(?:any\s+events?|check\s+(?:my\s+)?(?:calendar|schedule)|what(?:'s|\s+is|\s+are)\s+(?:on\s+)?(?:my\s+)?(?:calendar|schedule)|show\s+(?:my\s+)?(?:calendar|events?|schedule)|my\s+events?\s+(?:today|tomorrow|this\s+week)|upcoming\s+(?:events?|meetings?)|do\s+i\s+have\s+anything)\b/i.test(
       lower
     )
   ) {
-    const range = /\btomorrow\b/i.test(lower) ? "tomorrow" : /\bweek\b/i.test(lower) ? "week" : "today";
+    const range = /\btomorrow\b/i.test(lower)
+      ? "tomorrow"
+      : /\b(week|due|upcoming)\b/i.test(lower)
+        ? "week"
+        : "today";
     return { intent: "calendar_list", confidence: 0.95, params: { range } };
   }
 

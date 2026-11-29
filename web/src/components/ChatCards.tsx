@@ -26,6 +26,7 @@ export type UiCard =
     }
   | {
       type: "emails";
+      label?: string;
       unreadCount: number;
       items: Array<{
         id: string;
@@ -127,7 +128,7 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         <div className="flex items-center justify-between border-b border-[#A8B0B8]/15 px-4 py-2.5">
           <div className="flex items-center gap-2 text-[13px] font-extrabold text-[#F4F6F8]">
             <Mail className="h-4 w-4 text-[#D6DCE2]" />
-            <span>Unread Inbox</span>
+            <span>{card.label ? `Gmail · ${card.label}` : "Unread Inbox"}</span>
             <span className="font-semibold text-[#A8B0B8]">· {card.unreadCount}</span>
           </div>
         </div>

@@ -2,6 +2,7 @@ import type { IntentName, PolicyDecision, ToolRisk } from "./types.js";
 
 export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "schedule_reminder",
+  "calendar_list",
   "plan_weekend",
   "triage_renewal",
   "check_status",

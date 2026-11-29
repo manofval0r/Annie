@@ -113,17 +113,46 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
-function formatHumanDate(iso: string, now = new Date()): string {
+function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" });
-  const dayStart = (x: Date) => Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate());
-  const diffDays = Math.round((dayStart(d) - dayStart(now)) / 86_400_000);
-  if (diffDays === 0) return `Today at ${time}`;
-  if (diffDays === 1) return `Tomorrow at ${time}`;
-  if (diffDays === -1) return `Yesterday at ${time}`;
-  const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  let safeTz = "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz }).format(d);
+    safeTz = tz;
+  } catch {
+    safeTz = "UTC";
+  }
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: safeTz });
+  const dayKey = (x: Date) =>
+    new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: safeTz }).format(x);
+  const dStr = dayKey(d);
+  const nStr = dayKey(now);
+  const tomStr = dayKey(new Date(now.getTime() + 86_400_000));
+  const yestStr = dayKey(new Date(now.getTime() - 86_400_000));
+  if (dStr === nStr) return `Today at ${time}`;
+  if (dStr === tomStr) return `Tomorrow at ${time}`;
+  if (dStr === yestStr) return `Yesterday at ${time}`;
+  const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: safeTz });
   return `${day} at ${time}`;
+}
+
+async function ensureChatTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS chat_messages (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        run_id TEXT,
+        reminder_id TEXT,
+        ui_card_json TEXT,
+        used_tools_json TEXT,
+        created_at TEXT NOT NULL
+      )`
+    )
+    .run();
 }
 
 interface CalendarEventCardItem {
@@ -140,7 +169,8 @@ async function fetchGoogleCalendarEventsD1(
   userId: string,
   timeMinIso: string,
   timeMaxIso: string,
-  now: Date
+  now: Date,
+  tz = "UTC"
 ): Promise<{ connected: boolean; events: CalendarEventCardItem[] }> {
   let token = await getGoogleTokenD1(db, userId, "google_calendar");
   if (!token) return { connected: false, events: [] };
@@ -170,7 +200,7 @@ async function fetchGoogleCalendarEventsD1(
       id: ev.id || `gcal-${i}`,
       title: decodeHtmlEntities(sanitiseExternalData(ev.summary || "Untitled event").clean).slice(0, 80),
       start,
-      timeLabel: ev.start?.dateTime ? formatHumanDate(start, now) : `${start} (All day)`,
+      timeLabel: ev.start?.dateTime ? formatHumanDate(start, now, tz) : `${start} (All day)`,
       location: ev.location ? decodeHtmlEntities(sanitiseExternalData(ev.location).clean).slice(0, 60) : null,
       source: "google",
     };
@@ -369,7 +399,8 @@ function buildIcs(events: Array<{ id: string; title: string; eventAt: string; lo
 async function runD1Pipeline(
   db: D1Database,
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
-  userIdOverride?: string
+  userIdOverride?: string,
+  timeZone = "UTC"
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -411,12 +442,51 @@ async function runD1Pipeline(
     });
   }
 
-  const finish = async (intent: string, status: string, reply: string, extra: Record<string, unknown> = {}) => {
+  const finish = async (
+    intent: string,
+    status: string,
+    reply: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<{
+    runId: string;
+    status: string;
+    intent: string;
+    reply: string;
+    suspicions: string[];
+    buttons?: Array<{ label: string; action: string; url?: string }>;
+    [k: string]: unknown;
+  }> => {
+    const doneAt = new Date().toISOString();
     await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
     await db
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
-      .bind(intent, status, new Date().toISOString(), runId)
+      .bind(intent, status, doneAt, runId)
       .run();
+    // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
+    try {
+      await ensureChatTable(db);
+      await db
+        .prepare("INSERT INTO chat_messages (id, user_id, role, text, run_id, created_at) VALUES (?, ?, 'user', ?, ?, ?)")
+        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), runId, now.toISOString())
+        .run();
+      await db
+        .prepare(
+          "INSERT INTO chat_messages (id, user_id, role, text, run_id, reminder_id, ui_card_json, used_tools_json, created_at) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(
+          `a-${runId}`,
+          userId,
+          reply.slice(0, 8000),
+          runId,
+          typeof extra.reminderId === "string" ? extra.reminderId : null,
+          extra.uiCard ? JSON.stringify(extra.uiCard) : null,
+          Array.isArray(extra.usedTools) ? JSON.stringify(extra.usedTools) : null,
+          doneAt
+        )
+        .run();
+    } catch {
+      // non-fatal
+    }
     return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra };
   };
 
@@ -426,6 +496,42 @@ async function runD1Pipeline(
       "completed",
       `Blocked: entire message was quarantined as suspicious (${sanitised.suspicions.join(", ")}). No action taken.`
     );
+  }
+
+  // Warm, guided onboarding for /start and /connect across Telegram, WhatsApp, iMessage, and Web
+  const cleanLower = sanitised.clean.trim().toLowerCase();
+  if (/^\/start\b/.test(cleanLower)) {
+    const startReply = [
+      "**Hey, I'm Annie** — your personal life-admin agent.",
+      "",
+      "I manage your **Google Calendar**, search & triage your **Gmail**, give you **daily briefs**, remember notes, and send proactive **T-30m weather + route alerts** before you head out.",
+      "",
+      "**Connect to your Web Vault (30 seconds):**",
+      "1. Open [Annie Web](https://anny-bre.pages.dev) and sign in with Google.",
+      "2. Tap **Pair Phone** to get a 6-digit code like `LINK-123456`.",
+      "3. Send that code right here — your Gmail, Calendar, and memory will sync instantly.",
+      "",
+      "Send `/connect` anytime for pairing steps, or ask me *\"Brief me for today\"*.",
+    ].join("\n");
+    return finish("help", "completed", startReply, {
+      usedTools: ["Annie Onboarding"],
+      buttons: [{ label: "Open Annie Web", action: "open_web", url: "https://anny-bre.pages.dev" }],
+    });
+  }
+
+  if (/^\/connect\b|\b(how\s+do\s+i\s+(?:connect|link|pair)|link\s+(?:to\s+)?web|connect\s+(?:my\s+)?(?:telegram|whatsapp|phone|account))\b/.test(cleanLower)) {
+    const connectReply = [
+      "**Pair this chat with your Annie Web Vault:**",
+      "1. Open [anny-bre.pages.dev](https://anny-bre.pages.dev) and sign in with Google.",
+      "2. Tap **Pair Phone** in the sidebar (or Integrations) to generate a one-time `LINK-XXXXXX` code.",
+      "3. Paste and send that `LINK-XXXXXX` code right here.",
+      "",
+      "Once paired, this chat shares your encrypted Gmail, Google Calendar, reminders, and memory.",
+    ].join("\n");
+    return finish("help", "completed", connectReply, {
+      usedTools: ["Channel Pairing"],
+      buttons: [{ label: "Open Annie Web", action: "open_web", url: "https://anny-bre.pages.dev" }],
+    });
   }
 
   const parsed = await parseIntent(sanitised.clean, undefined, now);
@@ -524,8 +630,8 @@ async function runD1Pipeline(
     });
 
     const syncNote = gcal.created ? " Synced directly to your **Google Calendar**." : "";
-    const whenText = formatHumanDate(eventAt, now);
-    const alertText = formatHumanDate(notifyAt, now);
+    const whenText = formatHumanDate(eventAt, now, timeZone);
+    const alertText = formatHumanDate(notifyAt, now, timeZone);
     const usedTools = gcal.created ? ["Google Calendar"] : ["Reminders"];
     return finish(
       parsed.intent,
@@ -551,7 +657,7 @@ async function runD1Pipeline(
     }
 
     const [gcalData, dbRems] = await Promise.all([
-      fetchGoogleCalendarEventsD1(db, userId, startWindow.toISOString(), endWindow.toISOString(), now),
+      fetchGoogleCalendarEventsD1(db, userId, startWindow.toISOString(), endWindow.toISOString(), now, timeZone),
       db
         .prepare(
           "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 10"
@@ -570,7 +676,7 @@ async function runD1Pipeline(
           id: r.id,
           title: r.title,
           start: r.eventAt,
-          timeLabel: formatHumanDate(r.eventAt, now),
+          timeLabel: formatHumanDate(r.eventAt, now, timeZone),
           location: r.locationLabel,
           source: "annie",
         });
@@ -783,7 +889,10 @@ async function runD1Pipeline(
         usedTools: ["Gmail"],
       });
     }
-    const listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=5";
+    const rawQuery = typeof parsed.params.query === "string" ? parsed.params.query.trim() : "";
+    const filterLabel = typeof parsed.params.filterLabel === "string" && parsed.params.filterLabel ? parsed.params.filterLabel : "Unread";
+    const gmailQuery = rawQuery || "is:unread";
+    const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(gmailQuery)}&maxResults=6`;
     let listRes = isUrlAllowed(listUrl).allowed
       ? await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" })
       : null;
@@ -796,11 +905,14 @@ async function runD1Pipeline(
     }
     if (listRes?.ok) {
       const data = (await listRes.json()) as { messages?: Array<{ id?: string }> };
-      const ids = (data.messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id)).slice(0, 5);
+      const ids = (data.messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id)).slice(0, 6);
       if (ids.length === 0) {
-        return finish(parsed.intent, "completed", "Your **Gmail** inbox is all caught up — **0 unread messages**.", {
+        const emptyReply = rawQuery
+          ? `No emails matched **${filterLabel}** in your Gmail.`
+          : "Your **Gmail** inbox is all caught up — **0 unread messages**.";
+        return finish(parsed.intent, "completed", emptyReply, {
           usedTools: ["Gmail"],
-          uiCard: { type: "emails", unreadCount: 0, items: [] },
+          uiCard: { type: "emails", label: filterLabel, unreadCount: 0, items: [] },
         });
       }
       const items = (
@@ -816,21 +928,24 @@ async function runD1Pipeline(
             const subject = decodeHtmlEntities(sanitiseExternalData(hdr("subject") || "(No subject)").clean).slice(0, 100);
             const rawFrom = decodeHtmlEntities(sanitiseExternalData(hdr("from")).clean);
             const from = rawFrom.replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60) || "Unknown sender";
-            const snippet = decodeHtmlEntities(sanitiseExternalData(m.snippet || "").clean).slice(0, 140);
-            const date = hdr("date") ? formatHumanDate(hdr("date"), now) : "";
+            const snippet = decodeHtmlEntities(sanitiseExternalData(m.snippet || "").clean).slice(0, 160);
+            const date = hdr("date") ? formatHumanDate(hdr("date"), now, timeZone) : "";
             return { id, subject, from, snippet, date };
           })
         )
       ).filter((x): x is { id: string; subject: string; from: string; snippet: string; date: string } => Boolean(x));
 
       const latest = items[0];
+      const prefix = rawQuery
+        ? `Found **${items.length}** email${items.length === 1 ? "" : "s"} for **${filterLabel}**.`
+        : `You have **${items.length} unread** email${items.length === 1 ? "" : "s"}.`;
       const reply = latest
-        ? `You have **${items.length} unread** email${items.length === 1 ? "" : "s"}. Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
-        : `You have **${items.length} unread** emails.`;
+        ? `${prefix} Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
+        : prefix;
 
       return finish(parsed.intent, "completed", reply, {
         usedTools: ["Gmail"],
-        uiCard: { type: "emails", unreadCount: items.length, items },
+        uiCard: { type: "emails", label: filterLabel, unreadCount: items.length, items },
       });
     }
     return finish(parsed.intent, "completed", "I couldn't refresh your Gmail session. Tap below to reconnect Google.", {
@@ -1079,6 +1194,7 @@ app.post("/auth/logout", (c) => {
 app.post("/message", async (c) => {
   const raw = await c.req.json().catch(() => null);
   const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const tz = typeof raw?.timeZone === "string" && raw.timeZone.length <= 64 ? raw.timeZone : "UTC";
   const parsed = NormalizedMessageSchema.safeParse({
     channel: raw?.channel ?? "web",
     senderId: sessionUid ?? raw?.senderId ?? "web-sandbox",
@@ -1087,7 +1203,55 @@ app.post("/message", async (c) => {
     timestamp: raw?.timestamp ?? new Date().toISOString(),
   });
   if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
-  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined));
+  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz));
+});
+
+app.get("/api/messages", async (c) => {
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  if (!sessionUid) return c.json({ messages: [] });
+  try {
+    await ensureChatTable(c.env.DB);
+    const res = await c.env.DB.prepare(
+      `SELECT id, role, text, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts
+       FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 60`
+    )
+      .bind(sessionUid)
+      .all<{
+        id: string;
+        role: string;
+        text: string;
+        runId: string | null;
+        reminderId: string | null;
+        uiCardJson: string | null;
+        usedToolsJson: string | null;
+        ts: string;
+      }>();
+    const messages = res.results.reverse().map((r) => ({
+      id: r.id,
+      role: r.role === "user" ? "user" : r.role === "proactive" ? "proactive" : "annie",
+      text: r.text,
+      ts: r.ts,
+      runId: r.runId ?? undefined,
+      reminderId: r.reminderId ?? undefined,
+      uiCard: r.uiCardJson ? JSON.parse(r.uiCardJson) : undefined,
+      usedTools: r.usedToolsJson ? JSON.parse(r.usedToolsJson) : undefined,
+    }));
+    return c.json({ messages });
+  } catch {
+    return c.json({ messages: [] });
+  }
+});
+
+app.delete("/api/messages", async (c) => {
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  if (!sessionUid) return c.json({ ok: true });
+  try {
+    await ensureChatTable(c.env.DB);
+    await c.env.DB.prepare("DELETE FROM chat_messages WHERE user_id = ?").bind(sessionUid).run();
+  } catch {
+    // ignore
+  }
+  return c.json({ ok: true });
 });
 
 app.post("/api/sandbox", async (c) => {
@@ -1411,7 +1575,7 @@ app.post("/webhooks/telegram", async (c) => {
     return c.json({ ok: true, ignored: true });
   }
   const result = await runD1Pipeline(c.env.DB, msg);
-  await telegramAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  await telegramAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined).catch(() => {});
   return c.json(result);
 });
 
