@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Calendar, CalendarPlus, ChevronDown, CloudSun, Mail, MapPin, Newspaper, PlugZap } from "lucide-react";
+import { Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, CloudSun, Eye, Globe, Mail, MapPin, Newspaper, PlugZap, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
 export type UiCard =
   | {
@@ -46,6 +46,42 @@ export type UiCard =
   | {
       type: "news_prefs";
       options: Array<{ label: string; prompt: string }>;
+    }
+  | {
+      type: "browser";
+      url: string;
+      domain: string;
+      title: string;
+      summary: string;
+      mode: "headless-chromium" | "fetch-fallback";
+      latencyMs: number;
+      screenshotDataUrl?: string;
+      links?: Array<{ text: string; href: string }>;
+      suspicions?: string[];
+    }
+  | {
+      type: "a2a";
+      bookingId: string;
+      approvalId?: string;
+      venueType: "restaurant" | "cinema" | "external";
+      agentName: string;
+      agentUrl: string;
+      venueName: string;
+      slotLabel: string;
+      seatsOrParty: string;
+      slots?: string[];
+      seatGrid?: Array<{ id: string; row: string; col: number; status: "available" | "held" | "taken" }>;
+      conflictNote?: string;
+      transcript: Array<{ from: string; to: string; step: string; text: string }>;
+    }
+  | {
+      type: "watcher";
+      id: string;
+      url: string;
+      domain: string;
+      label: string;
+      lastHash: string;
+      status: string;
     };
 
 interface ChatCardProps {
@@ -202,6 +238,169 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (card.type === "browser") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Globe className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
+            <a
+              href={card.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="truncate text-[13px] font-bold text-[#F4F6F8] hover:underline"
+            >
+              {card.title || card.domain}
+            </a>
+          </div>
+          <span className="shrink-0 rounded-md border border-[#A8B0B8]/25 bg-[#0D0E11] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#D6DCE2]">
+            {card.mode === "headless-chromium" ? "Headless Chromium" : "Safe Fetch"} · {card.latencyMs}ms
+          </span>
+        </div>
+        {card.screenshotDataUrl && (
+          <div className="border-b border-[#A8B0B8]/15 bg-[#0D0E11]">
+            <img
+              src={card.screenshotDataUrl}
+              alt={`Live browser capture of ${card.domain}`}
+              className="max-h-56 w-full object-cover object-top"
+            />
+          </div>
+        )}
+        <div className="space-y-2 p-3.5">
+          {card.suspicions && card.suspicions.length > 0 && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[12px] font-semibold text-amber-200">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              Quarantined {card.suspicions.length} prompt-injection pattern(s) on this page.
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => onSendPrompt(`Watch ${card.url} for changes`)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              Watch in background (5m Cron)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "a2a") {
+    const VenueIcon = card.venueType === "cinema" ? Ticket : card.venueType === "restaurant" ? Utensils : Bot;
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#F4F6F8] text-[#0D0E11]">
+              <VenueIcon className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.venueName}</div>
+              <div className="truncate text-[11.5px] text-[#A8B0B8]">
+                A2A v1.0 · {card.agentName} · {card.slotLabel} · {card.seatsOrParty}
+              </div>
+            </div>
+          </div>
+          {card.approvalId && (
+            <button
+              type="button"
+              onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Confirm ({card.approvalId})
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-3 p-4">
+          {card.seatGrid && card.seatGrid.length > 0 && (
+            <div className="rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-[#A8B0B8]">
+                <span>LIVE SEAT MAP (SCREEN ABOVE)</span>
+                <span className="flex items-center gap-3">
+                  <span className="text-emerald-300">● Held</span>
+                  <span className="text-[#D6DCE2]">○ Open</span>
+                  <span className="text-[#6B7280]">× Taken</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-8 gap-1.5">
+                {card.seatGrid.map((s) => (
+                  <div
+                    key={s.id}
+                    className={`rounded py-1 text-center font-mono text-[11px] font-bold ${
+                      s.status === "held"
+                        ? "border border-emerald-400/60 bg-emerald-500/25 text-emerald-200"
+                        : s.status === "taken"
+                        ? "bg-[#1F2229] text-[#6B7280] line-through"
+                        : "border border-[#A8B0B8]/25 bg-[#161920] text-[#D6DCE2]"
+                    }`}
+                  >
+                    {s.id}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {card.slots && card.slots.length > 0 && !card.seatGrid && (
+            <div className="flex flex-wrap gap-1.5">
+              {card.slots.map((slot) => (
+                <span
+                  key={slot}
+                  className={`rounded-lg px-2.5 py-1 text-[12px] font-bold ${
+                    slot === card.slotLabel
+                      ? "bg-[#F4F6F8] text-[#0D0E11]"
+                      : "border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#A8B0B8]"
+                  }`}
+                >
+                  {slot}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-1.5 rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+              Agent-to-Agent Transcript
+            </div>
+            {card.transcript.map((step, i) => (
+              <div key={i} className="text-[12px] leading-snug text-[#D6DCE2]">
+                <span className="font-bold text-[#F4F6F8]">{step.from} → {step.to}</span>{" "}
+                <span className="rounded bg-[#1A1C20] px-1.5 py-0.5 font-mono text-[10.5px] text-[#A8B0B8]">{step.step}</span>{" "}
+                <span>{step.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "watcher") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#A8B0B8]/25 bg-[#121419] p-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#0D0E11] text-emerald-300 border border-emerald-400/30">
+            <Eye className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-bold text-[#F4F6F8]">{card.domain}</div>
+            <div className="font-mono text-[11px] text-[#A8B0B8]">
+              {card.id} · 5m Cron · hash {card.lastHash}
+            </div>
+          </div>
+        </div>
+        <span className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-bold text-emerald-200">
+          Watching Live
+        </span>
       </div>
     );
   }

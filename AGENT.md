@@ -49,10 +49,13 @@ Every LLM response is validated against a strict Zod schema and passed through `
 
 ## Allow-Listed Intents & Tools
 
-All 19 intents enforced in `ALLOWED_INTENTS` (`src/core/policy.ts`):
+All 22 intents enforced in `ALLOWED_INTENTS` (`src/core/policy.ts`):
 
 | Intent | Tool / Module | Access | Description |
 |---|---|---|---|
+| `browse_web` | `src/tools/browser.ts` | Read (Headless Chromium) | Visits HTTPS URLs in Cloudflare Browser Rendering (`MYBROWSER`), strips injections, returns live screenshot |
+| `book_venue` | `src/tools/a2a.ts` | A2A v1.0 + Gated Write | Discovers `/.well-known/agent.json`, negotiates restaurant tables/cinema seats or external A2A agents against calendar conflicts, gates confirm via `YES <id>` |
+| `watch_url` | `src/worker.ts` (`background_tasks`) | Cron Background Job | Polls HTTPS URLs every 5 min on Cloudflare Cron, alerts on SHA-256 content hash change |
 | `schedule_reminder` | `src/core/orchestrator.ts`, `src/tools/google.ts` | Write (Local DB + optional GCal) | Schedules reminders, updates existing reminders in place, generates `.ics`, arms T-30m check |
 | `calendar_list` | `src/tools/google.ts` | Read | Lists upcoming Google Calendar events (or local reminders if unlinked) |
 | `gmail_check` | `src/tools/google.ts` | Read | Searches Gmail by unread, sender (`from:`), category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`), or topic |
@@ -84,6 +87,6 @@ Outbound HTTPS requests are restricted in `src/core/policy.ts` to 23 explicit ho
 
 ## Verification & Trap Pack
 
-* **Unit & HTTP Integration Tests (`npm test`):** 20 test files, 65 tests covering policy, sanitiser, crypto, sessions, vault, heartbeat, hybrid LLM, channel formatting, context resolution, negated dates, RSS, MCP, and API routes.
+* **Unit & HTTP Integration Tests (`npm test`):** 21 test files, 71 tests covering policy, sanitiser, crypto, sessions, vault, heartbeat, hybrid LLM, channel formatting, context resolution, negated dates, headless browser SSRF, A2A v1.0 negotiation, RSS, MCP, and API routes.
 * **Agentware Trap Pack (`npm run trap`):** **30/30 passing** across all 20 official trap files (inbox-calendar, life-admin, research-study, browser-agent, developer-workflow, open-track). Full results in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
 * **Design References (Patterns Only, Not Forked):** `OpenClaw` (heartbeat/cron), `Hermes Agent` (saved user places), `Vellum` (credential isolation + proactive alerts), `biscotti` (secrets gate).

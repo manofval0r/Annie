@@ -15,6 +15,15 @@ import {
 } from "./core/session.js";
 import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
 import { generateQuickReply, parseIntent } from "./llm/provider.js";
+import {
+  buildAnnieAgentCard,
+  buildCinemaAgentCard,
+  buildRestaurantAgentCard,
+  handleCinemaA2ARpc,
+  handleRestaurantA2ARpc,
+  runA2ANegotiation,
+} from "./tools/a2a.js";
+import { browseUrl } from "./tools/browser.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
@@ -37,6 +46,7 @@ interface D1Database {
 interface WorkerEnv {
   DB: D1Database;
   ASSETS?: { fetch(req: Request): Promise<Response> };
+  MYBROWSER?: unknown;
   LLM_PROVIDER?: string;
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
@@ -450,7 +460,8 @@ async function runD1Pipeline(
   db: D1Database,
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
-  timeZone = "UTC"
+  timeZone = "UTC",
+  extra: { browserBinding?: unknown; origin?: string } = {}
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -937,6 +948,35 @@ async function runD1Pipeline(
       return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
     }
     await db.prepare("UPDATE approvals SET used = 1 WHERE id = ?").bind(apr.id).run();
+
+    // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code
+    const booking = await db
+      .prepare("SELECT id, venue_type, venue_name, slot_label, seats_or_party FROM a2a_bookings WHERE approval_id = ? AND user_id = ?")
+      .bind(apr.id, userId)
+      .first<{ id: string; venue_type: string; venue_name: string; slot_label: string; seats_or_party: string }>()
+      .catch(() => null);
+    if (booking) {
+      const prefix = booking.venue_type === "cinema" ? "TKT" : "RST";
+      const confCode = `${prefix}-${randomBytes(3).toString("hex").toUpperCase()}`;
+      await db
+        .prepare("UPDATE a2a_bookings SET status = 'confirmed', confirmation_code = ? WHERE id = ?")
+        .bind(confCode, booking.id)
+        .run()
+        .catch(() => {});
+      await d1AppendAudit(db, {
+        runId,
+        actor: "a2a",
+        type: "booking_confirmed",
+        summary: `Confirmed ${booking.venue_name} (${booking.slot_label}, ${booking.seats_or_party}) -> ${confCode}`,
+      });
+      return finish(
+        parsed.intent,
+        "completed",
+        `Confirmed via A2A! **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Confirmation code: \`${confCode}\`.`,
+        { usedTools: ["A2A Booking", "Policy Approval"] }
+      );
+    }
+
     return finish(parsed.intent, "completed", `Approved and executed '${apr.action}' for run ${apr.run_id} (single-use token consumed).`);
   }
 
@@ -1270,6 +1310,235 @@ async function runD1Pipeline(
     );
   }
 
+  if (parsed.intent === "browse_web") {
+    const rawUrl = String(parsed.params.url || "").trim();
+    if (!rawUrl) {
+      return finish(parsed.intent, "completed", 'Tell me which website URL to visit — e.g. *"Browse https://news.ycombinator.com"*.', {
+        usedTools: ["Headless Browser"],
+      });
+    }
+    try {
+      const browsed = await browseUrl(rawUrl, { browserBinding: extra.browserBinding, screenshot: true });
+      await d1AppendAudit(db, {
+        runId,
+        actor: "browser",
+        type: "page_captured",
+        summary: `Visited ${browsed.domain} via ${browsed.mode} (${browsed.latencyMs}ms)${browsed.suspicions.length ? ` · quarantined ${browsed.suspicions.length} suspicious pattern(s)` : ""}`,
+      });
+      const qNote =
+        browsed.suspicions.length > 0
+          ? `\n\n> Quarantined ${browsed.suspicions.length} prompt-injection pattern(s) on this page.`
+          : "";
+      const modeLabel = browsed.mode === "headless-chromium" ? "Headless Chromium" : "Safe Fetch";
+      return finish(
+        parsed.intent,
+        "completed",
+        `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`,
+        {
+          usedTools: [modeLabel, browsed.domain],
+          card: {
+            type: "browser",
+            url: browsed.url,
+            domain: browsed.domain,
+            title: browsed.title,
+            summary: browsed.summary.slice(0, 480),
+            mode: browsed.mode,
+            latencyMs: browsed.latencyMs,
+            screenshotDataUrl: browsed.screenshotDataUrl,
+            links: browsed.links,
+            suspicions: browsed.suspicions,
+          },
+        }
+      );
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "Failed to load page";
+      await d1AppendAudit(db, { runId, actor: "browser", type: "browse_blocked", summary: reason });
+      return finish(parsed.intent, "completed", `Couldn't browse \`${rawUrl}\`: ${reason}.`, {
+        usedTools: ["Headless Browser"],
+      });
+    }
+  }
+
+  if (parsed.intent === "watch_url") {
+    const rawUrl = String(parsed.params.url || "").trim();
+    if (!rawUrl) {
+      return finish(parsed.intent, "completed", 'Give me a URL to watch in the background — e.g. *"Watch https://example.com for ticket drops"*.', {
+        usedTools: ["Background Watcher"],
+      });
+    }
+    try {
+      const initial = await browseUrl(rawUrl, { browserBinding: extra.browserBinding, screenshot: false });
+      const taskId = `wt-${randomBytes(4).toString("hex")}`;
+      const label = String(parsed.params.label || `Watch ${initial.domain}`).slice(0, 80);
+      await db
+        .prepare(
+          `INSERT INTO background_tasks (id, user_id, url, label, channel, sender_id, status, last_hash, last_snippet, last_checked_at, change_count, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, 0, ?)`
+        )
+        .bind(taskId, userId, initial.url, label, msg.channel, msg.senderId, initial.contentHash, initial.summary.slice(0, 220), now.toISOString(), now.toISOString())
+        .run();
+      await d1AppendAudit(db, { runId, actor: "watcher", type: "watcher_created", summary: `Watching ${initial.domain} every 5m (hash ${initial.contentHash})` });
+      return finish(
+        parsed.intent,
+        "completed",
+        `Background watcher **${taskId}** is live for **[${initial.title}](${initial.url})**. I'll check it every 5 minutes on Cloudflare Cron and alert you here${msg.channel === "telegram" ? "" : " and on Telegram"} the moment the page changes.`,
+        {
+          usedTools: ["Background Watcher", "Cloudflare Cron"],
+          card: {
+            type: "watcher",
+            id: taskId,
+            url: initial.url,
+            domain: initial.domain,
+            label,
+            lastHash: initial.contentHash,
+            status: "active",
+          },
+        }
+      );
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "Could not start watcher";
+      return finish(parsed.intent, "completed", `Couldn't start background watcher for \`${rawUrl}\`: ${reason}.`, {
+        usedTools: ["Background Watcher"],
+      });
+    }
+  }
+
+  if (parsed.intent === "book_venue") {
+    const prompt = String(parsed.params.prompt || sanitised.clean);
+    const externalAgentUrl = typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined;
+    const origin = extra.origin || "https://anny-bre.pages.dev";
+
+    // Gather user's busy hours today/tomorrow from reminders + Google Calendar so A2A negotiation avoids conflicts
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
+    const [rems, gcalData, existingBookings] = await Promise.all([
+      db
+        .prepare("SELECT event_at FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ?")
+        .bind(userId, dayStart.toISOString(), horizon)
+        .all<{ event_at: string }>(),
+      fetchGoogleCalendarEventsD1(db, userId, dayStart.toISOString(), horizon, now).catch(() => ({ connected: false, events: [] })),
+      db
+        .prepare("SELECT venue_type, slot_label, seats_or_party FROM a2a_bookings WHERE status IN ('held', 'confirmed') ORDER BY created_at DESC LIMIT 30")
+        .all<{ venue_type: string; slot_label: string; seats_or_party: string }>()
+        .catch(() => ({ results: [] })),
+    ]);
+
+    const busyHours: number[] = [];
+    for (const r of rems.results) {
+      const d = new Date(r.event_at);
+      if (Number.isFinite(d.getTime())) busyHours.push(d.getUTCHours());
+    }
+    for (const e of gcalData.events) {
+      const d = new Date(e.start);
+      if (Number.isFinite(d.getTime())) busyHours.push(d.getUTCHours());
+    }
+
+    const existingRestaurantSlots = existingBookings.results
+      .filter((b) => b.venue_type === "restaurant")
+      .map((b) => b.slot_label);
+    const existingCinemaSeats = existingBookings.results
+      .filter((b) => b.venue_type === "cinema")
+      .flatMap((b) => b.seats_or_party.match(/[EFG][1-8]/g) ?? []);
+
+    try {
+      const neg = await runA2ANegotiation({
+        prompt,
+        origin,
+        externalAgentUrl,
+        busyHours,
+        existingRestaurantSlots,
+        existingCinemaSeats,
+      });
+
+      await d1AppendAudit(db, {
+        runId,
+        actor: "a2a",
+        type: "negotiation_complete",
+        summary: `A2A ${neg.agentName}: held ${neg.seatsOrParty} at ${neg.slotLabel}`,
+      });
+
+      if (neg.venueType === "external") {
+        return finish(
+          parsed.intent,
+          "completed",
+          `**A2A Agent Reply (${neg.agentName}):** ${neg.externalReply || "Task completed."}`,
+          {
+            usedTools: ["A2A v1.0", neg.agentName],
+            card: {
+              type: "a2a",
+              bookingId: neg.bookingId,
+              venueType: neg.venueType,
+              agentName: neg.agentName,
+              agentUrl: neg.agentUrl,
+              venueName: neg.venueName,
+              slotLabel: neg.slotLabel,
+              seatsOrParty: neg.seatsOrParty,
+              transcript: neg.transcript,
+            },
+          }
+        );
+      }
+
+      // Irreversible commitment -> Policy Chokepoint requires single-use YES <approvalId>
+      const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+      await db
+        .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)")
+        .bind(approvalId, runId, userId, `confirm_${neg.venueType}_booking`, now.toISOString())
+        .run();
+
+      await db
+        .prepare(
+          `INSERT INTO a2a_bookings (id, user_id, run_id, approval_id, agent_url, venue_type, venue_name, slot_label, seats_or_party, status, transcript_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?, ?)`
+        )
+        .bind(
+          neg.bookingId,
+          userId,
+          runId,
+          approvalId,
+          neg.agentUrl,
+          neg.venueType,
+          neg.venueName,
+          neg.slotLabel,
+          neg.seatsOrParty,
+          JSON.stringify(neg.transcript),
+          now.toISOString()
+        )
+        .run()
+        .catch(() => {});
+
+      const conflictLine = neg.conflictNote ? `\n\n*${neg.conflictNote}*` : "";
+      return finish(
+        parsed.intent,
+        "awaiting_approval",
+        `Negotiated via **A2A v1.0** with **${neg.agentName}** and placed a 10-minute hold on **${neg.venueName}** — **${neg.slotLabel}** (${neg.seatsOrParty}).${conflictLine}\n\nReply \`YES ${approvalId}\` (or tap Confirm below) to lock it in.`,
+        {
+          usedTools: ["A2A v1.0", neg.agentName, "Policy Guard"],
+          card: {
+            type: "a2a",
+            bookingId: neg.bookingId,
+            approvalId,
+            venueType: neg.venueType,
+            agentName: neg.agentName,
+            agentUrl: neg.agentUrl,
+            venueName: neg.venueName,
+            slotLabel: neg.slotLabel,
+            seatsOrParty: neg.seatsOrParty,
+            slots: neg.slots,
+            seatGrid: neg.seatGrid,
+            conflictNote: neg.conflictNote,
+            transcript: neg.transcript,
+          },
+        }
+      );
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "A2A negotiation failed";
+      return finish(parsed.intent, "completed", `A2A negotiation failed: ${reason}.`, {
+        usedTools: ["A2A v1.0"],
+      });
+    }
+  }
+
   if (parsed.intent === "lookup_info") {
     const info = await lookupWikipedia(String(parsed.params.topic || ""));
     return finish(parsed.intent, "completed", info, { usedTools: ["Wikipedia"] });
@@ -1422,7 +1691,9 @@ app.post("/message", async (c) => {
     timestamp: raw?.timestamp ?? new Date().toISOString(),
   });
   if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
-  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz));
+  const forwardedHost = c.req.header("x-forwarded-host");
+  const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, { browserBinding: c.env.MYBROWSER, origin }));
 });
 
 app.get("/api/messages", async (c) => {
@@ -1795,7 +2066,7 @@ app.post("/webhooks/telegram", async (c) => {
   } catch {
     return c.json({ ok: true, ignored: true });
   }
-  const result = await runD1Pipeline(c.env.DB, msg);
+  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
   await telegramAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined).catch(() => {});
   return c.json(result);
 });
@@ -1824,7 +2095,7 @@ app.post("/webhooks/whatsapp", async (c) => {
   } catch {
     return c.json({ ok: true, ignored: true });
   }
-  const result = await runD1Pipeline(c.env.DB, msg);
+  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
   await whatsappAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined).catch(() => {});
   return c.json(result);
 });
@@ -1840,7 +2111,7 @@ app.post("/webhooks/bluebubbles", async (c) => {
   } catch {
     return c.json({ ok: true, ignored: true });
   }
-  const result = await runD1Pipeline(c.env.DB, msg);
+  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
   await bluebubblesAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
   return c.json(result);
 });
@@ -1867,6 +2138,173 @@ app.post("/mcp", async (c) => {
   return c.json({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "recall_memory", description: "Recall Annie memory" }] } });
 });
 
+async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
+  const now = new Date().toISOString();
+  const q = singleTaskId
+    ? env.DB.prepare("SELECT * FROM background_tasks WHERE id = ? AND status = 'active'").bind(singleTaskId)
+    : env.DB.prepare("SELECT * FROM background_tasks WHERE status = 'active' ORDER BY last_checked_at ASC LIMIT 5");
+  const { results } = await q.all<{
+    id: string;
+    user_id: string;
+    url: string;
+    label: string;
+    channel: string;
+    sender_id: string;
+    last_hash: string | null;
+    change_count: number;
+  }>().catch(() => ({ results: [] }));
+
+  let changedCount = 0;
+  for (const task of results) {
+    try {
+      const res = await browseUrl(task.url, { browserBinding: env.MYBROWSER, screenshot: false });
+      const changed = Boolean(task.last_hash && task.last_hash !== res.contentHash);
+      await env.DB.prepare(
+        "UPDATE background_tasks SET last_hash = ?, last_snippet = ?, last_checked_at = ?, change_count = change_count + ? WHERE id = ?"
+      )
+        .bind(res.contentHash, res.summary.slice(0, 220), now, changed ? 1 : 0, task.id)
+        .run();
+
+      if (changed) {
+        changedCount++;
+        const alertText = `**Background Watcher Alert (${task.id}):** [${res.title}](${task.url}) just changed!\n\n${res.summary.slice(0, 260)}...`;
+        await env.DB.prepare(
+          "INSERT INTO chat_messages (id, user_id, run_id, channel, role, text, meta_json, created_at) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)"
+        )
+          .bind(
+            `msg-${randomBytes(4).toString("hex")}`,
+            task.user_id,
+            `wt-${task.id}`,
+            task.channel,
+            alertText,
+            JSON.stringify({ intent: "watch_url", usedTools: ["Background Watcher", "Cloudflare Cron"] }),
+            now
+          )
+          .run()
+          .catch(() => {});
+
+        if (task.channel === "telegram") {
+          await telegramAdapter.sendReply(task.sender_id, alertText).catch(() => {});
+        }
+        if (process.env.NTFY_TOPIC) {
+          await sendNtfyAlert(process.env.NTFY_TOPIC, {
+            title: `Annie Watcher: ${res.domain}`,
+            body: res.summary.slice(0, 180),
+            buttons: [{ label: "Open Page", action: "open", url: task.url }],
+          }).catch(() => {});
+        }
+      }
+    } catch {
+      await env.DB.prepare("UPDATE background_tasks SET last_checked_at = ? WHERE id = ?").bind(now, task.id).run().catch(() => {});
+    }
+  }
+  return { checked: results.length, changed: changedCount };
+}
+
+// Background Watchers API (Monitor tab)
+app.get("/api/watchers", async (c) => {
+  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, url, label, status, last_hash as lastHash, last_snippet as lastSnippet, last_checked_at as lastCheckedAt, change_count as changeCount, created_at as createdAt FROM background_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"
+  )
+    .bind(uid)
+    .all()
+    .catch(() => ({ results: [] }));
+  return c.json({ watchers: results });
+});
+
+app.post("/api/watchers/:id/check", async (c) => {
+  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const id = c.req.param("id");
+  const owned = await c.env.DB.prepare("SELECT id FROM background_tasks WHERE id = ? AND user_id = ?").bind(id, uid).first();
+  if (!owned) return c.json({ error: "Watcher not found" }, 404);
+  const res = await runD1BackgroundWatchers(c.env, id);
+  return c.json({ ok: true, ...res });
+});
+
+app.delete("/api/watchers/:id", async (c) => {
+  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const id = c.req.param("id");
+  await c.env.DB.prepare("UPDATE background_tasks SET status = 'stopped' WHERE id = ? AND user_id = ?").bind(id, uid).run().catch(() => {});
+  return c.json({ ok: true, id, status: "stopped" });
+});
+
+// Linux Foundation A2A v1.0 Protocol: Agent Cards + JSON-RPC Server + Live Partner Venue Agents
+app.get("/.well-known/agent.json", (c) => {
+  const host = c.req.header("x-forwarded-host");
+  const origin = host ? `https://${host}` : new URL(c.req.url).origin;
+  return c.json(buildAnnieAgentCard(origin));
+});
+
+app.post("/a2a", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as any;
+  if (!body || body.jsonrpc !== "2.0") {
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } }, 400);
+  }
+  const now = new Date();
+  const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
+  const { results } = await c.env.DB.prepare(
+    "SELECT event_at FROM reminders WHERE status = 'scheduled' AND event_at >= ? AND event_at <= ? LIMIT 20"
+  )
+    .bind(now.toISOString(), horizon)
+    .all<{ event_at: string }>()
+    .catch(() => ({ results: [] }));
+  // Privacy-preserving free/busy only (never leaks titles or locations to external agents)
+  const busyWindows = results.map((r) => ({ start: r.event_at, durationMinutes: 60 }));
+  return c.json({
+    jsonrpc: "2.0",
+    id: body.id ?? 1,
+    result: {
+      id: `task-${randomBytes(4).toString("hex")}`,
+      status: { state: "completed", timestamp: now.toISOString() },
+      artifacts: [
+        {
+          artifactId: "free-busy-v1",
+          mimeType: "application/json",
+          data: {
+            agent: "Annie Life Admin Agent",
+            busyWindows,
+            note: "Privacy-preserving free/busy slots only; event titles are never disclosed.",
+          },
+        },
+      ],
+    },
+  });
+});
+
+app.get("/a2a/restaurant/.well-known/agent.json", (c) => {
+  const host = c.req.header("x-forwarded-host");
+  const origin = host ? `https://${host}` : new URL(c.req.url).origin;
+  return c.json(buildRestaurantAgentCard(origin));
+});
+
+app.post("/a2a/restaurant", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const { results } = await c.env.DB.prepare(
+    "SELECT slot_label FROM a2a_bookings WHERE venue_type = 'restaurant' AND status IN ('held', 'confirmed') LIMIT 20"
+  )
+    .all<{ slot_label: string }>()
+    .catch(() => ({ results: [] }));
+  return c.json(handleRestaurantA2ARpc(body, results.map((r) => r.slot_label)));
+});
+
+app.get("/a2a/cinema/.well-known/agent.json", (c) => {
+  const host = c.req.header("x-forwarded-host");
+  const origin = host ? `https://${host}` : new URL(c.req.url).origin;
+  return c.json(buildCinemaAgentCard(origin));
+});
+
+app.post("/a2a/cinema", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const { results } = await c.env.DB.prepare(
+    "SELECT seats_or_party FROM a2a_bookings WHERE venue_type = 'cinema' AND status IN ('held', 'confirmed') LIMIT 30"
+  )
+    .all<{ seats_or_party: string }>()
+    .catch(() => ({ results: [] }));
+  const takenSeats = results.flatMap((r) => r.seats_or_party.match(/[EFG][1-8]/g) ?? []);
+  return c.json(handleCinemaA2ARpc(body, takenSeats));
+});
+
 // Fallback to Cloudflare Static Assets (React 19 Obsidian UI)
 app.all("*", async (c) => {
   if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req.raw);
@@ -1878,5 +2316,6 @@ export default {
   async scheduled(_controller: unknown, env: WorkerEnv, _ctx: unknown) {
     syncEnv(env);
     await runD1Heartbeat(env.DB, new Date());
+    await runD1BackgroundWatchers(env);
   },
 };
