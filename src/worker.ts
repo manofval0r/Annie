@@ -831,6 +831,20 @@ app.post("/api/sandbox", async (c) => {
   return c.json({ userId, linkCode, connections });
 });
 
+app.post("/api/link-code", async (c) => {
+  const db = c.env.DB;
+  const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
+  const senderId = body.senderId || "web-sandbox";
+  const userId = await resolveUserId(db, "web", senderId);
+  const linkCode = `LINK-${Math.floor(100000 + Math.random() * 900000)}`;
+  const exp = new Date(Date.now() + 15 * 60_000).toISOString();
+  await db
+    .prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)")
+    .bind(linkCode, userId, exp)
+    .run();
+  return c.json({ userId, linkCode });
+});
+
 app.get("/api/reminders", async (c) => {
   const db = c.env.DB;
   const senderId = c.req.query("senderId") || "web-sandbox";
