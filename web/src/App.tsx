@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
+  ArrowUpRight,
   Bell,
   Blocks,
+  CalendarPlus,
   Check,
   ChevronDown,
   Copy,
@@ -95,6 +97,7 @@ interface IntegrationDef {
   scopes: string;
   Icon: typeof GmailIcon;
   oauth?: boolean;
+  testPrompt?: string;
 }
 
 const DROPDOWN_TRANSITION = { duration: 0.22, ease: [0.05, 0.7, 0.1, 1] as const };
@@ -109,6 +112,7 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
     scopes: "gmail.readonly",
     Icon: GmailIcon,
     oauth: true,
+    testPrompt: "Check my unread emails",
   },
   {
     key: "google_calendar",
@@ -119,6 +123,7 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
     scopes: "calendar.events",
     Icon: CalendarIcon,
     oauth: true,
+    testPrompt: "Remind me to review my week tomorrow at 9am",
   },
   {
     key: "google_search_console",
@@ -129,6 +134,7 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
     scopes: "webmasters.readonly",
     Icon: SearchConsoleIcon,
     oauth: true,
+    testPrompt: "Check my Search Console stats",
   },
   {
     key: "microsoft_outlook",
@@ -147,6 +153,7 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
     setupHint: "Public repos work out of the box. Add GITHUB_TOKEN for private repositories.",
     scopes: "repo:read",
     Icon: GitHubIcon,
+    testPrompt: "Check open pull requests on manofval0r/Annie",
   },
   {
     key: "treg",
@@ -156,6 +163,7 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
     setupHint: "Set TREG_TOKEN via wrangler secret put once your Treg token is active.",
     scopes: "analytics.read",
     Icon: TregIcon,
+    testPrompt: "Check my analytics via Treg",
   },
   {
     key: "telegram",
@@ -195,13 +203,6 @@ const INTEGRATION_CATALOG: IntegrationDef[] = [
   },
 ];
 
-const STARTERS = [
-  "Remind me to go to school Tuesday 6pm",
-  "Check my unread emails",
-  "Brief me for today",
-  "Find a pharmacy near school",
-];
-
 async function postJson<T>(url: string, body: unknown = {}): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
@@ -235,6 +236,7 @@ export default function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [composerDraft, setComposerDraft] = useState<string>("");
   const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
     null
   );
@@ -459,6 +461,16 @@ export default function App() {
     window.location.href = "/auth/google";
   };
 
+  const handleTryIntegration = (prompt: string) => {
+    setTab("chat");
+    void handleSend(prompt);
+  };
+
+  const handleAskInChat = (draft: string) => {
+    setComposerDraft(draft);
+    setTab("chat");
+  };
+
   const handleTick = async () => {
     try {
       const data = await postJson<{
@@ -573,6 +585,42 @@ export default function App() {
     if (mcpConfigured) set.add("mcp");
     return set;
   }, [connections, mcpConfigured]);
+
+  const googleConnected =
+    connectedKeys.has("google_gmail") ||
+    connectedKeys.has("google_calendar") ||
+    connectedKeys.has("google_search_console");
+  const googleCalendarConnected = connectedKeys.has("google_calendar");
+
+  const suggestedPrompts = useMemo(() => {
+    const prompts: string[] = [];
+    if (connectedKeys.has("google_gmail")) {
+      prompts.push("Check my unread Gmail threads for bills or renewals");
+    }
+    if (connectedKeys.has("google_calendar")) {
+      prompts.push("Add a reminder to my Google Calendar for tomorrow at 9am");
+    }
+    if (connectedKeys.has("google_search_console")) {
+      prompts.push("Check my Search Console stats");
+    }
+    if (connectedKeys.has("github")) {
+      prompts.push("Check open pull requests on my GitHub repos");
+    }
+    if (connectedKeys.has("treg")) {
+      prompts.push("Check my analytics via Treg");
+    }
+    const defaults = [
+      "Brief me for today",
+      "Remind me to go to school Tuesday 6pm",
+      "Find a pharmacy near school",
+      "Check public holidays this month",
+    ];
+    for (const d of defaults) {
+      if (prompts.length >= 4) break;
+      if (!prompts.includes(d)) prompts.push(d);
+    }
+    return prompts.slice(0, 4);
+  }, [connectedKeys]);
 
   const chatTurns = useMemo<ChatTurnAnchor[]>(() => {
     const turns: ChatTurnAnchor[] = [];
@@ -779,7 +827,7 @@ export default function App() {
                       triage bills, remember notes, and pull updates from your connected accounts.
                     </p>
                     <div className="mt-7 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {STARTERS.map((prompt) => (
+                      {suggestedPrompts.map((prompt) => (
                         <SpotlightCard key={prompt} className="p-0">
                           <button
                             type="button"
@@ -820,16 +868,26 @@ export default function App() {
                             <div className="whitespace-pre-line">{m.text}</div>
                             {(m.reminderId || m.mapsUrl) && (
                               <div className="mt-3 flex flex-wrap gap-2">
-                                {m.reminderId && (
-                                  <a
-                                    href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
-                                    download
-                                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                  >
-                                    <Download className="h-4 w-4" />
-                                    Calendar File
-                                  </a>
-                                )}
+                                {m.reminderId &&
+                                  (googleCalendarConnected ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTab("reminders")}
+                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                    >
+                                      <Check className="h-4 w-4" />
+                                      Synced to Calendar
+                                    </button>
+                                  ) : (
+                                    <a
+                                      href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
+                                      download
+                                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                    >
+                                      <Download className="h-4 w-4" />
+                                      Calendar File
+                                    </a>
+                                  ))}
                                 {m.mapsUrl && (
                                   <>
                                     <a
@@ -879,13 +937,24 @@ export default function App() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleGoogleConnect()}
-                      className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      Connect Google
-                    </button>
+                    {googleConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => void refreshConnections()}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-5 text-[13px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      >
+                        <Check className="h-4 w-4" />
+                        Google Connected
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleGoogleConnect()}
+                        className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      >
+                        Connect Google
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handlePairPhone()}
@@ -964,9 +1033,10 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
                     {filteredIntegrations.map((item) => {
-                      const { key, name, desc, setupHint, scopes, Icon, oauth, category } = item;
+                      const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
                       const isLinked = connectedKeys.has(key);
                       const isExpanded = expandedInteg === key;
+                      const canTry = Boolean(testPrompt && (isLinked || key === "github"));
                       return (
                         <SpotlightCard key={key} className="p-0">
                           <div className="flex items-start gap-4 p-4">
@@ -1003,6 +1073,19 @@ export default function App() {
                               </div>
                               <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{desc}</p>
 
+                              {canTry && !isExpanded && testPrompt && (
+                                <div className="mt-3 flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTryIntegration(testPrompt)}
+                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                  >
+                                    <span>Try in Chat</span>
+                                    <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
+                                  </button>
+                                </div>
+                              )}
+
                               <AnimatePresence initial={false}>
                                 {isExpanded && (
                                   <motion.div
@@ -1017,6 +1100,16 @@ export default function App() {
                                       <div>{setupHint}</div>
                                       <div className="mt-1.5 text-[#A8B0B8]">Scope: {scopes}</div>
                                       <div className="mt-3 flex flex-wrap gap-2">
+                                        {canTry && testPrompt && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleTryIntegration(testPrompt)}
+                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                          >
+                                            <span>Try in Chat</span>
+                                            <ArrowUpRight className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
                                         {oauth && !isLinked && (
                                           <button
                                             type="button"
@@ -1024,6 +1117,15 @@ export default function App() {
                                             className="min-h-[44px] rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                                           >
                                             Connect Google
+                                          </button>
+                                        )}
+                                        {oauth && isLinked && (
+                                          <button
+                                            type="button"
+                                            onClick={() => void handleGoogleConnect()}
+                                            className="min-h-[44px] rounded-full border border-[#A8B0B8]/30 px-4 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                          >
+                                            Reconnect
                                           </button>
                                         )}
                                         {key === "telegram" && (
@@ -1077,16 +1179,27 @@ export default function App() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {calendarFeedPath && (
-                      <a
-                        href={calendarFeedPath}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                    {googleCalendarConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => handleAskInChat("Add to my Google Calendar: ")}
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                       >
-                        <Download className="h-4 w-4" />
-                        Calendar Feed (.ics)
-                      </a>
+                        <CalendarPlus className="h-4 w-4" />
+                        Ask Annie to Update Calendar
+                      </button>
+                    ) : (
+                      calendarFeedPath && (
+                        <a
+                          href={calendarFeedPath}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                        >
+                          <Download className="h-4 w-4" />
+                          Calendar Feed (.ics)
+                        </a>
+                      )
                     )}
                     <button
                       type="button"
@@ -1100,7 +1213,9 @@ export default function App() {
 
                 {reminders.length === 0 ? (
                   <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
-                    No reminders scheduled yet. Ask Annie in Chat to set one.
+                    {googleCalendarConnected
+                      ? "No reminders scheduled yet. Click Ask Annie to Update Calendar above to add one straight to Google Calendar."
+                      : "No reminders scheduled yet. Ask Annie in Chat to set one."}
                   </SpotlightCard>
                 ) : (
                   <div className="flex flex-col gap-3">
@@ -1112,15 +1227,22 @@ export default function App() {
                             Event: {new Date(r.eventAt).toLocaleString()} · Status: {r.status}
                           </div>
                         </div>
-                        {r.icsArtifactId && (
-                          <a
-                            href={`/artifacts/${encodeURIComponent(r.icsArtifactId)}`}
-                            download
-                            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                          >
-                            <Download className="h-4 w-4" />
-                            .ics
-                          </a>
+                        {googleCalendarConnected ? (
+                          <span className="inline-flex min-h-[36px] items-center gap-1.5 text-[12.5px] font-bold text-[#D6DCE2]">
+                            <Check className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                            Google Calendar
+                          </span>
+                        ) : (
+                          r.icsArtifactId && (
+                            <a
+                              href={`/artifacts/${encodeURIComponent(r.icsArtifactId)}`}
+                              download
+                              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-4 text-[13px] font-bold text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                            >
+                              <Download className="h-4 w-4" />
+                              .ics
+                            </a>
+                          )
                         )}
                       </SpotlightCard>
                     ))}
@@ -1339,7 +1461,13 @@ export default function App() {
         {tab === "chat" && (
           <>
             <ChatTickNav turns={chatTurns} activeId={activeTurnId} onJump={handleJumpToTurn} />
-            <FloatingComposer onSend={handleSend} onAttachFile={handleAttach} disabled={busy} />
+            <FloatingComposer
+              onSend={handleSend}
+              onAttachFile={handleAttach}
+              disabled={busy}
+              draft={composerDraft}
+              onDraftConsumed={() => setComposerDraft("")}
+            />
           </>
         )}
 
