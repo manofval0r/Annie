@@ -10,11 +10,13 @@ import {
   Download,
   ExternalLink,
   Link2,
+  LogOut,
   MessageSquare,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Square,
+  User,
   Volume2,
   Zap,
 } from "lucide-react";
@@ -233,6 +235,9 @@ export default function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
+    null
+  );
 
   // Integrations interactive state
   const [integFilter, setIntegFilter] = useState<IntegrationFilter>("all");
@@ -246,9 +251,26 @@ export default function App() {
 
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  const refreshMe = async () => {
+    try {
+      const res = await fetch("/api/me");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          userId: string;
+          authenticated: boolean;
+          name: string;
+          email: string | null;
+        };
+        setMe(data);
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
   const refreshReminders = async () => {
     try {
-      const res = await fetch("/api/reminders?senderId=web-sandbox");
+      const res = await fetch("/api/reminders");
       if (res.ok) {
         const data = (await res.json()) as { reminders?: ReminderItem[]; calendarFeedPath?: string };
         setReminders(data.reminders ?? []);
@@ -261,7 +283,7 @@ export default function App() {
 
   const refreshConnections = async () => {
     try {
-      const res = await fetch("/api/connections?senderId=web-sandbox");
+      const res = await fetch("/api/connections");
       if (res.ok) {
         const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean };
         setConnections(data.connections ?? []);
@@ -274,7 +296,7 @@ export default function App() {
 
   const refreshEvents = async () => {
     try {
-      const res = await fetch("/api/events?senderId=web-sandbox");
+      const res = await fetch("/api/events");
       if (res.ok) {
         const data = (await res.json()) as { events?: TraceEvent[] };
         const hydrated = (data.events ?? []).map((ev) => ({
@@ -292,9 +314,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    void refreshReminders();
-    void refreshConnections();
-    void refreshEvents();
+    void (async () => {
+      await refreshMe();
+      await Promise.all([refreshReminders(), refreshConnections(), refreshEvents()]);
+    })();
 
     const params = new URLSearchParams(window.location.search);
     if (params.get("connected") === "google") {
@@ -403,11 +426,25 @@ export default function App() {
     await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
   };
 
+  const handleSignOut = async () => {
+    try {
+      await postJson("/auth/logout", {});
+      setMessages([]);
+      setReminders([]);
+      setConnections([]);
+      setTraces([]);
+      setLinkCode(null);
+      setVerifiedRuns({});
+      await refreshMe();
+      await Promise.all([refreshReminders(), refreshConnections(), refreshEvents()]);
+    } catch {
+      // ignore
+    }
+  };
+
   const handlePairPhone = async () => {
     try {
-      const data = await postJson<{ userId: string; linkCode: string }>("/api/link-code", {
-        senderId: "web-sandbox",
-      });
+      const data = await postJson<{ userId: string; linkCode: string }>("/api/link-code", {});
       setLinkCode(data.linkCode);
       setTab("integrations");
     } catch (err) {
@@ -504,7 +541,7 @@ export default function App() {
 
   const handleVerifyRun = async (runId: string) => {
     try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/verify?senderId=web-sandbox`);
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/verify`);
       if (!res.ok) {
         setVerifiedRuns((prev) => ({ ...prev, [runId]: { valid: false, count: 0, error: `HTTP ${res.status}` } }));
         return;
@@ -663,6 +700,32 @@ export default function App() {
         </div>
 
         <div className="flex flex-col gap-2 border-t border-[#A8B0B8]/15 pt-4">
+          {me?.authenticated ? (
+            <div className="mb-1 flex items-center justify-between gap-2 rounded-xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-bold text-[#F4F6F8]">{me.name}</div>
+                {me.email && <div className="truncate text-[11.5px] text-[#A8B0B8]">{me.email}</div>}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                aria-label="Sign out"
+                title="Sign out"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleGoogleConnect()}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+            >
+              <User className="h-4 w-4" />
+              Sign in with Google
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handlePairPhone()}

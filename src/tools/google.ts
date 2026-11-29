@@ -152,6 +152,9 @@ export function buildGoogleOAuthUrl(userId: string): string | null {
     access_type: "offline",
     prompt: "consent",
     scope: [
+      "openid",
+      "email",
+      "profile",
       "https://www.googleapis.com/auth/gmail.readonly",
       "https://www.googleapis.com/auth/calendar.events",
       "https://www.googleapis.com/auth/webmasters.readonly",

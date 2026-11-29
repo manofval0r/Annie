@@ -11,6 +11,12 @@ import { tickHeartbeat, type HeartbeatDeps } from "./core/heartbeat.js";
 import { triggerKill } from "./core/kill.js";
 import { buildCalendarFeed, getOrCreateCalendarToken } from "./core/memory.js";
 import { runPipeline } from "./core/orchestrator.js";
+import {
+  buildClearSessionCookie,
+  buildSetSessionCookie,
+  createGuestUserId,
+  getSessionUserId,
+} from "./core/session.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { handleMcpRequest, verifyMcpBearer } from "./tools/mcp-server.js";
@@ -66,6 +72,29 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   };
 
   app.get("/health", (c) => c.json({ ok: true, service: "annie" }));
+
+  app.get("/api/me", (c) => {
+    const isHttps = new URL(c.req.url).protocol === "https:";
+    let userId = getSessionUserId(c.req.header("cookie"));
+    if (!userId) {
+      userId = createGuestUserId();
+      c.header("Set-Cookie", buildSetSessionCookie(userId, isHttps));
+      return c.json({ userId, authenticated: false, name: "Guest", email: null });
+    }
+    const user = db
+      .prepare("SELECT id, email, name, is_sandbox FROM users WHERE id = ?")
+      .get(userId) as { id: string; email: string; name: string | null; is_sandbox: number } | undefined;
+    if (user && !user.is_sandbox) {
+      return c.json({ userId: user.id, authenticated: true, name: user.name || user.email, email: user.email });
+    }
+    return c.json({ userId, authenticated: false, name: "Guest", email: null });
+  });
+
+  app.post("/auth/logout", (c) => {
+    const isHttps = new URL(c.req.url).protocol === "https:";
+    c.header("Set-Cookie", buildClearSessionCookie(isHttps));
+    return c.json({ ok: true });
+  });
 
   app.get("/", (c) => {
     const htmlPath = join(publicDir, "index.html");
