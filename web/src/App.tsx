@@ -35,8 +35,10 @@ import {
   TregIcon,
   WhatsAppIcon,
 } from "./components/BrandIcons";
+import { ChatInlineCard, type UiCard } from "./components/ChatCards";
 import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
 import { FloatingComposer } from "./components/FloatingComposer";
+import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
 
 type TabKey = "chat" | "integrations" | "reminders" | "monitor";
@@ -48,8 +50,11 @@ interface ChatMessage {
   role: "user" | "annie" | "proactive";
   text: string;
   ts: string;
+  runId?: string;
   reminderId?: string;
   mapsUrl?: string;
+  uiCard?: UiCard;
+  usedTools?: string[];
 }
 
 interface TraceEvent {
@@ -223,6 +228,29 @@ function formatClock(iso?: string): string {
   }
 }
 
+function humanizeStepType(type: string): string {
+  switch (type) {
+    case "received":
+      return "Received message";
+    case "parse":
+      return "Understood request";
+    case "policy_check":
+      return "Safety check";
+    case "injection_quarantined":
+      return "Blocked hidden prompt attack";
+    case "write_reminder":
+      return "Saved reminder";
+    case "proactive_heartbeat_sent":
+      return "Sent proactive alert";
+    case "reply":
+      return "Replied to you";
+    case "killed":
+      return "Stopped by you";
+    default:
+      return type.replace(/_/g, " ");
+  }
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabKey>("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -237,6 +265,8 @@ export default function App() {
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [composerDraft, setComposerDraft] = useState<string>("");
+  const [activeTools, setActiveTools] = useState<string[]>([]);
+  const [toolIndex, setToolIndex] = useState(0);
   const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
     null
   );
@@ -323,7 +353,17 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search);
     if (params.get("connected") === "google") {
-      setTab("integrations");
+      if (params.get("returnTo") === "chat") {
+        setTab("chat");
+        pushMsg({
+          role: "annie",
+          text: "**Google connected.** Your Gmail, Google Calendar, and Search Console are now live — ask me to check your inbox or today's schedule.",
+          usedTools: ["Google OAuth"],
+        });
+        setActiveTools(["Google OAuth"]);
+      } else {
+        setTab("integrations");
+      }
       window.history.replaceState({}, "", "/");
     }
 
@@ -361,6 +401,16 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [tab]);
 
+  // Cycle through active APIs/integrations in the top-right pill when multiple were used
+  useEffect(() => {
+    if (activeTools.length <= 1) {
+      setToolIndex(0);
+      return;
+    }
+    const id = window.setInterval(() => setToolIndex((i) => (i + 1) % activeTools.length), 1900);
+    return () => window.clearInterval(id);
+  }, [activeTools]);
+
   const pushMsg = (msg: Omit<ChatMessage, "id" | "ts">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const ts = new Date().toISOString();
@@ -372,17 +422,27 @@ export default function App() {
   const handleSend = async (text: string) => {
     pushMsg({ role: "user", text });
     setBusy(true);
+    setActiveTools(["Annie Brain"]);
     try {
       const data = await postJson<{
         runId?: string;
         reply?: string;
         reminderId?: string;
+        uiCard?: UiCard;
+        usedTools?: string[];
       }>("/message", { channel: "web", senderId: "web-sandbox", text });
       if (data.runId) setLastRunId(data.runId);
+      if (data.usedTools && data.usedTools.length > 0) {
+        setActiveTools(data.usedTools);
+        setToolIndex(0);
+      }
       pushMsg({
         role: "annie",
         text: data.reply || "Done.",
+        runId: data.runId,
         reminderId: data.reminderId,
+        uiCard: data.uiCard,
+        usedTools: data.usedTools,
       });
       if (data.reminderId) void refreshReminders();
       void refreshEvents();
@@ -806,6 +866,45 @@ export default function App() {
         </header>
 
         <main className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
+          {/* Top-right live API / Integration switcher pill (Chat view only) */}
+          <AnimatePresence>
+            {tab === "chat" && (busy || activeTools.length > 0) && (
+              <motion.div
+                key="api-pill"
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
+                className="pointer-events-none fixed right-5 top-4 z-30 hidden sm:flex"
+              >
+                <div className="flex items-center gap-2.5 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20]/90 px-3.5 py-2 shadow-xl backdrop-blur-md">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      busy ? "animate-pulse bg-[#F4F6F8]" : "bg-[#D6DCE2]"
+                    }`}
+                  />
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                    {busy ? "Using" : "Active"}
+                  </span>
+                  <div className="relative h-4 min-w-[108px] overflow-hidden">
+                    <AnimatePresence mode="wait">
+                      <motion.span
+                        key={busy ? "working" : activeTools[toolIndex] || "Annie"}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -8 }}
+                        transition={{ duration: 0.22, ease: [0.05, 0.7, 0.1, 1] }}
+                        className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
+                      >
+                        {busy ? activeTools[0] || "Annie Brain" : activeTools[toolIndex]}
+                      </motion.span>
+                    </AnimatePresence>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <AnimatePresence mode="wait">
             {tab === "chat" && (
               <motion.div
@@ -865,7 +964,14 @@ export default function App() {
                               m.role === "proactive" ? "border-[#D6DCE2]/40" : ""
                             }`}
                           >
-                            <div className="whitespace-pre-line">{m.text}</div>
+                            <MarkdownText content={m.text} />
+                            {m.uiCard && (
+                              <ChatInlineCard
+                                card={m.uiCard}
+                                onAskDraft={handleAskInChat}
+                                onSendPrompt={(p) => void handleSend(p)}
+                              />
+                            )}
                             {(m.reminderId || m.mapsUrl) && (
                               <div className="mt-3 flex flex-wrap gap-2">
                                 {m.reminderId &&
@@ -915,6 +1021,30 @@ export default function App() {
                         )}
                       </motion.div>
                     ))}
+                    <AnimatePresence>
+                      {busy && (
+                        <motion.div
+                          key="thinking-bubble"
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.18 }}
+                          className="max-w-[75%]"
+                        >
+                          <SpotlightCard className="inline-flex items-center gap-3 px-4 py-3">
+                            <AnnieMascot size={28} state="thinking" interactive={false} />
+                            <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#D6DCE2]">
+                              <span>Annie is working</span>
+                              <span className="inline-flex gap-1 pl-0.5" aria-hidden="true">
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#F4F6F8] [animation-delay:0ms]" />
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#D6DCE2] [animation-delay:140ms]" />
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#A8B0B8] [animation-delay:280ms]" />
+                              </span>
+                            </div>
+                          </SpotlightCard>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 )}
               </motion.div>
@@ -1263,14 +1393,14 @@ export default function App() {
                 <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2.5">
-                      <h1 className="text-2xl font-extrabold tracking-tight">Live Monitor</h1>
+                      <h1 className="text-2xl font-extrabold tracking-tight">Activity & Safety</h1>
                       <span className="flex items-center gap-1.5 text-[12px] font-bold text-[#A8B0B8]">
                         <span className={`h-1.5 w-1.5 rounded-full ${sseConnected || traces.length > 0 ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/40"}`} />
-                        {sseConnected ? "Live Stream" : "Live Sync"}
+                        {sseConnected ? "Live" : "Synced"}
                       </span>
                     </div>
                     <p className="mt-1 text-[14.5px] text-[#A8B0B8]">
-                      Chronological run timelines from your encrypted database with live SHA-256 chain verification.
+                      See every step Annie took, what it blocked, and verify nothing was tampered with.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1281,12 +1411,12 @@ export default function App() {
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                     >
                       <Zap className="h-4 w-4" />
-                      Test Trap Injection
+                      Test Safety Guard
                     </button>
                     <button
                       type="button"
                       onClick={() => void refreshEvents()}
-                      aria-label="Refresh runs"
+                      aria-label="Refresh activity"
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                     >
                       <RefreshCw className="h-4 w-4" />
@@ -1306,15 +1436,15 @@ export default function App() {
                 {/* Minimal Telemetry Ribbon */}
                 <div className="mb-5 grid grid-cols-3 gap-3">
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Runs Logged</div>
+                    <div className="text-[12px] font-bold text-[#A8B0B8]">Actions Run</div>
                     <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{uniqueRunCount}</div>
                   </SpotlightCard>
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Audit Steps</div>
+                    <div className="text-[12px] font-bold text-[#A8B0B8]">Steps Logged</div>
                     <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{traces.length}</div>
                   </SpotlightCard>
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Quarantined</div>
+                    <div className="text-[12px] font-bold text-[#A8B0B8]">Threats Blocked</div>
                     <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{quarantinedCount}</div>
                   </SpotlightCard>
                 </div>
@@ -1427,8 +1557,7 @@ export default function App() {
                                           }`}
                                         />
                                         <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-[#F4F6F8]">
-                                          <span>#{ev.seq} {ev.type}</span>
-                                          <span className="font-normal text-[#A8B0B8]">· {ev.actor || "system"}</span>
+                                          <span>#{ev.seq} {humanizeStepType(ev.type)}</span>
                                           {ev.ts && (
                                             <span className="font-normal text-[#A8B0B8]">· {formatClock(ev.ts)}</span>
                                           )}

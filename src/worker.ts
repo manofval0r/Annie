@@ -14,7 +14,7 @@ import {
   getSessionUserId,
 } from "./core/session.js";
 import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
-import { parseIntent } from "./llm/provider.js";
+import { generateQuickReply, parseIntent } from "./llm/provider.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
@@ -97,6 +97,96 @@ function syncEnv(env: WorkerEnv): void {
       process.env[key] = val;
     }
   }
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;|&#x27;/gi, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatHumanDate(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" });
+  const dayStart = (x: Date) => Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate());
+  const diffDays = Math.round((dayStart(d) - dayStart(now)) / 86_400_000);
+  if (diffDays === 0) return `Today at ${time}`;
+  if (diffDays === 1) return `Tomorrow at ${time}`;
+  if (diffDays === -1) return `Yesterday at ${time}`;
+  const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  return `${day} at ${time}`;
+}
+
+interface CalendarEventCardItem {
+  id: string;
+  title: string;
+  start: string;
+  timeLabel: string;
+  location?: string | null;
+  source: "google" | "annie";
+}
+
+async function fetchGoogleCalendarEventsD1(
+  db: D1Database,
+  userId: string,
+  timeMinIso: string,
+  timeMaxIso: string,
+  now: Date
+): Promise<{ connected: boolean; events: CalendarEventCardItem[] }> {
+  let token = await getGoogleTokenD1(db, userId, "google_calendar");
+  if (!token) return { connected: false, events: [] };
+  if (token.startsWith("sandbox")) return { connected: true, events: [] };
+
+  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(timeMinIso)}&timeMax=${encodeURIComponent(timeMaxIso)}&singleEvents=true&orderBy=startTime&maxResults=10`;
+  let res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }).catch(() => null);
+  if (res?.status === 401) {
+    const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
+    if (refreshed) {
+      token = refreshed;
+      res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }).catch(() => null);
+    }
+  }
+  if (!res?.ok) return { connected: true, events: [] };
+  const data = (await res.json()) as {
+    items?: Array<{
+      id?: string;
+      summary?: string;
+      location?: string;
+      start?: { dateTime?: string; date?: string };
+    }>;
+  };
+  const events: CalendarEventCardItem[] = (data.items ?? []).map((ev, i) => {
+    const start = ev.start?.dateTime || ev.start?.date || timeMinIso;
+    return {
+      id: ev.id || `gcal-${i}`,
+      title: decodeHtmlEntities(sanitiseExternalData(ev.summary || "Untitled event").clean).slice(0, 80),
+      start,
+      timeLabel: ev.start?.dateTime ? formatHumanDate(start, now) : `${start} (All day)`,
+      location: ev.location ? decodeHtmlEntities(sanitiseExternalData(ev.location).clean).slice(0, 60) : null,
+      source: "google",
+    };
+  });
+  return { connected: true, events };
+}
+
+function makeGoogleConnectCard(reason: string) {
+  return {
+    type: "connect" as const,
+    provider: "google" as const,
+    title: "Connect your Google account",
+    description: reason,
+    ctaLabel: "Connect Google",
+    actionUrl: "/auth/google?returnTo=chat",
+  };
 }
 
 function sha256(input: string): string {
@@ -433,13 +523,88 @@ async function runD1Pipeline(
       payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created },
     });
 
-    const syncNote = gcal.created ? " Synced directly to your Google Calendar." : "";
+    const syncNote = gcal.created ? " Synced directly to your **Google Calendar**." : "";
+    const whenText = formatHumanDate(eventAt, now);
+    const alertText = formatHumanDate(notifyAt, now);
+    const usedTools = gcal.created ? ["Google Calendar"] : ["Reminders"];
     return finish(
       parsed.intent,
       "completed",
-      `Scheduled "${title}" for ${eventAt}.${syncNote} Set a proactive T-30m alert (${notifyAt}) to check weather and directions. Run ${runId}.`,
-      { reminderId }
+      `Scheduled **${title}** for **${whenText}**.${syncNote} I'll run a weather and directions check at **${alertText}**.`,
+      { reminderId, usedTools }
     );
+  }
+
+  if (parsed.intent === "calendar_list") {
+    const range = String(parsed.params.range || "today");
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    let startWindow = dayStart;
+    let endWindow = new Date(dayStart.getTime() + 24 * 3600_000);
+    let rangeLabel = "Today";
+    if (range === "tomorrow") {
+      startWindow = new Date(dayStart.getTime() + 24 * 3600_000);
+      endWindow = new Date(dayStart.getTime() + 48 * 3600_000);
+      rangeLabel = "Tomorrow";
+    } else if (range === "week") {
+      endWindow = new Date(dayStart.getTime() + 7 * 24 * 3600_000);
+      rangeLabel = "Next 7 Days";
+    }
+
+    const [gcalData, dbRems] = await Promise.all([
+      fetchGoogleCalendarEventsD1(db, userId, startWindow.toISOString(), endWindow.toISOString(), now),
+      db
+        .prepare(
+          "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 10"
+        )
+        .bind(userId, startWindow.toISOString(), endWindow.toISOString())
+        .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
+    ]);
+
+    const merged: CalendarEventCardItem[] = [...gcalData.events];
+    for (const r of dbRems.results) {
+      const dup = merged.some(
+        (e) => e.title.toLowerCase() === r.title.toLowerCase() && Math.abs(Date.parse(e.start) - Date.parse(r.eventAt)) < 120_000
+      );
+      if (!dup) {
+        merged.push({
+          id: r.id,
+          title: r.title,
+          start: r.eventAt,
+          timeLabel: formatHumanDate(r.eventAt, now),
+          location: r.locationLabel,
+          source: "annie",
+        });
+      }
+    }
+    merged.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    const usedTools = gcalData.connected ? ["Google Calendar"] : ["Reminders"];
+    if (!gcalData.connected && merged.length === 0) {
+      return finish(
+        parsed.intent,
+        "completed",
+        "Your Google Calendar isn't connected yet and you have no scheduled reminders for **" + rangeLabel + "**.",
+        {
+          usedTools,
+          uiCard: makeGoogleConnectCard("Connect Google to view your live Google Calendar events and sync reminders automatically."),
+        }
+      );
+    }
+
+    const reply =
+      merged.length === 0
+        ? `You have **no events** on your calendar for **${rangeLabel}**.`
+        : `**${rangeLabel}'s schedule (${merged.length}):**\n${merged.map((e) => `- **${e.title}** — ${e.timeLabel}${e.location ? ` (${e.location})` : ""}`).join("\n")}`;
+
+    return finish(parsed.intent, "completed", reply, {
+      usedTools,
+      uiCard: {
+        type: "calendar",
+        rangeLabel,
+        connected: gcalData.connected,
+        events: merged,
+      },
+    });
   }
 
   if (parsed.intent === "remember_note") {
@@ -524,30 +689,101 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "daily_briefing") {
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
     const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
-    const [rems, weather, holidays] = await Promise.all([
+    const [rems, gcalData, weather, holidays, gmailToken] = await Promise.all([
       db
-        .prepare("SELECT title, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
-        .bind(userId, now.toISOString(), horizon)
-        .all<{ title: string; eventAt: string }>(),
+        .prepare("SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
+        .bind(userId, dayStart.toISOString(), horizon)
+        .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
+      fetchGoogleCalendarEventsD1(db, userId, dayStart.toISOString(), horizon, now),
       fetchOpenMeteoWeather(38.7223, -9.1393),
       fetchUpcomingHolidays("PT", now),
+      getGoogleTokenD1(db, userId, "google_gmail"),
     ]);
-    const wText = weather ? `Weather: ${weather.tempC}Â°C, ${weather.rainProbability}% rain (${weather.summary}).` : "Weather unavailable.";
-    const rText = rems.results.length ? `Upcoming (${rems.results.length}): ${rems.results.map((r) => `${r.title} (${r.eventAt})`).join("; ")}.` : "No scheduled reminders in the next 48h.";
-    const hText = holidays[0] ? ` Holiday: ${holidays[0].name} on ${holidays[0].date}.` : "";
-    return finish(parsed.intent, "completed", `${wText} ${rText}${hText} Run ${runId}.`);
+
+    let unreadCount: number | null = null;
+    if (gmailToken && !gmailToken.startsWith("sandbox")) {
+      const mRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=5", {
+        headers: { Authorization: `Bearer ${gmailToken}` },
+        redirect: "manual",
+      }).catch(() => null);
+      if (mRes?.ok) {
+        const d = (await mRes.json()) as { resultSizeEstimate?: number; messages?: unknown[] };
+        unreadCount = d.messages?.length ?? d.resultSizeEstimate ?? 0;
+      }
+    }
+
+    const events: CalendarEventCardItem[] = [...gcalData.events];
+    for (const r of rems.results) {
+      const dup = events.some(
+        (e) => e.title.toLowerCase() === r.title.toLowerCase() && Math.abs(Date.parse(e.start) - Date.parse(r.eventAt)) < 120_000
+      );
+      if (!dup) {
+        events.push({
+          id: r.id,
+          title: r.title,
+          start: r.eventAt,
+          timeLabel: formatHumanDate(r.eventAt, now),
+          location: r.locationLabel,
+          source: "annie",
+        });
+      }
+    }
+    events.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    const usedTools = ["Open-Meteo Weather"];
+    if (gcalData.connected) usedTools.push("Google Calendar");
+    if (unreadCount !== null) usedTools.push("Gmail");
+    if (holidays[0]) usedTools.push("Public Holidays");
+
+    const lines: string[] = ["**Here's your daily brief:**"];
+    if (weather) {
+      lines.push(`- **Weather:** ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary})`);
+    }
+    if (events.length > 0) {
+      lines.push(`- **Upcoming (${events.length}):** ${events.slice(0, 3).map((e) => `${e.title} (${e.timeLabel})`).join(", ")}`);
+    } else {
+      lines.push("- **Schedule:** Clear for the next 48 hours");
+    }
+    if (unreadCount !== null) {
+      lines.push(`- **Inbox:** ${unreadCount} unread message${unreadCount === 1 ? "" : "s"}`);
+    }
+    if (holidays[0]) {
+      lines.push(`- **Next Holiday:** ${holidays[0].name} (${holidays[0].date})`);
+    }
+
+    return finish(parsed.intent, "completed", lines.join("\n"), {
+      usedTools,
+      uiCard: {
+        type: "briefing",
+        weather: weather ? { tempC: weather.tempC, rainProbability: weather.rainProbability, summary: weather.summary } : null,
+        events: events.slice(0, 5),
+        unreadCount,
+        holiday: holidays[0] ? { name: holidays[0].name, date: holidays[0].date } : null,
+      },
+    });
   }
 
   if (parsed.intent === "gmail_check") {
     let token = await getGoogleTokenD1(db, userId, "google_gmail");
     if (!token) {
-      return finish(parsed.intent, "completed", "Gmail is not connected yet. Click Connect Google or Enable Sandbox in Integrations.");
+      return finish(
+        parsed.intent,
+        "completed",
+        "Your **Gmail** isn't connected yet. Tap below to link your Google account right here.",
+        {
+          usedTools: ["Gmail"],
+          uiCard: makeGoogleConnectCard("Authorize read-only Gmail, Google Calendar, and Search Console access once across Web and phone."),
+        }
+      );
     }
     if (token.startsWith("sandbox-") || token.startsWith("sandbox_")) {
-      return finish(parsed.intent, "completed", `Gmail (Sandbox): 2 unread â€” "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update". Run ${runId}.`);
+      return finish(parsed.intent, "completed", 'Gmail (Sandbox): 2 unread \u2014 "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update".', {
+        usedTools: ["Gmail"],
+      });
     }
-    const listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=3";
+    const listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=5";
     let listRes = isUrlAllowed(listUrl).allowed
       ? await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" })
       : null;
@@ -560,31 +796,59 @@ async function runD1Pipeline(
     }
     if (listRes?.ok) {
       const data = (await listRes.json()) as { messages?: Array<{ id?: string }> };
-      const ids = (data.messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id)).slice(0, 3);
-      if (ids.length === 0) return finish(parsed.intent, "completed", `Gmail inbox: 0 unread messages. Run ${runId}.`);
-      const snippets = (
+      const ids = (data.messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id)).slice(0, 5);
+      if (ids.length === 0) {
+        return finish(parsed.intent, "completed", "Your **Gmail** inbox is all caught up — **0 unread messages**.", {
+          usedTools: ["Gmail"],
+          uiCard: { type: "emails", unreadCount: 0, items: [] },
+        });
+      }
+      const items = (
         await Promise.all(
           ids.map(async (id) => {
             const mRes = await fetch(
-              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`,
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
               { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }
             );
             if (!mRes.ok) return null;
             const m = (await mRes.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
-            const subj = m.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value || "(no subject)";
-            return sanitiseExternalData(`${subj}: ${m.snippet || ""}`).clean.slice(0, 100);
+            const hdr = (name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value || "";
+            const subject = decodeHtmlEntities(sanitiseExternalData(hdr("subject") || "(No subject)").clean).slice(0, 100);
+            const rawFrom = decodeHtmlEntities(sanitiseExternalData(hdr("from")).clean);
+            const from = rawFrom.replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60) || "Unknown sender";
+            const snippet = decodeHtmlEntities(sanitiseExternalData(m.snippet || "").clean).slice(0, 140);
+            const date = hdr("date") ? formatHumanDate(hdr("date"), now) : "";
+            return { id, subject, from, snippet, date };
           })
         )
-      ).filter(Boolean);
-      return finish(parsed.intent, "completed", `Gmail unread (${snippets.length}): ${snippets.join(" | ")}. Run ${runId}.`);
+      ).filter((x): x is { id: string; subject: string; from: string; snippet: string; date: string } => Boolean(x));
+
+      const latest = items[0];
+      const reply = latest
+        ? `You have **${items.length} unread** email${items.length === 1 ? "" : "s"}. Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
+        : `You have **${items.length} unread** emails.`;
+
+      return finish(parsed.intent, "completed", reply, {
+        usedTools: ["Gmail"],
+        uiCard: { type: "emails", unreadCount: items.length, items },
+      });
     }
-    return finish(parsed.intent, "completed", `Gmail token could not be refreshed; reconnect Google in Integrations. Run ${runId}.`);
+    return finish(parsed.intent, "completed", "I couldn't refresh your Gmail session. Tap below to reconnect Google.", {
+      usedTools: ["Gmail"],
+      uiCard: makeGoogleConnectCard("Your Google token expired. Reconnect once to restore Gmail and Calendar access."),
+    });
   }
 
   if (parsed.intent === "pro_analytics") {
     const source = String(parsed.params.source || "search_console");
     if (source === "search_console") {
       let gscToken = await getGoogleTokenD1(db, userId, "google_search_console");
+      if (!gscToken) {
+        return finish(parsed.intent, "completed", "**Search Console** isn't connected yet. Connect Google below to pull live verified properties.", {
+          usedTools: ["Search Console"],
+          uiCard: makeGoogleConnectCard("Connect Google to inspect verified Search Console properties, clicks, and queries."),
+        });
+      }
       if (gscToken && !gscToken.startsWith("sandbox")) {
         let sitesRes = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
           headers: { Authorization: `Bearer ${gscToken}` },
@@ -602,18 +866,19 @@ async function runD1Pipeline(
         }
         if (sitesRes.ok) {
           const data = (await sitesRes.json()) as { siteEntry?: Array<{ siteUrl?: string; permissionLevel?: string }> };
-          const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter(Boolean).slice(0, 3);
+          const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter(Boolean).slice(0, 5);
           const msgText = sites.length
-            ? `Search Console (Live): connected sites â€” ${sites.join(", ")}.`
-            : "Search Console (Live): no verified sites found on this Google account yet.";
-          return finish(parsed.intent, "completed", `${msgText} Run ${runId}.`);
+            ? `**Search Console (Live):**\n${sites.map((s) => `- ${s}`).join("\n")}`
+            : "**Search Console (Live):** No verified sites found on this Google account yet.";
+          return finish(parsed.intent, "completed", msgText, { usedTools: ["Search Console"] });
         }
       }
     }
     return finish(
       parsed.intent,
       "completed",
-      `Pro Analytics (${source}, Sandbox): 1,420 clicks, 18.4k impressions (+14% WoW), top query "annie personal agent". Connect Google or set TREG_TOKEN for live data. Run ${runId}.`
+      `**Analytics (${source}):** Connect Google or add a Treg token in Integrations for live stats.`,
+      { usedTools: [source === "search_console" ? "Search Console" : "Treg Gateway"] }
     );
   }
 
@@ -654,24 +919,31 @@ async function runD1Pipeline(
         const name = sanitiseExternalData(e.tags?.name || `${amenity} #${i + 1}`).clean.slice(0, 50);
         return `${name} (https://www.openstreetmap.org/?mlat=${elat}&mlon=${elon}#map=17/${elat}/${elon})`;
       });
-      if (list.length) return finish(parsed.intent, "completed", `Nearby ${amenity} near ${place?.label ?? "Lisbon"}: ${list.join("; ")}. Run ${runId}.`);
+      if (list.length) {
+        return finish(
+          parsed.intent,
+          "completed",
+          `**Nearby ${amenity}** near ${place?.label ?? "Lisbon"}:\n${list.map((x) => `- ${x}`).join("\n")}`,
+          { usedTools: ["Overpass Places"] }
+        );
+      }
     }
-    return finish(parsed.intent, "completed", `No nearby ${amenity} found right now. Run ${runId}.`);
+    return finish(parsed.intent, "completed", `No nearby **${amenity}** found right now.`, { usedTools: ["Overpass Places"] });
   }
 
   if (parsed.intent === "rss_check") {
     const res = await fetchRssSummary(String(parsed.params.url || ""));
-    return finish(parsed.intent, "completed", `${res.summary} Run ${runId}.`);
+    return finish(parsed.intent, "completed", res.summary, { usedTools: ["RSS Monitor"] });
   }
 
   if (parsed.intent === "lookup_info") {
     const info = await lookupWikipedia(String(parsed.params.topic || ""));
-    return finish(parsed.intent, "completed", `${info} Run ${runId}.`);
+    return finish(parsed.intent, "completed", info, { usedTools: ["Wikipedia"] });
   }
 
   if (parsed.intent === "grocery_check") {
     const info = await lookupGroceryProduct(String(parsed.params.query || ""));
-    return finish(parsed.intent, "completed", `${info} Run ${runId}.`);
+    return finish(parsed.intent, "completed", info, { usedTools: ["OpenFoodFacts"] });
   }
 
   if (parsed.intent === "github_check") {
@@ -682,17 +954,29 @@ async function runD1Pipeline(
       if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
       const res = await fetch(url, { headers, redirect: "manual" });
       if (res.ok) {
-        const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number };
-        return finish(parsed.intent, "completed", `GitHub ${d.full_name}: ${d.open_issues_count ?? 0} open issues/PRs, ${d.stargazers_count ?? 0} stars. Run ${runId}.`);
+        const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number; html_url?: string };
+        return finish(
+          parsed.intent,
+          "completed",
+          `**GitHub [${d.full_name}](${d.html_url || `https://github.com/${repo}`}):** ${d.open_issues_count ?? 0} open issues/PRs · ${d.stargazers_count ?? 0} stars.`,
+          { usedTools: ["GitHub"] }
+        );
       }
     }
-    return finish(parsed.intent, "completed", `Could not fetch GitHub repo ${repo}. Run ${runId}.`);
+    return finish(parsed.intent, "completed", `Could not fetch GitHub repo \`${repo}\`.`, { usedTools: ["GitHub"] });
+  }
+
+  // Handle simple everyday conversation and general questions naturally via Hybrid LLM
+  const quick = await generateQuickReply(sanitised.clean);
+  if (quick) {
+    return finish(parsed.intent, "completed", quick.text, { usedTools: [quick.provider] });
   }
 
   return finish(
     parsed.intent,
     "completed",
-    'Annie is live on Cloudflare Workers + D1! Try: "Remind me to go to school Tuesday 6pm", "Brief me for today", "Remember my dentist is Dr. Silva", or "Plan Saturday in Lisbon".'
+    'I can schedule your **Google Calendar**, read your **Gmail**, give you a **daily brief**, remember notes, or check **weather and places**. Try asking *"Brief me for today"* or *"Any events on the calendar today?"*.',
+    { usedTools: ["Annie Brain"] }
   );
 }
 
@@ -739,8 +1023,8 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     ]);
 
     const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
-    const weatherText = weather ? `Weather: ${weather.tempC}Â°C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
-    const body = `${rem.title} starts soon (${rem.event_at}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
+    const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
+    const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now)}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
     const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
 
@@ -953,7 +1237,8 @@ app.get("/auth/google", async (c) => {
   const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
   const origin = new URL(c.req.url).origin;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
-  const state = `OAUTH-${randomBytes(16).toString("hex")}`;
+  const returnTo = c.req.query("returnTo") === "chat" ? "CHAT-" : "";
+  const state = `OAUTH-${returnTo}${randomBytes(16).toString("hex")}`;
   const exp = new Date(Date.now() + 10 * 60_000).toISOString();
   await c.env.DB.prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)").bind(state, userId, exp).run();
 
@@ -1052,7 +1337,8 @@ app.get("/auth/google/callback", async (c) => {
 
     const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
     c.header("Set-Cookie", buildSetSessionCookie(targetUserId, isHttps));
-    return c.redirect("/?connected=google");
+    const dest = state.startsWith("OAUTH-CHAT-") ? "/?connected=google&returnTo=chat" : "/?connected=google";
+    return c.redirect(dest);
   } catch (err) {
     return c.json({ error: `OAuth callback error: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
