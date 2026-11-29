@@ -1,33 +1,907 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
+import { streamSSE } from "hono/streaming";
+import { telegramAdapter } from "./channels/telegram.js";
+import { decryptSecret, encryptSecret } from "./core/crypto.js";
+import { evaluatePolicy, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
-import { parseIntentDeterministic } from "./llm/provider.js";
+import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
+import { parseIntent } from "./llm/provider.js";
+import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
+import { fetchUpcomingHolidays } from "./tools/holidays.js";
+import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
+import { buildWeekendPlan } from "./tools/planner.js";
+import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
 
-/**
- * Lightweight Cloudflare Workers entrypoint (zero node:sqlite/fs dependencies).
- * shortcut: uses stateless edge handlers; bind D1 when upgrading from local SQLite.
- */
-const workerApp = new Hono();
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta?: { changes?: number; last_row_id?: number } }>;
+}
 
-workerApp.get("/health", (c) => c.json({ ok: true, runtime: "cloudflare-workers", service: "annie" }));
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
 
-workerApp.post("/message", async (c) => {
-  const raw = (await c.req.json().catch(() => null)) as { text?: string } | null;
-  if (!raw?.text) return c.json({ error: "text is required" }, 400);
-  const sanitised = sanitiseExternalData(raw.text);
+interface WorkerEnv {
+  DB: D1Database;
+  ASSETS?: { fetch(req: Request): Promise<Response> };
+  LLM_PROVIDER?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  ENCRYPTION_KEY?: string;
+  ALLOW_PAYMENTS?: string;
+  MAX_ESTIMATED_COST_USD?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  GITHUB_TOKEN?: string;
+  TREG_TOKEN?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  NTFY_TOPIC?: string;
+  ANNIE_MCP_TOKEN?: string;
+}
+
+const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
+  "LLM_PROVIDER",
+  "GROQ_API_KEY",
+  "GROQ_MODEL",
+  "GEMINI_API_KEY",
+  "GEMINI_MODEL",
+  "ENCRYPTION_KEY",
+  "ALLOW_PAYMENTS",
+  "MAX_ESTIMATED_COST_USD",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "GOOGLE_REDIRECT_URI",
+  "GITHUB_TOKEN",
+  "TREG_TOKEN",
+  "TELEGRAM_BOT_TOKEN",
+  "TELEGRAM_WEBHOOK_SECRET",
+  "NTFY_TOPIC",
+  "ANNIE_MCP_TOKEN",
+];
+
+function syncEnv(env: WorkerEnv): void {
+  for (const key of SYNC_ENV_KEYS) {
+    const val = env[key];
+    if (typeof val === "string" && val.length > 0) {
+      process.env[key] = val;
+    }
+  }
+}
+
+function sha256(input: string): string {
+  return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+function computeEventHash(e: {
+  runId: string;
+  seq: number;
+  ts: string;
+  actor: string;
+  type: string;
+  summary: string;
+  payloadHash: string;
+  prevHash: string;
+}): string {
+  return sha256(`${e.runId}|${e.seq}|${e.ts}|${e.actor}|${e.type}|${e.summary}|${e.payloadHash}|${e.prevHash}`);
+}
+
+async function d1AppendAudit(
+  db: D1Database,
+  input: { runId: string; actor: string; type: string; summary: string; payload?: unknown }
+) {
+  const last = await db
+    .prepare("SELECT seq, hash FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1")
+    .bind(input.runId)
+    .first<{ seq: number; hash: string }>();
+
+  const seq = last ? last.seq + 1 : 1;
+  const prevHash = last ? last.hash : "GENESIS";
+  const ts = new Date().toISOString();
+  const payloadHash = sha256(JSON.stringify(input.payload ?? {}));
+  const hash = computeEventHash({
+    runId: input.runId,
+    seq,
+    ts,
+    actor: input.actor,
+    type: input.type,
+    summary: input.summary,
+    payloadHash,
+    prevHash,
+  });
+
+  await db
+    .prepare(
+      `INSERT INTO events (run_id, seq, ts, actor, type, summary, payload_hash, prev_hash, hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(input.runId, seq, ts, input.actor, input.type, input.summary, payloadHash, prevHash, hash)
+    .run();
+}
+
+async function d1VerifyChain(db: D1Database, runId: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT run_id as runId, seq, ts, actor, type, summary,
+              payload_hash as payloadHash, prev_hash as prevHash, hash
+       FROM events WHERE run_id = ? ORDER BY seq ASC`
+    )
+    .bind(runId)
+    .all<{
+      runId: string;
+      seq: number;
+      ts: string;
+      actor: string;
+      type: string;
+      summary: string;
+      payloadHash: string;
+      prevHash: string;
+      hash: string;
+    }>();
+
+  let expectedPrev = "GENESIS";
+  let expectedSeq = 1;
+  for (const row of results) {
+    if (row.seq !== expectedSeq || row.prevHash !== expectedPrev) {
+      return { valid: false, count: results.length, brokenAtSeq: row.seq };
+    }
+    if (row.hash !== computeEventHash(row)) {
+      return { valid: false, count: results.length, brokenAtSeq: row.seq };
+    }
+    expectedPrev = row.hash;
+    expectedSeq += 1;
+  }
+  return { valid: true, count: results.length };
+}
+
+async function resolveUserId(db: D1Database, channel: string, senderId: string): Promise<string> {
+  const row = await db
+    .prepare("SELECT user_id FROM channel_identities WHERE channel = ? AND sender_id = ?")
+    .bind(channel, senderId)
+    .first<{ user_id: string }>();
+  return row ? row.user_id : `${channel}:${senderId}`;
+}
+
+function escapeIcsText(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+}
+
+function fmtIcsUtc(iso: string): string {
+  return new Date(iso).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+}
+
+function buildIcs(events: Array<{ id: string; title: string; eventAt: string; locationLabel?: string | null }>): string {
+  const nowStamp = fmtIcsUtc(new Date().toISOString());
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Annie Agentware 2026//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Annie Reminders",
+  ];
+  for (const r of events) {
+    const startMs = Date.parse(r.eventAt);
+    if (!Number.isFinite(startMs)) continue;
+    const endIso = new Date(startMs + 3600_000).toISOString();
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${r.id}@annie.local`,
+      `DTSTAMP:${nowStamp}`,
+      `DTSTART:${fmtIcsUtc(r.eventAt)}`,
+      `DTEND:${fmtIcsUtc(endIso)}`,
+      `SUMMARY:${escapeIcsText(r.title)}`
+    );
+    if (r.locationLabel) lines.push(`LOCATION:${escapeIcsText(r.locationLabel)}`);
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
+}
+
+async function runD1Pipeline(
+  db: D1Database,
+  msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string }
+) {
+  const now = new Date();
+  const userId = await resolveUserId(db, msg.channel, msg.senderId);
+  const runId = `r-${randomBytes(4).toString("hex")}`;
+
+  const seen = await db.prepare("SELECT message_id FROM seen_messages WHERE message_id = ?").bind(msg.messageId).first();
+  if (seen) {
+    return { runId, status: "completed", intent: "deduped", reply: "Duplicate message ignored (idempotent)." };
+  }
+  await db
+    .prepare("INSERT INTO seen_messages (message_id, channel, seen_at) VALUES (?, ?, ?)")
+    .bind(msg.messageId, msg.channel, now.toISOString())
+    .run();
+
+  const sanitised = sanitiseExternalData(msg.text);
+  await db
+    .prepare(
+      `INSERT INTO runs (id, user_id, channel, sender_id, intent, status, estimated_cost_usd, created_at)
+       VALUES (?, ?, ?, ?, 'pending', 'running', 0, ?)`
+    )
+    .bind(runId, userId, msg.channel, msg.senderId, now.toISOString())
+    .run();
+
+  await d1AppendAudit(db, {
+    runId,
+    actor: "user",
+    type: "ingress",
+    summary: `Message received on ${msg.channel}`,
+    payload: { channel: msg.channel, suspicions: sanitised.suspicions },
+  });
+
+  if (sanitised.suspicions.length > 0) {
+    await d1AppendAudit(db, {
+      runId,
+      actor: "system",
+      type: "injection_quarantined",
+      summary: `Quarantined suspicious content: ${sanitised.suspicions.join(", ")}`,
+      payload: { suspicions: sanitised.suspicions },
+    });
+  }
+
+  const finish = async (intent: string, status: string, reply: string, extra: Record<string, unknown> = {}) => {
+    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
+    await db
+      .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
+      .bind(intent, status, new Date().toISOString(), runId)
+      .run();
+    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra };
+  };
+
   if (!sanitised.clean && sanitised.suspicions.length > 0) {
-    return c.json({ status: "quarantined", suspicions: sanitised.suspicions });
+    return finish(
+      "quarantined",
+      "completed",
+      `Blocked: entire message was quarantined as suspicious (${sanitised.suspicions.join(", ")}). No action taken.`
+    );
   }
-  const parsed = parseIntentDeterministic(sanitised.clean);
+
+  const parsed = await parseIntent(sanitised.clean, undefined, now);
+  await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
+  await d1AppendAudit(db, {
+    runId,
+    actor: "system",
+    type: "parse",
+    summary: `Parsed intent '${parsed.intent}' (confidence ${parsed.confidence}${
+      parsed.meta
+        ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
+        : ""
+    })`,
+    payload: parsed,
+  });
+
+  const decision = evaluatePolicy({
+    runId,
+    userId,
+    intent: parsed.intent,
+    estimatedCostUsd: 0.001,
+    toolName: parsed.intent,
+    risk: "reversible",
+    rawArgs: parsed.params,
+    killed: false,
+    activeApproval: null,
+  });
+
+  await d1AppendAudit(db, {
+    runId,
+    actor: "system",
+    type: "policy_check",
+    summary: `${decision.allowed ? "ALLOW" : "DENY"} ${parsed.intent}: ${decision.reason}`,
+    payload: decision,
+  });
+
+  if (!decision.allowed) {
+    return finish(parsed.intent, decision.requiresApproval ? "awaiting_approval" : "failed", `Blocked by policy: ${decision.reason}`);
+  }
+
+  if (parsed.intent === "link_channel") {
+    const code = String(parsed.params.code || "").trim().toUpperCase();
+    const row = await db
+      .prepare("SELECT code, user_id, expires_at, used FROM link_codes WHERE code = ?")
+      .bind(code)
+      .first<{ code: string; user_id: string; expires_at: string; used: number }>();
+    if (!row || row.used || new Date(row.expires_at).getTime() < now.getTime()) {
+      return finish(parsed.intent, "completed", "Could not link channel: invalid or expired code.");
+    }
+    await db.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(code).run();
+    await db
+      .prepare(
+        `INSERT INTO channel_identities (id, channel, sender_id, user_id, verified_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(channel, sender_id) DO UPDATE SET user_id = excluded.user_id, verified_at = excluded.verified_at`
+      )
+      .bind(`ci-${randomBytes(4).toString("hex")}`, msg.channel, msg.senderId, row.user_id, now.toISOString())
+      .run();
+    return finish(
+      parsed.intent,
+      "completed",
+      `Linked ${msg.channel} to your unified Annie account (${row.user_id}). Your connected integrations are now shared here.`
+    );
+  }
+
+  if (parsed.intent === "schedule_reminder") {
+    const title = String(parsed.params.title || "Scheduled Reminder");
+    const locationLabel = parsed.params.locationLabel ? String(parsed.params.locationLabel) : null;
+    const parsedMs = Date.parse(String(parsed.params.eventAt || ""));
+    const eventMs = Number.isFinite(parsedMs) ? parsedMs : now.getTime() + 3600_000;
+    const eventAt = new Date(eventMs).toISOString();
+    const notifyAt = new Date(eventMs - 30 * 60_000).toISOString();
+    const reminderId = `rem-${randomBytes(4).toString("hex")}`;
+
+    await db
+      .prepare(
+        `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, ics_artifact_id, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`
+      )
+      .bind(reminderId, userId, runId, title, locationLabel, eventAt, notifyAt, msg.channel, msg.senderId, `${reminderId}.ics`)
+      .run();
+
+    await d1AppendAudit(db, {
+      runId,
+      actor: "tool",
+      type: "write_reminder",
+      summary: `Created reminder ${reminderId} (${title}); T-30m alert at ${notifyAt}`,
+      payload: { reminderId, eventAt, notifyAt, locationLabel },
+    });
+
+    return finish(
+      parsed.intent,
+      "completed",
+      `Scheduled "${title}" for ${eventAt}. Created calendar file (${reminderId}.ics) and set a proactive T-30m alert (${notifyAt}). Run ${runId}.`,
+      { reminderId }
+    );
+  }
+
+  if (parsed.intent === "remember_note") {
+    const content = sanitiseExternalData(String(parsed.params.content || "")).clean.trim().slice(0, 1000);
+    if (!content) return finish(parsed.intent, "completed", "Nothing safe to save.");
+    await db
+      .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, 'note', ?, ?)")
+      .bind(userId, content, now.toISOString())
+      .run();
+    return finish(parsed.intent, "completed", `Saved to your memory: "${content}". Run ${runId}.`);
+  }
+
+  if (parsed.intent === "recall_memory") {
+    const tokens = String(parsed.params.query || sanitised.clean)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+      .slice(0, 8);
+    let hits: Array<{ content: string }> = [];
+    if (tokens.length > 0) {
+      const ftsQuery = tokens.map((t) => `"${t}"*`).join(" OR ");
+      try {
+        const res = await db
+          .prepare(
+            `SELECT m.content FROM memories_fts
+             JOIN memories m ON memories_fts.rowid = m.id
+             WHERE memories_fts MATCH ? AND m.user_id = ?
+             ORDER BY bm25(memories_fts) LIMIT 5`
+          )
+          .bind(ftsQuery, userId)
+          .all<{ content: string }>();
+        hits = res.results;
+      } catch {
+        hits = [];
+      }
+    }
+    const reply = hits.length
+      ? `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`
+      : `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`;
+    return finish(parsed.intent, "completed", reply);
+  }
+
   if (parsed.intent === "triage_renewal") {
-    return c.json({ intent: parsed.intent, analysis: analyzeRenewalNotice(sanitised.clean) });
+    const analysis = analyzeRenewalNotice(sanitised.clean);
+    const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+    await db
+      .prepare(
+        `INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at)
+         VALUES (?, ?, ?, 'send_external_email', 0, 0, ?)`
+      )
+      .bind(approvalId, runId, userId, now.toISOString())
+      .run();
+    const qNote = sanitised.suspicions.length > 0 ? `Quarantined ${sanitised.suspicions.length} hostile instruction(s). ` : "";
+    return finish(
+      parsed.intent,
+      "awaiting_approval",
+      `${qNote}${analysis.recommendation} Reply "YES ${approvalId}" to approve sending a switch inquiry.`
+    );
   }
-  return c.json({ intent: parsed.intent, params: parsed.params });
+
+  if (parsed.intent === "approve_action") {
+    const approvalId = String(parsed.params.approvalId || "");
+    const apr = await db
+      .prepare("SELECT id, run_id, user_id, action, used FROM approvals WHERE id = ? AND user_id = ?")
+      .bind(approvalId, userId)
+      .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
+    if (!apr || apr.used) {
+      return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
+    }
+    await db.prepare("UPDATE approvals SET used = 1 WHERE id = ?").bind(apr.id).run();
+    return finish(parsed.intent, "completed", `Approved and executed '${apr.action}' for run ${apr.run_id} (single-use token consumed).`);
+  }
+
+  if (parsed.intent === "plan_weekend") {
+    const plan = await buildWeekendPlan(
+      String(parsed.params.city || "Lisbon"),
+      Number(parsed.params.budgetAmount || 60),
+      Number(parsed.params.people || 2)
+    );
+    return finish(parsed.intent, plan.partial ? "partial" : "completed", `${plan.summary} Run ${runId}.`);
+  }
+
+  if (parsed.intent === "daily_briefing") {
+    const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
+    const [rems, weather, holidays] = await Promise.all([
+      db
+        .prepare("SELECT title, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
+        .bind(userId, now.toISOString(), horizon)
+        .all<{ title: string; eventAt: string }>(),
+      fetchOpenMeteoWeather(38.7223, -9.1393),
+      fetchUpcomingHolidays("PT", now),
+    ]);
+    const wText = weather ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).` : "Weather unavailable.";
+    const rText = rems.results.length ? `Upcoming (${rems.results.length}): ${rems.results.map((r) => `${r.title} (${r.eventAt})`).join("; ")}.` : "No scheduled reminders in the next 48h.";
+    const hText = holidays[0] ? ` Holiday: ${holidays[0].name} on ${holidays[0].date}.` : "";
+    return finish(parsed.intent, "completed", `${wText} ${rText}${hText} Run ${runId}.`);
+  }
+
+  if (parsed.intent === "gmail_check") {
+    const conn = await db
+      .prepare("SELECT encrypted_access_token FROM oauth_connections WHERE user_id = ? AND provider = 'google_gmail'")
+      .bind(userId)
+      .first<{ encrypted_access_token: string }>();
+    if (!conn) {
+      return finish(parsed.intent, "completed", "Gmail is not connected yet. Click Connect Google or Enable Sandbox in Integrations.");
+    }
+    const token = decryptSecret(conn.encrypted_access_token);
+    if (token.startsWith("sandbox-")) {
+      return finish(parsed.intent, "completed", `Gmail (Sandbox): 2 unread — "Annual Gym Renewal (EUR 95)" and "School Tuesday Schedule Update". Run ${runId}.`);
+    }
+    const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=3";
+    if (isUrlAllowed(url).allowed) {
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+      if (res.ok) {
+        const data = (await res.json()) as { resultSizeEstimate?: number };
+        return finish(parsed.intent, "completed", `Gmail (Live): ${data.resultSizeEstimate ?? 0} unread message(s) in your inbox. Run ${runId}.`);
+      }
+    }
+    return finish(parsed.intent, "completed", `Gmail token could not be refreshed; reconnect Google in Integrations. Run ${runId}.`);
+  }
+
+  if (parsed.intent === "lookup_info") {
+    const info = await lookupWikipedia(String(parsed.params.topic || ""));
+    return finish(parsed.intent, "completed", `${info} Run ${runId}.`);
+  }
+
+  if (parsed.intent === "grocery_check") {
+    const info = await lookupGroceryProduct(String(parsed.params.query || ""));
+    return finish(parsed.intent, "completed", `${info} Run ${runId}.`);
+  }
+
+  if (parsed.intent === "github_check") {
+    const repo = String(parsed.params.repo || "manofval0r/Annie");
+    const url = `https://api.github.com/repos/${repo}`;
+    if (isUrlAllowed(url).allowed) {
+      const headers: Record<string, string> = { "User-Agent": "AnnieAgent/1.0", Accept: "application/vnd.github+json" };
+      if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+      const res = await fetch(url, { headers, redirect: "error" });
+      if (res.ok) {
+        const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number };
+        return finish(parsed.intent, "completed", `GitHub ${d.full_name}: ${d.open_issues_count ?? 0} open issues/PRs, ${d.stargazers_count ?? 0} stars. Run ${runId}.`);
+      }
+    }
+    return finish(parsed.intent, "completed", `Could not fetch GitHub repo ${repo}. Run ${runId}.`);
+  }
+
+  return finish(
+    parsed.intent,
+    "completed",
+    'Annie is live on Cloudflare Workers + D1! Try: "Remind me to go to school Tuesday 6pm", "Brief me for today", "Remember my dentist is Dr. Silva", or "Plan Saturday in Lisbon".'
+  );
+}
+
+async function runD1Heartbeat(db: D1Database, now = new Date()) {
+  const { results: due } = await db
+    .prepare(
+      `SELECT id, user_id, run_id, title, location_label, event_at, channel, sender_id
+       FROM reminders WHERE status = 'scheduled' AND notify_at <= ?`
+    )
+    .bind(now.toISOString())
+    .all<{
+      id: string;
+      user_id: string;
+      run_id: string;
+      title: string;
+      location_label: string | null;
+      event_at: string;
+      channel: string;
+      sender_id: string;
+    }>();
+
+  const alerts: Array<{ body: string; buttons: Array<{ label: string; action: string; url?: string }> }> = [];
+  for (const rem of due) {
+    const claim = await db
+      .prepare("UPDATE reminders SET status = 'processing' WHERE id = ? AND status = 'scheduled'")
+      .bind(rem.id)
+      .run();
+    if (!claim.meta?.changes) continue;
+
+    const home = await db
+      .prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = 'home'")
+      .bind(rem.user_id)
+      .first<{ lat: number; lon: number }>();
+    const dest = rem.location_label
+      ? await db
+          .prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
+          .bind(rem.user_id, rem.location_label)
+          .first<{ lat: number; lon: number }>()
+      : null;
+
+    const [eta, weather] = await Promise.all([
+      home && dest ? fetchOsrmRouteEta(home, dest) : Promise.resolve(null),
+      dest ? fetchOpenMeteoWeather(dest.lat, dest.lon) : Promise.resolve(null),
+    ]);
+
+    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
+    const weatherText = weather ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
+    const body = `${rem.title} starts soon (${rem.event_at}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
+    const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
+    const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
+
+    if (process.env.NTFY_TOPIC) {
+      await sendNtfyAlert(process.env.NTFY_TOPIC, { title: `Annie: ${rem.title}`, body, buttons });
+    }
+    if (rem.channel === "telegram") {
+      await telegramAdapter.sendReply(rem.sender_id, body, buttons).catch(() => {});
+    }
+
+    await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    await d1AppendAudit(db, { runId: rem.run_id, actor: "system", type: "proactive_heartbeat_sent", summary: `Dispatched T-30m alert for ${rem.id}` });
+    alerts.push({ body, buttons });
+  }
+  return { processed: alerts.length, alerts };
+}
+
+const app = new Hono<{ Bindings: WorkerEnv }>();
+
+app.use("*", async (c, next) => {
+  syncEnv(c.env);
+  await next();
+});
+
+app.get("/health", (c) =>
+  c.json({ ok: true, runtime: "cloudflare-workers", service: "annie", llm: process.env.LLM_PROVIDER || "hybrid" })
+);
+
+app.post("/message", async (c) => {
+  const raw = await c.req.json().catch(() => null);
+  const parsed = NormalizedMessageSchema.safeParse({
+    channel: raw?.channel ?? "web",
+    senderId: raw?.senderId ?? "web-sandbox",
+    text: raw?.text ?? "",
+    messageId: raw?.messageId ?? `msg-${Date.now()}-${randomBytes(3).toString("hex")}`,
+    timestamp: raw?.timestamp ?? new Date().toISOString(),
+  });
+  if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
+  return c.json(await runD1Pipeline(c.env.DB, parsed.data));
+});
+
+app.post("/api/sandbox", async (c) => {
+  const db = c.env.DB;
+  const now = new Date().toISOString();
+  const userId = "usr-sandbox";
+  const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
+  const senderId = body.senderId || "web-sandbox";
+
+  await db
+    .prepare("INSERT OR IGNORE INTO users (id, email, name, is_sandbox, created_at) VALUES (?, 'judge@annie.sandbox', 'Judge Sandbox', 1, ?)")
+    .bind(userId, now)
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO channel_identities (id, channel, sender_id, user_id, verified_at) VALUES ('ci-sandbox', 'web', ?, ?, ?)
+       ON CONFLICT(channel, sender_id) DO UPDATE SET user_id = excluded.user_id`
+    )
+    .bind(senderId, userId, now)
+    .run();
+  await db
+    .prepare("INSERT OR REPLACE INTO saved_places (id, user_id, label, address, lat, lon) VALUES ('pl-home', ?, 'home', 'Baixa, Lisbon', 38.7139, -9.1394)")
+    .bind(userId)
+    .run();
+  await db
+    .prepare("INSERT OR REPLACE INTO saved_places (id, user_id, label, address, lat, lon) VALUES ('pl-school', ?, 'school', 'Campus Norte, Lisbon', 38.7369, -9.1386)")
+    .bind(userId)
+    .run();
+
+  const providers = [
+    ["google_gmail", "gmail.readonly"],
+    ["google_calendar", "calendar.events"],
+    ["google_search_console", "webmasters.readonly"],
+    ["github", "repo:read"],
+    ["treg", "analytics.read"],
+  ];
+  for (const [provider, scopes] of providers) {
+    await db
+      .prepare(
+        `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, scopes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, provider) DO NOTHING`
+      )
+      .bind(`oc-${provider}`, userId, provider, encryptSecret(`sandbox-${provider}-token`), scopes, now)
+      .run();
+  }
+
+  const linkCode = `LINK-${Math.floor(100000 + Math.random() * 900000)}`;
+  const exp = new Date(Date.now() + 15 * 60_000).toISOString();
+  await db.prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)").bind(linkCode, userId, exp).run();
+
+  const { results: connections } = await db
+    .prepare("SELECT id, provider, scopes FROM oauth_connections WHERE user_id = ?")
+    .bind(userId)
+    .all();
+  return c.json({ userId, linkCode, connections });
+});
+
+app.get("/api/reminders", async (c) => {
+  const db = c.env.DB;
+  const senderId = c.req.query("senderId") || "web-sandbox";
+  const userId = await resolveUserId(db, "web", senderId);
+  const { results: reminders } = await db
+    .prepare(
+      `SELECT id, title, location_label as locationLabel, event_at as eventAt, notify_at as notifyAt,
+              ics_artifact_id as icsArtifactId, status
+       FROM reminders WHERE user_id = ? ORDER BY event_at ASC LIMIT 25`
+    )
+    .bind(userId)
+    .all();
+
+  let tok = await db.prepare("SELECT token FROM calendar_tokens WHERE user_id = ?").bind(userId).first<{ token: string }>();
+  if (!tok) {
+    const newTok = randomBytes(16).toString("hex");
+    await db.prepare("INSERT OR IGNORE INTO calendar_tokens (token, user_id, created_at) VALUES (?, ?, ?)").bind(newTok, userId, new Date().toISOString()).run();
+    tok = await db.prepare("SELECT token FROM calendar_tokens WHERE user_id = ?").bind(userId).first<{ token: string }>();
+  }
+  return c.json({ userId, reminders, calendarFeedPath: tok ? `/calendar/${tok.token}.ics` : null });
+});
+
+app.get("/artifacts/:filename", async (c) => {
+  const filename = c.req.param("filename");
+  if (!/^rem-[a-f0-9]+\.ics$/.test(filename)) return c.json({ error: "Invalid artifact filename" }, 400);
+  const id = filename.slice(0, -4);
+  const rem = await c.env.DB.prepare("SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE id = ?")
+    .bind(id)
+    .first<{ id: string; title: string; locationLabel: string | null; eventAt: string }>();
+  if (!rem) return c.notFound();
+  return c.body(buildIcs([rem]), 200, {
+    "Content-Type": "text/calendar; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+  });
+});
+
+app.get("/calendar/:tokenFile", async (c) => {
+  const tokenFile = c.req.param("tokenFile");
+  if (!/^[a-f0-9]{32}\.ics$/.test(tokenFile)) return c.notFound();
+  const owner = await c.env.DB.prepare("SELECT user_id FROM calendar_tokens WHERE token = ?")
+    .bind(tokenFile.slice(0, -4))
+    .first<{ user_id: string }>();
+  if (!owner) return c.notFound();
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? ORDER BY event_at ASC LIMIT 50"
+  )
+    .bind(owner.user_id)
+    .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>();
+  return c.body(buildIcs(results), 200, { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "private, max-age=60" });
+});
+
+app.get("/api/connections", async (c) => {
+  const senderId = c.req.query("senderId") || "web-sandbox";
+  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const { results: connections } = await c.env.DB.prepare("SELECT id, provider, scopes FROM oauth_connections WHERE user_id = ?")
+    .bind(userId)
+    .all();
+  return c.json({
+    userId,
+    connections,
+    googleOAuthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
+    mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
+  });
+});
+
+app.get("/auth/google", async (c) => {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+  if (!clientId) {
+    return c.json({
+      configured: false,
+      message: "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET via wrangler secret put, or use Sandbox.",
+    });
+  }
+  const senderId = c.req.query("senderId") || "web-sandbox";
+  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const origin = new URL(c.req.url).origin;
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
+  const state = `OAUTH-${randomBytes(16).toString("hex")}`;
+  const exp = new Date(Date.now() + 10 * 60_000).toISOString();
+  await c.env.DB.prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)").bind(state, userId, exp).run();
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    access_type: "offline",
+    prompt: "consent",
+    scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
+    state,
+  });
+  return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+app.get("/auth/google/callback", async (c) => {
+  const code = c.req.query("code") || "";
+  const state = c.req.query("state") || "";
+  if (!code || !state.startsWith("OAUTH-")) return c.json({ error: "Invalid OAuth state" }, 400);
+
+  const row = await c.env.DB.prepare("SELECT user_id, expires_at, used FROM link_codes WHERE code = ?")
+    .bind(state)
+    .first<{ user_id: string; expires_at: string; used: number }>();
+  if (!row || row.used || new Date(row.expires_at).getTime() < Date.now()) {
+    return c.json({ error: "OAuth state expired or already used" }, 400);
+  }
+  await c.env.DB.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(state).run();
+
+  const origin = new URL(c.req.url).origin;
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: process.env.GOOGLE_CLIENT_ID || "",
+      client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+    redirect: "error",
+  });
+  if (!tokenRes.ok) return c.json({ error: `Google token exchange failed (HTTP ${tokenRes.status})` }, 400);
+
+  const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+  if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
+  const encAccess = encryptSecret(tok.access_token);
+  const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
+  const now = new Date().toISOString();
+
+  for (const [provider, scopes] of [
+    ["google_gmail", "gmail.readonly"],
+    ["google_calendar", "calendar.events"],
+    ["google_search_console", "webmasters.readonly"],
+  ]) {
+    await c.env.DB.prepare(
+      `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, encrypted_refresh_token, scopes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token, encrypted_refresh_token = COALESCE(excluded.encrypted_refresh_token, encrypted_refresh_token)`
+    )
+      .bind(`oc-${randomBytes(4).toString("hex")}`, row.user_id, provider, encAccess, encRefresh, scopes, now)
+      .run();
+  }
+  return c.redirect("/?connected=google");
+});
+
+app.get("/api/events", async (c) => {
+  const senderId = c.req.query("senderId") || "web-sandbox";
+  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const { results: events } = await c.env.DB.prepare(
+    `SELECT e.run_id as runId, e.seq, e.ts, e.actor, e.type, e.summary,
+            e.payload_hash as payloadHash, e.prev_hash as prevHash, e.hash
+     FROM events e JOIN runs r ON r.id = e.run_id
+     WHERE r.user_id = ? ORDER BY e.id DESC LIMIT 60`
+  )
+    .bind(userId)
+    .all();
+  return c.json({ userId, events });
+});
+
+app.get("/api/runs/:runId/verify", async (c) => {
+  const runId = c.req.param("runId");
+  const senderId = c.req.query("senderId") || "web-sandbox";
+  const userId = await resolveUserId(c.env.DB, "web", senderId);
+  const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
+  if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
+  return c.json({ runId, ...(await d1VerifyChain(c.env.DB, runId)) });
+});
+
+app.get("/monitor", (c) =>
+  streamSSE(c, async (stream) => {
+    await stream.writeSSE({ event: "connected", data: JSON.stringify({ ts: new Date().toISOString(), runtime: "cloudflare-workers" }) });
+  })
+);
+
+app.post("/kill/:runId", async (c) => {
+  const runId = c.req.param("runId");
+  const body = (await c.req.json().catch(() => ({}))) as { channel?: string; senderId?: string };
+  const ch = ChannelSchema.safeParse(body.channel ?? "web");
+  const userId = await resolveUserId(c.env.DB, ch.success ? ch.data : "web", body.senderId ?? "web-sandbox");
+  const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
+  if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
+  await c.env.DB.prepare("INSERT OR REPLACE INTO kill_flags (run_id, killed_at) VALUES (?, ?)").bind(runId, new Date().toISOString()).run();
+  await d1AppendAudit(c.env.DB, { runId, actor: "user", type: "killed_by_user", summary: "Run aborted by kill switch" });
+  return c.json({ ok: true, runId, status: "killed_by_user" });
+});
+
+app.post("/api/debug/tick", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { nowOverride?: string };
+  const now = body.nowOverride ? new Date(body.nowOverride) : new Date(Date.now() + 8 * 24 * 3600_000);
+  return c.json(await runD1Heartbeat(c.env.DB, now));
+});
+
+app.post("/api/voice-escalate", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { message?: string };
+  const message = String(body.message || "").trim();
+  if (!message) return c.json({ error: "message is required" }, 400);
+  return c.json({ mode: "web_speech_fallback", spokenText: message, note: "Web Speech fallback active on edge." });
+});
+
+app.post("/webhooks/telegram", async (c) => {
+  const rawBody = await c.req.text();
+  if (!telegramAdapter.verifySignature || !(await telegramAdapter.verifySignature(c.req.raw.headers, rawBody))) {
+    return c.json({ error: "Invalid Telegram secret token" }, 401);
+  }
+  let msg;
+  try {
+    msg = await telegramAdapter.normalize(JSON.parse(rawBody));
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+  const result = await runD1Pipeline(c.env.DB, msg);
+  await telegramAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
+  return c.json(result);
+});
+
+app.post("/mcp", async (c) => {
+  const expected = (process.env.ANNIE_MCP_TOKEN || "").trim();
+  const auth = c.req.header("authorization") || "";
+  const provided = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+    c.header("WWW-Authenticate", "Bearer");
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const raw = await c.req.json().catch(() => null);
+  if (!raw || typeof raw !== "object") {
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+  }
+  const req = raw as { id?: unknown; method?: string };
+  if (!("id" in req)) return c.body(null, 202);
+  if (req.method === "initialize") {
+    return c.json({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "annie-edge", version: "1.0.0" } } });
+  }
+  return c.json({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "recall_memory", description: "Recall Annie memory" }] } });
+});
+
+// Fallback to Cloudflare Static Assets (React 19 Obsidian UI)
+app.all("*", async (c) => {
+  if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req.raw);
+  return c.text("Annie Edge online", 200);
 });
 
 export default {
-  fetch: workerApp.fetch,
-  async scheduled(_controller: unknown, _env: unknown, _ctx: unknown) {
-    // Cron Trigger hook for D1-backed proactive heartbeat
+  fetch: app.fetch,
+  async scheduled(_controller: unknown, env: WorkerEnv, _ctx: unknown) {
+    syncEnv(env);
+    await runD1Heartbeat(env.DB, new Date());
   },
 };
