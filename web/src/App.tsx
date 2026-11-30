@@ -57,6 +57,7 @@ interface ChatMessage {
   mapsUrl?: string;
   uiCard?: UiCard;
   usedTools?: string[];
+  followUps?: string[];
 }
 
 function classifyChatGroup(prompt: string, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
@@ -542,7 +543,9 @@ export default function App() {
         reply?: string;
         reminderId?: string;
         uiCard?: UiCard;
+        card?: UiCard;
         usedTools?: string[];
+        followUps?: string[];
       }>("/message", { channel: "web", senderId: "web-sandbox", text, timeZone });
       if (data.runId) setLastRunId(data.runId);
       if (data.usedTools && data.usedTools.length > 0) {
@@ -555,8 +558,9 @@ export default function App() {
         channel: "web",
         runId: data.runId,
         reminderId: data.reminderId,
-        uiCard: data.uiCard,
+        uiCard: data.uiCard ?? data.card,
         usedTools: data.usedTools,
+        followUps: data.followUps,
       });
       if (data.reminderId) void refreshReminders();
       void refreshEvents();
@@ -1380,6 +1384,24 @@ export default function App() {
                                   {copiedKey === `reply-${m.id}` ? "Copied" : "Copy"}
                                 </button>
                               </div>
+
+                              {/* 3 Context-Aware Suggested Follow-Ups */}
+                              {m.followUps && m.followUps.length > 0 && (
+                                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                                  {m.followUps.slice(0, 3).map((fu) => (
+                                    <button
+                                      key={fu}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleSend(fu)}
+                                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#A8B0B8]/20 bg-[#14161B] px-3 py-1 text-[12px] font-semibold text-[#D6DCE2] transition hover:border-[#F4F6F8]/60 hover:bg-[#1A1C20] hover:text-[#F4F6F8] disabled:opacity-40"
+                                    >
+                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
+                                      <span>{fu}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </motion.div>
                           )}
                         </div>
