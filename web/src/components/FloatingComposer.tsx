@@ -11,6 +11,7 @@ interface FloatingComposerProps {
   onDraftConsumed?: () => void;
   showCat?: boolean;
   statusLabel?: string;
+  inputHistory?: string[];
 }
 
 export function FloatingComposer({
@@ -21,14 +22,18 @@ export function FloatingComposer({
   onDraftConsumed,
   showCat = false,
   statusLabel,
+  inputHistory = [],
 }: FloatingComposerProps) {
   const [text, setText] = useState("");
+  const [historyIdx, setHistoryIdx] = useState(-1);
+  const [savedDraft, setSavedDraft] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (draft) {
       setText(draft);
+      setHistoryIdx(-1);
       onDraftConsumed?.();
       window.setTimeout(() => inputRef.current?.focus(), 60);
     }
@@ -39,7 +44,27 @@ export function FloatingComposer({
     const clean = text.trim();
     if (!clean || disabled) return;
     setText("");
+    setHistoryIdx(-1);
+    setSavedDraft("");
     await onSend(clean);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (inputHistory.length === 0) return;
+    if (e.key === "ArrowUp") {
+      // Only step into history if input is empty or already browsing history
+      if (historyIdx === -1 && text.trim().length > 0) return;
+      e.preventDefault();
+      if (historyIdx === -1) setSavedDraft(text);
+      const next = Math.min(historyIdx + 1, inputHistory.length - 1);
+      setHistoryIdx(next);
+      setText(inputHistory[inputHistory.length - 1 - next] ?? "");
+    } else if (e.key === "ArrowDown" && historyIdx >= 0) {
+      e.preventDefault();
+      const next = historyIdx - 1;
+      setHistoryIdx(next);
+      setText(next === -1 ? savedDraft : (inputHistory[inputHistory.length - 1 - next] ?? ""));
+    }
   };
 
   return (
@@ -102,8 +127,12 @@ export function FloatingComposer({
               ref={inputRef}
               type="text"
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Ask Annie to handle something..."
+              onChange={(e) => {
+                setText(e.target.value);
+                if (historyIdx !== -1) setHistoryIdx(-1);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask Annie to handle something... (↑/↓ for history)"
               aria-label="Message Annie"
               disabled={disabled}
               className={`min-w-0 flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${

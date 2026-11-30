@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
+import { normalizeDiscordInteraction, verifyDiscordSignature } from "./channels/discord.js";
 import { telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
@@ -24,6 +25,7 @@ import {
   runA2ANegotiation,
 } from "./tools/a2a.js";
 import { browseUrl } from "./tools/browser.js";
+import { convertCurrency } from "./tools/currency.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
@@ -70,6 +72,7 @@ interface WorkerEnv {
   BLUEBUBBLES_SERVER_URL?: string;
   BLUEBUBBLES_PASSWORD?: string;
   BLUEBUBBLES_WEBHOOK_SECRET?: string;
+  DISCORD_PUBLIC_KEY?: string;
   NTFY_TOPIC?: string;
   ANNIE_MCP_TOKEN?: string;
 }
@@ -97,6 +100,7 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "BLUEBUBBLES_SERVER_URL",
   "BLUEBUBBLES_PASSWORD",
   "BLUEBUBBLES_WEBHOOK_SECRET",
+  "DISCORD_PUBLIC_KEY",
   "NTFY_TOPIC",
   "ANNIE_MCP_TOKEN",
 ];
@@ -1390,6 +1394,8 @@ async function runD1Pipeline(
         horizonLabel,
         totalEvents: merged.length,
         connected: gcalData.connected,
+        monthIso: now.toISOString(),
+        events: merged.slice(0, 30),
         sections,
         suggestedPrompts: [
           "Block 2 hours of deep work tomorrow at 10am",
@@ -1473,7 +1479,7 @@ async function runD1Pipeline(
               const urlLinks = Array.from(new Set((rawBody.match(/https?:\/\/[^\s"'<>)]{8,140}/g) ?? []).filter((u) => !/unsubscribe|pixel|track|cdn-cgi/i.test(u)))).slice(0, 4);
 
               const synth = await generateQuickReply(
-                `The user asked: "${sanitised.clean}".\nSummarize the key details, dates, offers, and action items from this email clearly in Markdown (under 180 words):\nSubject: ${subject}\nFrom: ${from}\nBody:\n${sanBody.slice(0, 1800)}`,
+                `The user asked: "${sanitised.clean}".\nFirst, explain in 1-2 plain human sentences WHAT this email/sender actually is and WHY they sent it (e.g. if it's a weekly design newsletter, receipt, or promo, explain what the product/company does). Then list only the 3-4 most important highlights or action items cleanly in Markdown (under 170 words). Do not just dump raw bullet text without context.\nSubject: ${subject}\nFrom: ${from}\nBody:\n${sanBody.slice(0, 1800)}`,
                 conversationCtx
               );
               return finish(
@@ -1543,6 +1549,42 @@ async function runD1Pipeline(
         },
       }
     );
+  }
+
+  if (parsed.intent === "currency_convert") {
+    const amount = Number(parsed.params.amount || 100);
+    const from = String(parsed.params.from || "USD").toUpperCase();
+    const to = String(parsed.params.to || "EUR").toUpperCase();
+    try {
+      const conv = await convertCurrency(amount, from, to);
+      const formattedOut = conv.converted.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      const formattedIn = conv.amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      return finish(
+        parsed.intent,
+        "completed",
+        `**${formattedIn} ${conv.from} = ${formattedOut} ${conv.to}**\n\nRate: \`1 ${conv.from} = ${conv.rate.toFixed(4)} ${conv.to}\` *(updated ${conv.date} via ${conv.source})*.`,
+        {
+          usedTools: ["Currency Exchange", conv.source],
+          card: {
+            type: "currency",
+            amount: conv.amount,
+            from: conv.from,
+            to: conv.to,
+            converted: conv.converted,
+            rate: conv.rate,
+            date: conv.date,
+            source: conv.source,
+          },
+        }
+      );
+    } catch (err) {
+      return finish(
+        parsed.intent,
+        "completed",
+        `Could not convert ${amount} ${from} to ${to}: ${err instanceof Error ? err.message : "API error"}.`,
+        { usedTools: ["Currency Exchange"] }
+      );
+    }
   }
 
   if (parsed.intent === "browse_web") {
@@ -2349,6 +2391,23 @@ app.post("/webhooks/bluebubbles", async (c) => {
   const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
   await bluebubblesAdapter.sendReply(msg.senderId, result.reply).catch(() => {});
   return c.json(result);
+});
+
+app.post("/webhooks/discord", async (c) => {
+  const rawBody = await c.req.text();
+  const valid = await verifyDiscordSignature(c.req.raw.headers, rawBody, c.env.DISCORD_PUBLIC_KEY || process.env.DISCORD_PUBLIC_KEY);
+  if (!valid) return c.text("Invalid Discord signature", 401);
+
+  const payload = JSON.parse(rawBody);
+  // Type 1 = Discord Endpoint Verification PING
+  if (payload?.type === 1) return c.json({ type: 1 });
+
+  const msg = normalizeDiscordInteraction(payload);
+  if (!msg) return c.json({ type: 4, data: { content: "Try `/annie` with a prompt — e.g., `Brief me for today` or `Convert $100 to NGN`." } });
+
+  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
+  const content = String(result.reply || "Done.").slice(0, 1950);
+  return c.json({ type: 4, data: { content } });
 });
 
 app.post("/mcp", async (c) => {
