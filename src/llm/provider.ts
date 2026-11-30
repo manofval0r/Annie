@@ -111,7 +111,14 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 4c. Background URL Watcher ("watch https://... for changes/ticket drops")
+  // 4c. Background URL Watcher ("watch https://... for changes/ticket drops" OR "cancel cron / stop watching")
+  if (/\b(?:cancel|stop|remove|delete|don'?t|dont)\s+(?:the\s+)?(?:cron|watcher|watchers|watching|watch|monitor|monitoring)\b/i.test(lower)) {
+    return {
+      intent: "watch_url",
+      confidence: 0.96,
+      params: { action: "stop", query: text },
+    };
+  }
   if (/\b(watch|monitor|track)\b/i.test(lower) && /https?:\/\/[^\s]+/i.test(text)) {
     const urlMatch = text.match(/https?:\/\/[^\s]+/i);
     return {
@@ -600,7 +607,20 @@ export function enrichIntentParams(
     return { ...intent, params };
   }
 
+  if (intent.intent === "delete_reminder" || intent.intent === "cancel_run") {
+    if (/\b(?:cron|watcher|watchers|watching|don'?t\s+watch|dont\s+watch)\b/i.test(rawText)) {
+      return { intent: "watch_url", confidence: 0.96, params: { action: "stop", query: rawText }, meta: intent.meta };
+    }
+  }
+
   if (intent.intent === "browse_web" || intent.intent === "watch_url") {
+    if (
+      intent.intent === "watch_url" &&
+      /\b(?:cancel|stop|remove|delete|don'?t|dont)\s+(?:the\s+)?(?:cron|watcher|watchers|watching|watch|monitor|monitoring)\b/i.test(rawText)
+    ) {
+      params.action = "stop";
+      return { ...intent, params };
+    }
     if (typeof params.url !== "string" || !params.url.trim()) {
       const m = rawText.match(/https?:\/\/[^\s]+/i) ?? rawText.match(/\b([a-z0-9-]+\.(?:com|org|net|io|dev|co|app|ai)(?:\/[^\s]*)?)/i);
       if (m) params.url = m[0];
