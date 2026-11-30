@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, CloudSun, Eye, Globe, Mail, MapPin, Newspaper, PlugZap, ShieldAlert, Ticket, Utensils } from "lucide-react";
+import { Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, CloudSun, ExternalLink, Eye, Globe, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
 export type UiCard =
   | {
@@ -82,6 +82,29 @@ export type UiCard =
       label: string;
       lastHash: string;
       status: string;
+    }
+  | {
+      type: "plan";
+      horizonLabel: string;
+      totalEvents: number;
+      connected: boolean;
+      sections: Array<{ title: string; items: string[] }>;
+      suggestedPrompts?: string[];
+    }
+  | {
+      type: "search";
+      query: string;
+      source: string;
+      results: Array<{ title: string; url: string; domain: string; snippet: string }>;
+    }
+  | {
+      type: "email_detail";
+      subject: string;
+      from: string;
+      date: string;
+      excerpt: string;
+      links?: string[];
+      searchPrompt?: string;
     };
 
 interface ChatCardProps {
@@ -136,7 +159,7 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         {card.events.length === 0 ? (
           <div className="px-4 py-3 text-[13px] text-[#A8B0B8]">Nothing scheduled for {card.rangeLabel.toLowerCase()}.</div>
         ) : (
-          <div className="divide-y divide-[#A8B0B8]/10">
+          <div className="annie-scroll max-h-[280px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
             {card.events.map((ev) => (
               <div key={ev.id} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
@@ -175,26 +198,30 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         {card.items.length === 0 ? (
           <div className="px-4 py-3 text-[13px] text-[#A8B0B8]">Zero unread messages.</div>
         ) : (
-          <div className="max-h-[300px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
+          <div className="annie-scroll max-h-[300px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
             {card.items.map((item) => {
               const open = expandedId === item.id;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => setExpandedId(open ? null : item.id)}
-                  className="block w-full px-4 py-3 text-left transition hover:bg-[#1A1C20]/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F4F6F8]"
+                  className="px-4 py-3 text-left transition hover:bg-[#1A1C20]/60"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{item.subject}</span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 shrink-0 text-[#A8B0B8] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-                    />
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px] text-[#A8B0B8]">
-                    <span className="truncate">{item.from}</span>
-                    {item.date && <span className="shrink-0">{item.date}</span>}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(open ? null : item.id)}
+                    className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{item.subject}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 text-[#A8B0B8] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+                      />
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px] text-[#A8B0B8]">
+                      <span className="truncate">{item.from}</span>
+                      {item.date && <span className="shrink-0">{item.date}</span>}
+                    </div>
+                  </button>
                   <AnimatePresence initial={false}>
                     {open && (
                       <motion.div
@@ -207,10 +234,28 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
                         <p className="mt-2 border-t border-[#A8B0B8]/15 pt-2 text-[12.5px] leading-relaxed text-[#D6DCE2]">
                           {item.snippet || "No preview text."}
                         </p>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSendPrompt(`Read the full email about ${item.subject}`)}
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+                          >
+                            <Mail className="h-3 w-3" />
+                            Read full email
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSendPrompt(`Search the web for ${item.subject} ${item.from}`)}
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                          >
+                            <Search className="h-3 w-3" />
+                            Search web
+                          </button>
+                        </div>
                       </motion.div>
                     )}
                   </AnimatePresence>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -401,6 +446,144 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         <span className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-bold text-emerald-200">
           Watching Live
         </span>
+      </div>
+    );
+  }
+
+  if (card.type === "plan") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="flex items-center gap-2 text-[13.5px] font-extrabold text-[#F4F6F8]">
+            <ListChecks className="h-4 w-4 text-[#D6DCE2]" />
+            <span>{card.horizonLabel}</span>
+          </div>
+          <span className="rounded-md border border-[#A8B0B8]/25 bg-[#0D0E11] px-2 py-0.5 text-[11px] font-bold text-[#D6DCE2]">
+            {card.totalEvents} event{card.totalEvents === 1 ? "" : "s"} · {card.connected ? "Google Calendar" : "Annie Reminders"}
+          </span>
+        </div>
+        <div className="annie-scroll grid max-h-[300px] grid-cols-1 gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
+          {card.sections.map((sec) => (
+            <div key={sec.title} className="rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
+              <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">{sec.title}</div>
+              <ul className="mt-2 space-y-1.5 text-[12.5px] leading-snug text-[#D6DCE2]">
+                {sec.items.map((it, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F4F6F8]/70" />
+                    <span>{it}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {card.suggestedPrompts && card.suggestedPrompts.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 border-t border-[#A8B0B8]/15 bg-[#0D0E11]/60 px-4 py-2.5">
+            {card.suggestedPrompts.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onSendPrompt(p)}
+                className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (card.type === "search") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex items-center justify-between border-b border-[#A8B0B8]/15 px-4 py-2.5">
+          <div className="flex items-center gap-2 text-[13px] font-extrabold text-[#F4F6F8]">
+            <Search className="h-4 w-4 text-[#D6DCE2]" />
+            <span>Web Search · {card.query}</span>
+          </div>
+          <span className="font-mono text-[11px] text-[#A8B0B8]">{card.source}</span>
+        </div>
+        <div className="annie-scroll max-h-[300px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
+          {card.results.map((r) => (
+            <div key={r.url} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-[#1A1C20]/60">
+              <div className="min-w-0 flex-1">
+                <a
+                  href={r.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-[#F4F6F8] hover:underline"
+                >
+                  <span className="truncate">{r.title}</span>
+                  <ExternalLink className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
+                </a>
+                <div className="text-[11px] font-semibold text-[#A8B0B8]">{r.domain}</div>
+                {r.snippet && <p className="mt-1 text-[12.5px] leading-relaxed text-[#D6DCE2]">{r.snippet}</p>}
+              </div>
+              <button
+                type="button"
+                onClick={() => onSendPrompt(`Browse ${r.url}`)}
+                className="shrink-0 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-1.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+              >
+                Open
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "email_detail") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Mail className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
+              <span className="truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.subject}</span>
+            </div>
+            {card.date && <span className="shrink-0 text-[11.5px] text-[#A8B0B8]">{card.date}</span>}
+          </div>
+          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">From: {card.from}</div>
+        </div>
+        <div className="annie-scroll max-h-[240px] overflow-y-auto px-4 py-3 text-[12.5px] leading-relaxed text-[#D6DCE2] whitespace-pre-wrap">
+          {card.excerpt}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#A8B0B8]/15 bg-[#0D0E11]/60 px-4 py-2.5">
+          {card.links &&
+            card.links.slice(0, 2).map((u) => {
+              let host = u;
+              try {
+                host = new URL(u).hostname.replace(/^www\./, "");
+              } catch {
+                // ignore
+              }
+              return (
+                <a
+                  key={u}
+                  href={u}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {host}
+                </a>
+              );
+            })}
+          {card.searchPrompt && (
+            <button
+              type="button"
+              onClick={() => onSendPrompt(card.searchPrompt!)}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+            >
+              <Search className="h-3 w-3" />
+              Search web for more
+            </button>
+          )}
+        </div>
       </div>
     );
   }

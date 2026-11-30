@@ -43,8 +43,8 @@ export function FloatingComposer({
   };
 
   return (
-    <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#0D0E11] via-[#0D0E11]/95 to-transparent px-4 pb-3 pt-8 md:bottom-0 md:left-60 md:pb-6">
-      <div className="w-full max-w-3xl">
+    <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#0D0E11] via-[#0D0E11]/95 to-transparent px-4 pb-3 pt-8 sm:px-6 sm:pr-14 md:bottom-0 md:left-60 md:pb-6">
+      <div className="w-full max-w-5xl">
         {/* Dynamic live progress status right above the composer when Annie is working */}
         <AnimatePresence>
           {disabled && statusLabel && (

@@ -1,0 +1,158 @@
+import { isUrlAllowed } from "../core/policy.js";
+import { sanitiseExternalData } from "../core/sanitise.js";
+
+export interface WebSearchItem {
+  title: string;
+  url: string;
+  domain: string;
+  snippet: string;
+}
+
+export interface WebSearchResponse {
+  query: string;
+  abstract?: string;
+  results: WebSearchItem[];
+  source: string;
+}
+
+function decodeEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function unwrapDdgUrl(rawHref: string): string | null {
+  const cleaned = decodeEntities(rawHref);
+  try {
+    if (cleaned.startsWith("//duckduckgo.com/l/?") || cleaned.includes("uddg=")) {
+      const full = cleaned.startsWith("//") ? `https:${cleaned}` : cleaned;
+      const u = new URL(full);
+      const target = u.searchParams.get("uddg");
+      if (target && /^https?:\/\//i.test(target)) return target;
+    }
+    if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  } catch {
+    // ignore malformed URL
+  }
+  return null;
+}
+
+export function parseDuckDuckGoHtml(html: string, limit = 6): WebSearchItem[] {
+  const results: WebSearchItem[] = [];
+  const blockRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>)?/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(html)) && results.length < limit) {
+    const url = unwrapDdgUrl(m[1]);
+    if (!url) continue;
+    let domain = "";
+    try {
+      domain = new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      continue;
+    }
+    const title = sanitiseExternalData(decodeEntities(m[2])).clean.slice(0, 140);
+    const rawSnippet = decodeEntities(m[3] || m[4] || "");
+    const snippet = sanitiseExternalData(rawSnippet).clean.slice(0, 260);
+    if (!title) continue;
+    if (results.some((r) => r.url === url)) continue;
+    results.push({ title, url, domain, snippet });
+  }
+  return results;
+}
+
+export async function searchWebOpen(query: string, signal?: AbortSignal): Promise<WebSearchResponse> {
+  const cleanQuery = query.trim().slice(0, 200);
+  if (!cleanQuery) return { query: "", results: [], source: "duckduckgo" };
+
+  let abstract: string | undefined;
+  let results: WebSearchItem[] = [];
+
+  // 1. DuckDuckGo HTML endpoint (zero-key open web search)
+  const htmlUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`;
+  if (isUrlAllowed(htmlUrl).allowed) {
+    try {
+      const res = await fetch(htmlUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; AnnieLifeAdmin/1.0; +https://anny-bre.pages.dev)",
+          Accept: "text/html",
+        },
+        signal: signal ?? AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+      if (res.ok) {
+        const html = (await res.text()).slice(0, 180_000);
+        results = parseDuckDuckGoHtml(html, 6);
+      }
+    } catch {
+      // fall through to Instant Answer API
+    }
+  }
+
+  // 2. DuckDuckGo Instant Answer JSON API (fast summary / fallback if HTML throttles)
+  const apiUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`;
+  if (isUrlAllowed(apiUrl).allowed) {
+    try {
+      const res = await fetch(apiUrl, {
+        headers: { Accept: "application/json" },
+        signal: signal ?? AbortSignal.timeout(6_000),
+        redirect: "manual",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          AbstractText?: string;
+          AbstractURL?: string;
+          Heading?: string;
+          RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+        };
+        if (data.AbstractText) {
+          abstract = sanitiseExternalData(data.AbstractText).clean.slice(0, 450);
+          if (results.length === 0 && data.AbstractURL) {
+            let domain = "duckduckgo.com";
+            try {
+              domain = new URL(data.AbstractURL).hostname.replace(/^www\./, "");
+            } catch {
+              // ignore
+            }
+            results.push({
+              title: sanitiseExternalData(data.Heading || cleanQuery).clean,
+              url: data.AbstractURL,
+              domain,
+              snippet: abstract.slice(0, 220),
+            });
+          }
+        }
+        if (results.length < 3 && Array.isArray(data.RelatedTopics)) {
+          for (const rt of data.RelatedTopics) {
+            if (!rt?.Text || !rt?.FirstURL || results.length >= 5) continue;
+            let domain = "duckduckgo.com";
+            try {
+              domain = new URL(rt.FirstURL).hostname.replace(/^www\./, "");
+            } catch {
+              continue;
+            }
+            const clean = sanitiseExternalData(rt.Text).clean;
+            results.push({
+              title: clean.split(" - ")[0]?.slice(0, 120) || cleanQuery,
+              url: rt.FirstURL,
+              domain,
+              snippet: clean.slice(0, 220),
+            });
+          }
+        }
+      }
+    } catch {
+      // keep whatever HTML results we already have
+    }
+  }
+
+  return { query: cleanQuery, abstract, results, source: "DuckDuckGo Open Search" };
+}

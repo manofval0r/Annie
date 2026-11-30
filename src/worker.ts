@@ -30,6 +30,7 @@ import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
+import { searchWebOpen } from "./tools/web-search.js";
 import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
 
 interface D1PreparedStatement {
@@ -822,6 +823,9 @@ async function runD1Pipeline(
     } else if (range === "week") {
       endWindow = new Date(dayStart.getTime() + 7 * 24 * 3600_000);
       rangeLabel = "Next 7 Days";
+    } else if (range === "month") {
+      endWindow = new Date(dayStart.getTime() + 30 * 24 * 3600_000);
+      rangeLabel = "Next 30 Days";
     }
 
     const [gcalData, dbRems] = await Promise.all([
@@ -1307,6 +1311,237 @@ async function runD1Pipeline(
       "completed",
       `**${feed.label}** *(saved to your news preferences)*:\n${res.summary}`,
       { usedTools: ["News Feeds", feed.label] }
+    );
+  }
+
+  if (parsed.intent === "plan_schedule") {
+    const horizon = String(parsed.params.horizon || "month");
+    const days = horizon === "month" ? 30 : horizon === "day" ? 1 : 7;
+    const horizonLabel = horizon === "month" ? "Monthly Plan (Next 30 Days)" : horizon === "day" ? "Today's Plan" : "Weekly Plan (Next 7 Days)";
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const endWindow = new Date(dayStart.getTime() + days * 24 * 3600_000);
+
+    const [gcalData, dbRems, memRows] = await Promise.all([
+      fetchGoogleCalendarEventsD1(db, userId, dayStart.toISOString(), endWindow.toISOString(), now, timeZone),
+      db
+        .prepare(
+          "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 25"
+        )
+        .bind(userId, dayStart.toISOString(), endWindow.toISOString())
+        .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
+      db
+        .prepare("SELECT content FROM memories WHERE user_id = ? AND category != 'news_prefs' ORDER BY id DESC LIMIT 6")
+        .bind(userId)
+        .all<{ content: string }>()
+        .catch(() => ({ results: [] })),
+    ]);
+
+    const merged: CalendarEventCardItem[] = [...gcalData.events];
+    for (const r of dbRems.results) {
+      const dup = merged.some(
+        (e) => e.title.toLowerCase() === r.title.toLowerCase() && Math.abs(Date.parse(e.start) - Date.parse(r.eventAt)) < 120_000
+      );
+      if (!dup) {
+        merged.push({
+          id: r.id,
+          title: r.title,
+          start: r.eventAt,
+          timeLabel: formatHumanDate(r.eventAt, now, timeZone),
+          location: r.locationLabel,
+          source: "annie",
+        });
+      }
+    }
+    merged.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    const eventLines =
+      merged.length > 0
+        ? merged.slice(0, 15).map((e) => `- ${e.title} (${e.timeLabel}${e.location ? `, ${e.location}` : ""})`).join("\n")
+        : "No events currently scheduled in this window.";
+    const memLines = memRows.results.length > 0 ? `\nSaved notes: ${memRows.results.map((m) => m.content).join("; ")}` : "";
+
+    const synthPrompt = `The user asked: "${sanitised.clean}".\nHere is their real schedule for ${horizonLabel}:\n${eventLines}${memLines}\n\nWrite a concise, practical ${horizon} plan in clean Markdown: highlight key commitments, suggest prep steps before important dates, and recommend how to use open weeks/days. Keep it under 180 words.`;
+    const synth = await generateQuickReply(synthPrompt, conversationCtx);
+
+    // Group events into week buckets for a clean structured Plan card (not a generic calendar list)
+    const buckets = new Map<string, string[]>();
+    for (const ev of merged.slice(0, 16)) {
+      const diffDays = Math.max(0, Math.floor((Date.parse(ev.start) - dayStart.getTime()) / (24 * 3600_000)));
+      const label = diffDays < 7 ? "This Week" : diffDays < 14 ? "Week 2" : diffDays < 21 ? "Week 3" : "Week 4+";
+      const arr = buckets.get(label) ?? [];
+      arr.push(`${ev.title} — ${ev.timeLabel}`);
+      buckets.set(label, arr);
+    }
+    const sections =
+      buckets.size > 0
+        ? Array.from(buckets.entries()).map(([title, items]) => ({ title, items }))
+        : [{ title: "Open Schedule", items: [`Your ${horizon} is completely open — great time to block deep work, bills, or personal milestones.`] }];
+
+    const usedTools = gcalData.connected ? ["Google Calendar", "Schedule Planner"] : ["Reminders", "Schedule Planner"];
+    const fallbackText =
+      merged.length > 0
+        ? `Here's your **${horizonLabel}** built around **${merged.length}** scheduled event(s):\n${eventLines}\n\nYour remaining days are open for focus blocks or prep before key dates.`
+        : `Your **${horizonLabel}** is currently clear! Tell me any goals, deadlines, or recurring habits and I'll schedule them onto your calendar.`;
+
+    return finish(parsed.intent, "completed", synth?.text || fallbackText, {
+      usedTools,
+      card: {
+        type: "plan",
+        horizonLabel,
+        totalEvents: merged.length,
+        connected: gcalData.connected,
+        sections,
+        suggestedPrompts: [
+          "Block 2 hours of deep work tomorrow at 10am",
+          "Check my unread Gmail for upcoming deadlines",
+          "Any events on my calendar this week?",
+        ],
+      },
+    });
+  }
+
+  if (parsed.intent === "web_search") {
+    const query = String(parsed.params.query || sanitised.clean).trim();
+    const checkGmailFirst = Boolean(parsed.params.checkGmailFirst);
+
+    // 1. If the user asked to go in-depth on an email / deal (e.g. "tell me more about the mobbin event deal"), read the full Gmail body first
+    if (checkGmailFirst) {
+      const gmailToken = await getGoogleTokenD1(db, userId, "google_gmail");
+      if (gmailToken && !gmailToken.startsWith("sandbox")) {
+        const searchTerms = query
+          .replace(/\b(the|a|an|my|email|mail|about|deal|event|newsletter|from|in|more|info|details?)\b/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim() || query;
+        const listRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(searchTerms)}&maxResults=1`,
+          { headers: { Authorization: `Bearer ${gmailToken}` }, redirect: "manual" }
+        ).catch(() => null);
+        if (listRes?.ok) {
+          const listData = (await listRes.json()) as { messages?: Array<{ id: string }> };
+          const msgId = listData.messages?.[0]?.id;
+          if (msgId) {
+            const fullRes = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
+              { headers: { Authorization: `Bearer ${gmailToken}` }, redirect: "manual" }
+            ).catch(() => null);
+            if (fullRes?.ok) {
+              const full = (await fullRes.json()) as {
+                id: string;
+                snippet?: string;
+                payload?: {
+                  headers?: Array<{ name: string; value: string }>;
+                  body?: { data?: string };
+                  parts?: Array<{ mimeType?: string; body?: { data?: string }; parts?: Array<{ mimeType?: string; body?: { data?: string } }> }>;
+                };
+              };
+              const hdrs = full.payload?.headers ?? [];
+              const subject = decodeHtmlEntities(hdrs.find((h) => h.name === "Subject")?.value || "(No subject)");
+              const fromRaw = hdrs.find((h) => h.name === "From")?.value || "Unknown";
+              const from = decodeHtmlEntities(fromRaw.replace(/<[^>]+>/g, "").replace(/"/g, "").trim());
+              const date = hdrs.find((h) => h.name === "Date")?.value || "";
+
+              const decodeB64Url = (raw?: string): string => {
+                if (!raw) return "";
+                try {
+                  const norm = raw.replace(/-/g, "+").replace(/_/g, "/");
+                  return Buffer.from(norm, "base64").toString("utf8");
+                } catch {
+                  return "";
+                }
+              };
+              const collectParts = (parts?: Array<{ mimeType?: string; body?: { data?: string }; parts?: Array<{ mimeType?: string; body?: { data?: string } }> }>): { plain: string; html: string } => {
+                let plain = "";
+                let html = "";
+                for (const p of parts ?? []) {
+                  if (p.mimeType === "text/plain" && p.body?.data) plain += decodeB64Url(p.body.data) + "\n";
+                  else if (p.mimeType === "text/html" && p.body?.data) html += decodeB64Url(p.body.data) + "\n";
+                  if (p.parts) {
+                    const sub = collectParts(p.parts);
+                    plain += sub.plain;
+                    html += sub.html;
+                  }
+                }
+                return { plain, html };
+              };
+              const collected = collectParts(full.payload?.parts);
+              const rawBody =
+                collected.plain.trim() ||
+                decodeB64Url(full.payload?.body?.data).trim() ||
+                collected.html.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() ||
+                decodeHtmlEntities(full.snippet || "");
+              const sanBody = sanitiseExternalData(rawBody).clean.slice(0, 2600);
+              const urlLinks = Array.from(new Set((rawBody.match(/https?:\/\/[^\s"'<>)]{8,140}/g) ?? []).filter((u) => !/unsubscribe|pixel|track|cdn-cgi/i.test(u)))).slice(0, 4);
+
+              const synth = await generateQuickReply(
+                `The user asked: "${sanitised.clean}".\nSummarize the key details, dates, offers, and action items from this email clearly in Markdown (under 180 words):\nSubject: ${subject}\nFrom: ${from}\nBody:\n${sanBody.slice(0, 1800)}`,
+                conversationCtx
+              );
+              return finish(
+                parsed.intent,
+                "completed",
+                synth?.text || `**${subject}** (from **${from}**):\n\n${sanBody.slice(0, 500)}${sanBody.length > 500 ? "..." : ""}`,
+                {
+                  usedTools: ["Gmail Deep Read", "Annie Brain"],
+                  card: {
+                    type: "email_detail",
+                    subject,
+                    from,
+                    date: date ? formatHumanDate(date, now, timeZone) : "",
+                    excerpt: sanBody.slice(0, 900),
+                    links: urlLinks,
+                    searchPrompt: `Search the web for ${searchTerms}`,
+                  },
+                }
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Open-Source Web Search (DuckDuckGo HTML + Instant Answer API)
+    const searchRes = await searchWebOpen(query);
+    await d1AppendAudit(db, {
+      runId,
+      actor: "web_search",
+      type: "search_completed",
+      summary: `Searched "${query}" -> ${searchRes.results.length} results (${searchRes.source})`,
+    });
+
+    if (searchRes.results.length === 0 && !searchRes.abstract) {
+      return finish(
+        parsed.intent,
+        "completed",
+        `I couldn't find live web results for **"${query}"** right now. Try rephrasing or give me a direct URL to browse with headless Chromium.`,
+        { usedTools: ["Open Web Search"] }
+      );
+    }
+
+    const contextBlock = [
+      searchRes.abstract ? `Summary: ${searchRes.abstract}` : "",
+      ...searchRes.results.slice(0, 5).map((r, i) => `${i + 1}. ${r.title} (${r.domain}): ${r.snippet}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const synth = await generateQuickReply(
+      `The user asked: "${sanitised.clean}".\nUse ONLY these live web search results to give a clear, concise answer in Markdown (under 160 words) with key facts:\n${contextBlock}`,
+      conversationCtx
+    );
+
+    return finish(
+      parsed.intent,
+      "completed",
+      synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`,
+      {
+        usedTools: ["Open Web Search", "DuckDuckGo"],
+        card: {
+          type: "search",
+          query,
+          source: searchRes.source,
+          results: searchRes.results,
+        },
+      }
     );
   }
 
