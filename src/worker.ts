@@ -24,7 +24,7 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
-import { browseUrl, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
+import { browseUrl, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { convertCurrency } from "./tools/currency.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
@@ -1870,7 +1870,10 @@ async function runD1Pipeline(
 
       let replyText: string;
       if (browsed.requiresAuth) {
-        replyText = `I opened **[${browsed.title}](${browsed.url})** in my cloud browser, but it's on the **Sign In** page — Cloudflare's headless browser doesn't share your local Chrome cookies.\n\nUse **Sign In & Save Session** in the card below once for **${targetDomain}**. I'll encrypt your session with AES-256-GCM and reuse it automatically on future tasks.${qNote}`;
+        replyText =
+          msg.channel !== "web"
+            ? `I opened **${browsed.title}** in my cloud browser, but it's on the **Sign In** page. Open **${targetDomain}** in Chrome and click **Sync to Annie** in the Annie Session Bridge extension (or save your session once at https://anny-bre.pages.dev). After that, it works automatically here too.${qNote}`
+            : `I opened **[${browsed.title}](${browsed.url})** in my cloud browser, but it's on the **Sign In** page — Cloudflare's headless browser doesn't share your local Chrome cookies.\n\nUse **Sign In & Save Session** in the card below once for **${targetDomain}**. I'll encrypt your session with AES-256-GCM and reuse it automatically on future tasks.${qNote}`;
       } else {
         const synth = await generateQuickReply(
           `The user asked: "${sanitised.clean}".\nI just visited ${browsed.url} (${browsed.title}) via ${modeLabel}${browsed.usedSavedSession ? " using their saved signed-in session" : ""}.\nExtracted page text:\n${browsed.summary}\n\nAnswer the user's request directly using the conversation context and what was found on this page (do not dump raw navbar links).`,
@@ -2766,17 +2769,83 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
   return { checked: results.length, changed: changedCount };
 }
 
+function getExtensionCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get("origin") || "";
+  if (origin.startsWith("chrome-extension://") || origin === "https://anny-bre.pages.dev") {
+    return {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    };
+  }
+  return {};
+}
+
+async function resolveBrowserSessionUserId(c: { req: { header: (name: string) => string | undefined }; env: WorkerEnv }): Promise<string | null> {
+  const auth = c.req.header("authorization") || "";
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    const token = auth.slice(7).trim();
+    if (!token.startsWith("ext-")) return null;
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const row = await c.env.DB.prepare(
+      "SELECT user_id FROM channel_identities WHERE channel = 'extension' AND sender_id = ?"
+    )
+      .bind(tokenHash)
+      .first<{ user_id: string }>()
+      .catch(() => null);
+    return row?.user_id ?? null;
+  }
+  return getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+}
+
+app.options("/api/extension/pair", (c) => c.body(null, 204, getExtensionCorsHeaders(c.req.raw)));
+app.options("/api/browser-session", (c) => c.body(null, 204, getExtensionCorsHeaders(c.req.raw)));
+app.options("/api/browser-session/:domain", (c) => c.body(null, 204, getExtensionCorsHeaders(c.req.raw)));
+
+app.post("/api/extension/pair", async (c) => {
+  const cors = getExtensionCorsHeaders(c.req.raw);
+  const body = (await c.req.json().catch(() => null)) as { linkCode?: string } | null;
+  const code = String(body?.linkCode || "").trim().toUpperCase();
+  if (!/^LINK-\d{6}$/.test(code)) {
+    return c.json({ error: "Enter a valid 6-digit LINK-XXXXXX code from Annie." }, 400, cors);
+  }
+  const row = await c.env.DB.prepare("SELECT user_id, expires_at, used FROM link_codes WHERE code = ?")
+    .bind(code)
+    .first<{ user_id: string; expires_at: string; used: number }>()
+    .catch(() => null);
+  if (!row || row.used || Date.parse(row.expires_at) < Date.now()) {
+    return c.json({ error: "Link code is invalid, already used, or expired." }, 400, cors);
+  }
+  await c.env.DB.prepare("UPDATE link_codes SET used = 1 WHERE code = ?").bind(code).run();
+
+  const token = `ext-${randomBytes(24).toString("hex")}`;
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    "INSERT INTO channel_identities (id, channel, sender_id, user_id, verified_at) VALUES (?, 'extension', ?, ?, ?)"
+  )
+    .bind(`ci-ext-${randomBytes(4).toString("hex")}`, tokenHash, row.user_id, nowIso)
+    .run();
+
+  return c.json({ ok: true, token }, 200, cors);
+});
+
 // Encrypted Cloud Browser Session Vault (AES-256-GCM in oauth_connections, never exposed to LLM)
 app.post("/api/browser-session", async (c) => {
-  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const cors = getExtensionCorsHeaders(c.req.raw);
+  const uid = await resolveBrowserSessionUserId(c);
+  if (!uid) return c.json({ error: "Unauthorized extension token" }, 401, cors);
   const body = (await c.req.json().catch(() => null)) as { domain?: string; cookieInput?: string } | null;
   const rawDomain = String(body?.domain || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
   if (!rawDomain || !rawDomain.includes(".") || isPrivateHost(rawDomain)) {
-    return c.json({ error: "Invalid or unsafe domain" }, 400);
+    return c.json({ error: "Invalid or unsafe domain" }, 400, cors);
+  }
+  if (isBlockedSessionDomain(rawDomain)) {
+    return c.json({ error: "Master identity providers and payment portals cannot be synced." }, 400, cors);
   }
   const cookies = parseCookieInput(String(body?.cookieInput || ""), rawDomain);
   if (cookies.length === 0) {
-    return c.json({ error: "Paste valid cookie header (name=value; ...) or Cookie-Editor JSON array" }, 400);
+    return c.json({ error: "Paste valid cookie header (name=value; ...) or Cookie-Editor JSON array" }, 400, cors);
   }
   const encrypted = encryptSecret(JSON.stringify(cookies));
   const nowIso = new Date().toISOString();
@@ -2788,17 +2857,19 @@ app.post("/api/browser-session", async (c) => {
   )
     .bind(`bs-${randomBytes(4).toString("hex")}`, uid, provider, encrypted, nowIso)
     .run();
-  return c.json({ ok: true, domain: rawDomain, cookieCount: cookies.length });
+  return c.json({ ok: true, domain: rawDomain, cookieCount: cookies.length }, 200, cors);
 });
 
 app.delete("/api/browser-session/:domain", async (c) => {
-  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const cors = getExtensionCorsHeaders(c.req.raw);
+  const uid = await resolveBrowserSessionUserId(c);
+  if (!uid) return c.json({ error: "Unauthorized extension token" }, 401, cors);
   const domain = c.req.param("domain").toLowerCase().replace(/^www\./, "");
   await c.env.DB.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider IN (?, ?)")
     .bind(uid, `browser:${domain}`, `browser:www.${domain}`)
     .run()
     .catch(() => {});
-  return c.json({ ok: true, domain });
+  return c.json({ ok: true, domain }, 200, cors);
 });
 
 // Background Watchers API (Monitor tab)

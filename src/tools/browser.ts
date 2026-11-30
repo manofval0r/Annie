@@ -2,6 +2,29 @@ import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
+const BLOCKED_SESSION_DOMAINS = [
+  "accounts.google.com",
+  "google.com",
+  "login.microsoftonline.com",
+  "login.live.com",
+  "okta.com",
+  "auth0.com",
+  "appleid.apple.com",
+  "paypal.com",
+  "stripe.com",
+];
+
+export function isBlockedSessionDomain(rawDomain: string): boolean {
+  const host = rawDomain
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/^www\./, "");
+  if (!host) return true;
+  return BLOCKED_SESSION_DOMAINS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
+}
+
 export interface BrowserCookieInput {
   name: string;
   value: string;
