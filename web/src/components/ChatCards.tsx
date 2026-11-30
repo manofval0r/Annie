@@ -119,6 +119,13 @@ export type UiCard =
       excerpt: string;
       links?: string[];
       searchPrompt?: string;
+    }
+  | {
+      type: "email_draft";
+      approvalId: string;
+      to: string;
+      subject: string;
+      body: string;
     };
 
 interface ChatCardProps {
@@ -389,6 +396,20 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
                           >
                             <Mail className="h-3 w-3" />
                             Read full email
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onAskDraft(`Draft a reply to ${item.from} about "${item.subject}" saying `)}
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                          >
+                            Reply
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSendPrompt(`Star the email about ${item.subject}`)}
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                          >
+                            Star
                           </button>
                           <button
                             type="button"
@@ -844,6 +865,30 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
               Search web for more
             </button>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "email_draft") {
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.subject}</div>
+            <div className="truncate text-[12px] text-[#A8B0B8]">To: {card.to}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Approve &amp; Send ({card.approvalId})
+          </button>
+        </div>
+        <div className="annie-scroll max-h-[220px] overflow-y-auto px-4 py-3 text-[13px] leading-relaxed text-[#D6DCE2] whitespace-pre-wrap">
+          {card.body}
         </div>
       </div>
     );
