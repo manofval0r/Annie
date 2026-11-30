@@ -3,6 +3,8 @@ import { parseIntentDeterministic } from "../../src/llm/provider.js";
 import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2ANegotiation } from "../../src/tools/a2a.js";
 import { validateBrowseUrl } from "../../src/tools/browser.js";
 import { parseDuckDuckGoHtml } from "../../src/tools/web-search.js";
+import { parseCurrencyQuery } from "../../src/tools/currency.js";
+import { normalizeDiscordInteraction } from "../../src/channels/discord.js";
 
 describe("Headless Browser SSRF & Intent Routing", () => {
   it("blocks non-HTTPS and private/local hosts", () => {
@@ -35,6 +37,27 @@ describe("Headless Browser SSRF & Intent Routing", () => {
     const s = parseIntentDeterministic("tell me more about the mobbin event deal");
     expect(s.intent).toBe("web_search");
     expect(s.params.checkGmailFirst).toBe(true);
+
+    const f = parseIntentDeterministic("so what is it about?");
+    expect(f.intent).toBe("help");
+
+    const cur = parseIntentDeterministic("Convert $250 to NGN");
+    expect(cur.intent).toBe("currency_convert");
+    expect(cur.params.from).toBe("USD");
+    expect(cur.params.to).toBe("NGN");
+    expect(cur.params.amount).toBe(250);
+  });
+
+  it("parses currency queries and Discord slash interactions", () => {
+    expect(parseCurrencyQuery("how much is 50 GBP in EUR")).toEqual({ amount: 50, from: "GBP", to: "EUR" });
+    const msg = normalizeDiscordInteraction({
+      id: "123",
+      type: 2,
+      user: { id: "u-99" },
+      data: { name: "annie", options: [{ name: "prompt", value: "Brief me for today" }] },
+    });
+    expect(msg?.channel).toBe("discord");
+    expect(msg?.text).toBe("Brief me for today");
   });
 
   it("parses DuckDuckGo HTML search results cleanly", () => {

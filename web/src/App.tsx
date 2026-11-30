@@ -105,6 +105,7 @@ const BUILTIN_TOOLS: Array<{ key: string; name: string; desc: string; prompt: st
   { key: "browser", name: "Background Headless Browser", desc: "Real Cloudflare Chromium visits live pages, extracts data, and captures screenshots", prompt: "Browse https://news.ycombinator.com" },
   { key: "a2a_dining", name: "A2A Restaurant & Cinema Agents", desc: "Linux Foundation A2A v1.0 agent-to-agent seat/table negotiation with calendar conflict checks", prompt: "Check available seats for Dune tonight and hold 2 tickets" },
   { key: "watchers", name: "Cron Background Watchers", desc: "Monitor any URL every 5 minutes on Cloudflare Cron and alert on changes", prompt: "Watch https://example.com for ticket drops" },
+  { key: "currency", name: "Live Currency Exchange", desc: "Convert 160+ currencies (USD, EUR, GBP, NGN) via Frankfurter & Open ExchangeRate", prompt: "Convert $250 to NGN" },
   { key: "weather", name: "Weather & Air Quality", desc: "Live Open-Meteo forecasts, rain chance, and UV alerts", prompt: "Brief me for today" },
   { key: "news", name: "Personalized News Feeds", desc: "Tech, Nigerian Politics, Economy, and World RSS saved to memory", prompt: "Any interesting news?" },
   { key: "places", name: "Nearby Places & Routes", desc: "OpenStreetMap Overpass places plus OSRM live ETA directions", prompt: "Find a pharmacy near school" },
@@ -1272,7 +1273,7 @@ export default function App() {
                           {/* User prompt pill */}
                           {turn.user.text && (
                             <div className="ml-auto flex max-w-[82%] flex-col items-end gap-1">
-                              <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11]">
+                              <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11] selection:bg-[#0D0E11] selection:text-[#F4F6F8]">
                                 {turn.user.text}
                               </div>
                               {turn.channel !== "web" && (
@@ -1289,7 +1290,7 @@ export default function App() {
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ duration: 0.16 }}
-                              className={`w-full ${
+                              className={`group/reply w-full selection:bg-[#F4F6F8]/20 selection:text-[#F4F6F8] ${
                                 turn.group !== "General" ? "border-l-2 border-[#A8B0B8]/25 pl-4" : "pl-1"
                               }`}
                             >
@@ -1348,6 +1349,37 @@ export default function App() {
                                   )}
                                 </div>
                               )}
+
+                              {/* Quick reply actions: Retry (prominent on errors) + Copy */}
+                              <div
+                                className={`mt-2 flex items-center gap-1.5 transition-opacity ${
+                                  /Could not finish|Failed to fetch|error/i.test(m.text)
+                                    ? "opacity-100"
+                                    : "opacity-60 hover:opacity-100 group-hover/reply:opacity-100"
+                                }`}
+                              >
+                                {turn.user.text && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleSend(turn.user.text)}
+                                    title="Retry this prompt"
+                                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8] disabled:opacity-40"
+                                  >
+                                    <RefreshCw className="h-3 w-3" />
+                                    Retry
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(`reply-${m.id}`, m.text)}
+                                  title="Copy response"
+                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8]"
+                                >
+                                  {copiedKey === `reply-${m.id}` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                  {copiedKey === `reply-${m.id}` ? "Copied" : "Copy"}
+                                </button>
+                              </div>
                             </motion.div>
                           )}
                         </div>
@@ -1987,6 +2019,7 @@ export default function App() {
               onDraftConsumed={() => setComposerDraft("")}
               showCat={messages.length > 0}
               statusLabel={workingStatus}
+              inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
             />
           </>
         )}

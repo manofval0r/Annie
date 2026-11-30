@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, CloudSun, ExternalLink, Eye, Globe, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
+import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
 export type UiCard =
   | {
@@ -88,8 +88,20 @@ export type UiCard =
       horizonLabel: string;
       totalEvents: number;
       connected: boolean;
+      monthIso?: string;
+      events?: Array<{ id: string; title: string; start: string; timeLabel: string; location?: string | null }>;
       sections: Array<{ title: string; items: string[] }>;
       suggestedPrompts?: string[];
+    }
+  | {
+      type: "currency";
+      amount: number;
+      from: string;
+      to: string;
+      converted: number;
+      rate: number;
+      date: string;
+      source: string;
     }
   | {
       type: "search";
@@ -111,6 +123,136 @@ interface ChatCardProps {
   card: UiCard;
   onAskDraft: (draft: string) => void;
   onSendPrompt: (prompt: string) => void;
+}
+
+function MonthlyCalendarWidget({
+  monthIso,
+  events,
+  onAskDraft,
+}: {
+  monthIso?: string;
+  events: Array<{ id: string; title: string; start: string; timeLabel: string; location?: string | null }>;
+  onAskDraft: (draft: string) => void;
+}) {
+  const baseDate = monthIso ? new Date(monthIso) : new Date();
+  const [viewYear, setViewYear] = useState(baseDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(baseDate.getMonth());
+  const [selectedDay, setSelectedDay] = useState<number | null>(baseDate.getDate());
+
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const monthName = new Date(viewYear, viewMonth, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
+  const today = new Date();
+
+  const eventsByDay = new Map<number, typeof events>();
+  for (const ev of events) {
+    const d = new Date(ev.start);
+    if (Number.isFinite(d.getTime()) && d.getFullYear() === viewYear && d.getMonth() === viewMonth) {
+      const day = d.getDate();
+      const arr = eventsByDay.get(day) ?? [];
+      arr.push(ev);
+      eventsByDay.set(day, arr);
+    }
+  }
+
+  const selectedEvents = selectedDay ? (eventsByDay.get(selectedDay) ?? []) : [];
+  const selectedLabel = selectedDay
+    ? new Date(viewYear, viewMonth, selectedDay).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : "";
+
+  const shiftMonth = (delta: number) => {
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+    setSelectedDay(null);
+  };
+
+  return (
+    <div className="rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[12.5px] font-extrabold text-[#F4F6F8]">{monthName}</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => shiftMonth(-1)}
+            aria-label="Previous month"
+            className="grid h-7 w-7 place-items-center rounded-md border border-[#A8B0B8]/20 text-[#D6DCE2] hover:border-[#F4F6F8]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => shiftMonth(1)}
+            aria-label="Next month"
+            className="grid h-7 w-7 place-items-center rounded-md border border-[#A8B0B8]/20 text-[#D6DCE2] hover:border-[#F4F6F8]"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center text-[10.5px] font-bold text-[#A8B0B8]">
+        {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
+          <div key={d} className="py-0.5">{d}</div>
+        ))}
+      </div>
+      <div className="mt-1 grid grid-cols-7 gap-1">
+        {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+          <div key={`blank-${i}`} />
+        ))}
+        {Array.from({ length: daysInMonth }).map((_, idx) => {
+          const day = idx + 1;
+          const hasEvents = eventsByDay.has(day);
+          const isToday =
+            today.getFullYear() === viewYear && today.getMonth() === viewMonth && today.getDate() === day;
+          const isSelected = selectedDay === day;
+          return (
+            <button
+              key={day}
+              type="button"
+              onClick={() => setSelectedDay(day)}
+              className={`relative flex h-8 flex-col items-center justify-center rounded-md text-[12px] font-bold transition ${
+                isSelected
+                  ? "bg-[#F4F6F8] text-[#0D0E11]"
+                  : isToday
+                  ? "border border-[#F4F6F8]/60 bg-[#1A1C20] text-[#F4F6F8]"
+                  : "text-[#D6DCE2] hover:bg-[#1A1C20]"
+              }`}
+            >
+              <span>{day}</span>
+              {hasEvents && (
+                <span
+                  className={`mt-0.5 h-1 w-1 rounded-full ${isSelected ? "bg-[#0D0E11]" : "bg-emerald-400"}`}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {selectedDay && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#A8B0B8]/15 pt-2 text-[12px]">
+          <div className="min-w-0 flex-1 text-[#D6DCE2]">
+            {selectedEvents.length > 0 ? (
+              <span className="font-semibold">
+                {selectedLabel}: {selectedEvents.map((e) => e.title).join(", ")}
+              </span>
+            ) : (
+              <span className="text-[#A8B0B8]">{selectedLabel} is open</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onAskDraft(`Schedule an event on ${selectedLabel}: `)}
+            className="inline-flex items-center gap-1 rounded-md border border-[#A8B0B8]/25 px-2 py-1 text-[11px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+          >
+            <CalendarPlus className="h-3 w-3" />
+            Add
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps) {
@@ -462,20 +604,23 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             {card.totalEvents} event{card.totalEvents === 1 ? "" : "s"} · {card.connected ? "Google Calendar" : "Annie Reminders"}
           </span>
         </div>
-        <div className="annie-scroll grid max-h-[300px] grid-cols-1 gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
-          {card.sections.map((sec) => (
-            <div key={sec.title} className="rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
-              <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">{sec.title}</div>
-              <ul className="mt-2 space-y-1.5 text-[12.5px] leading-snug text-[#D6DCE2]">
-                {sec.items.map((it, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F4F6F8]/70" />
-                    <span>{it}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 gap-3 p-4 lg:grid-cols-2">
+          <MonthlyCalendarWidget monthIso={card.monthIso} events={card.events ?? []} onAskDraft={onAskDraft} />
+          <div className="annie-scroll max-h-[320px] space-y-2.5 overflow-y-auto">
+            {card.sections.map((sec) => (
+              <div key={sec.title} className="rounded-lg border border-[#A8B0B8]/15 bg-[#0D0E11] p-3">
+                <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">{sec.title}</div>
+                <ul className="mt-2 space-y-1.5 text-[12.5px] leading-snug text-[#D6DCE2]">
+                  {sec.items.map((it, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F4F6F8]/70" />
+                      <span>{it}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
         {card.suggestedPrompts && card.suggestedPrompts.length > 0 && (
           <div className="flex flex-wrap gap-1.5 border-t border-[#A8B0B8]/15 bg-[#0D0E11]/60 px-4 py-2.5">
@@ -491,6 +636,34 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             ))}
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (card.type === "currency") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#A8B0B8]/25 bg-[#121419] p-4">
+        <div>
+          <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+            Live Exchange · {card.source} ({card.date})
+          </div>
+          <div className="mt-1 text-[20px] font-extrabold tracking-tight text-[#F4F6F8]">
+            {card.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} {card.from}{" "}
+            <span className="text-[#A8B0B8]">=</span>{" "}
+            {card.converted.toLocaleString("en-US", { maximumFractionDigits: 2 })} {card.to}
+          </div>
+          <div className="mt-0.5 font-mono text-[11.5px] text-[#A8B0B8]">
+            1 {card.from} = {card.rate.toFixed(4)} {card.to}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onSendPrompt(`Convert ${card.amount} ${card.to} to ${card.from}`)}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+        >
+          <ArrowLeftRight className="h-3.5 w-3.5" />
+          Flip
+        </button>
       </div>
     );
   }

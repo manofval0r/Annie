@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ChannelSchema = z.enum(["web", "telegram", "whatsapp", "mock", "bluebubbles"]);
+export const ChannelSchema = z.enum(["web", "telegram", "whatsapp", "mock", "bluebubbles", "discord"]);
 export type Channel = z.infer<typeof ChannelSchema>;
 
 export const IntentSchema = z.enum([
@@ -22,6 +22,7 @@ export const IntentSchema = z.enum([
   "watch_url",
   "web_search",
   "plan_schedule",
+  "currency_convert",
   "remember_note",
   "recall_memory",
   "link_channel",
