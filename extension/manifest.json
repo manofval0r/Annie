@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Annie Session Bridge",
+  "version": "1.0.0",
+  "description": "One-click encrypted session sync from your real Chrome tab to Annie (Web, Telegram, and Discord).",
+  "permissions": ["activeTab", "cookies", "storage"],
+  "host_permissions": ["https://*/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Annie Session Bridge"
+  }
+}

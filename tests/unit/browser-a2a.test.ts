@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseIntentDeterministic } from "../../src/llm/provider.js";
 import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2ANegotiation } from "../../src/tools/a2a.js";
-import { parseCookieInput, validateBrowseUrl } from "../../src/tools/browser.js";
+import { isBlockedSessionDomain, parseCookieInput, validateBrowseUrl } from "../../src/tools/browser.js";
 import { parseDuckDuckGoHtml } from "../../src/tools/web-search.js";
 import { parseCurrencyQuery } from "../../src/tools/currency.js";
 import { normalizeDiscordInteraction } from "../../src/channels/discord.js";
@@ -82,6 +83,21 @@ describe("Headless Browser SSRF & Intent Routing", () => {
     const fromJson = parseCookieInput('[{"name":"auth","value":"tok999","domain":".glassdoor.com"}]', "glassdoor.com");
     expect(fromJson).toHaveLength(1);
     expect(fromJson[0]).toMatchObject({ name: "auth", value: "tok999", domain: ".glassdoor.com" });
+  });
+
+  it("blocks master identity providers & payment portals and validates MV3 manifest", () => {
+    expect(isBlockedSessionDomain("accounts.google.com")).toBe(true);
+    expect(isBlockedSessionDomain("paypal.com")).toBe(true);
+    expect(isBlockedSessionDomain("checkout.stripe.com")).toBe(true);
+    expect(isBlockedSessionDomain("glassdoor.com")).toBe(false);
+    expect(isBlockedSessionDomain("mobbin.com")).toBe(false);
+
+    const manifest = JSON.parse(readFileSync("extension/manifest.json", "utf8")) as {
+      manifest_version: number;
+      permissions: string[];
+    };
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.permissions).toEqual(expect.arrayContaining(["activeTab", "cookies", "storage"]));
   });
 });
 
