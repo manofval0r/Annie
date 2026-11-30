@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseIntentDeterministic } from "../../src/llm/provider.js";
 import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2ANegotiation } from "../../src/tools/a2a.js";
-import { validateBrowseUrl } from "../../src/tools/browser.js";
+import { parseCookieInput, validateBrowseUrl } from "../../src/tools/browser.js";
 import { parseDuckDuckGoHtml } from "../../src/tools/web-search.js";
 import { parseCurrencyQuery } from "../../src/tools/currency.js";
 import { normalizeDiscordInteraction } from "../../src/channels/discord.js";
@@ -65,12 +65,23 @@ describe("Headless Browser SSRF & Intent Routing", () => {
   });
 
   it("parses DuckDuckGo HTML search results cleanly", () => {
-    const html = `<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fmobbin.com%2Fpricing">Mobbin Pricing &amp; Deals</a><a class="result__snippet">Save 40% on annual design library plans.</a>`;
+    const html = `<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fmobbin.com%2Fpricing">Mobbin Pricing &amp; Deals</a><a class="result__snippet">I&#x27;m saving 40% on annual design library plans.</a>`;
     const items = parseDuckDuckGoHtml(html, 5);
     expect(items.length).toBe(1);
     expect(items[0].url).toBe("https://mobbin.com/pricing");
     expect(items[0].domain).toBe("mobbin.com");
     expect(items[0].title).toBe("Mobbin Pricing & Deals");
+    expect(items[0].snippet).toContain("I'm saving 40%");
+  });
+
+  it("parses both cookie header strings and Cookie-Editor JSON arrays", () => {
+    const fromHeader = parseCookieInput("sid=abc123; theme=dark", "glassdoor.com");
+    expect(fromHeader).toHaveLength(2);
+    expect(fromHeader[0]).toMatchObject({ name: "sid", value: "abc123", domain: "glassdoor.com" });
+
+    const fromJson = parseCookieInput('[{"name":"auth","value":"tok999","domain":".glassdoor.com"}]', "glassdoor.com");
+    expect(fromJson).toHaveLength(1);
+    expect(fromJson[0]).toMatchObject({ name: "auth", value: "tok999", domain: ".glassdoor.com" });
   });
 });
 
