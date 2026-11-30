@@ -116,6 +116,7 @@ function syncEnv(env: WorkerEnv): void {
 
 function decodeHtmlEntities(input: string): string {
   return input
+    .replace(/[\u200B-\u200F\u034F\uFEFF\u00AD]+/g, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -126,6 +127,95 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function buildSuggestedFollowUps(intent: string, card: any, userText: string): string[] {
+  if (intent === "gmail_check" || card?.type === "emails") {
+    const first = card?.items?.[0];
+    const topSubject = first?.subject ? String(first.subject).slice(0, 42) : "my latest email";
+    return [
+      `Read the full email about ${topSubject}`,
+      "Remind me to follow up on these tomorrow at 10am",
+      "Check my calendar for today",
+    ];
+  }
+  if (card?.type === "email_detail") {
+    return [
+      card.searchPrompt || `Search the web for ${String(card.subject || "").slice(0, 36)}`,
+      `Remind me about ${String(card.subject || "this email").slice(0, 32)} tomorrow at 10am`,
+      "Check my other unread emails",
+    ];
+  }
+  if (intent === "calendar_list" || card?.type === "calendar") {
+    return [
+      "Check events and plan my month",
+      "Remind me to prepare tomorrow at 9am",
+      "Brief me for today",
+    ];
+  }
+  if (intent === "plan_schedule" || card?.type === "plan") {
+    return [
+      "Block 2 hours of deep work tomorrow at 10am",
+      "Check my unread Gmail for upcoming deadlines",
+      "Book a table for 2 this Friday at 8pm",
+    ];
+  }
+  if (intent === "schedule_reminder") {
+    return [
+      "Any events on my calendar this week?",
+      "Check events and plan my month",
+      "Brief me for today",
+    ];
+  }
+  if (intent === "browse_web" || card?.type === "browser") {
+    return [
+      card?.url ? `Watch ${card.url} for changes` : "Watch this page for changes",
+      "Search the web for reviews and pricing",
+      "Remind me to revisit this tomorrow at 10am",
+    ];
+  }
+  if (intent === "book_venue" || card?.type === "a2a") {
+    return [
+      card?.approvalId ? `YES ${card.approvalId}` : "Check my calendar for tonight",
+      "Book a table for 2 tonight",
+      "Check available seats for Dune tonight",
+    ];
+  }
+  if (intent === "currency_convert" || card?.type === "currency") {
+    return [
+      card?.from && card?.to ? `Convert ${card.amount || 100} ${card.to} to ${card.from}` : "Convert $100 to EUR",
+      "Convert 500 GBP to USD",
+      "Brief me for today",
+    ];
+  }
+  if (intent === "web_search" || card?.type === "search") {
+    const firstUrl = card?.results?.[0]?.url;
+    return [
+      firstUrl ? `Browse ${firstUrl}` : "Tell me more about this",
+      "Explain that in simple terms",
+      "Remind me to check this tomorrow at 10am",
+    ];
+  }
+  if (intent === "daily_briefing" || card?.type === "briefing") {
+    return [
+      "Check events and plan my month",
+      "Check my unread emails for jobs or bills",
+      "Any interesting tech news?",
+    ];
+  }
+  if (intent === "rss_check") {
+    return [
+      "Get me tech news",
+      "Check world headlines",
+      "Brief me for today",
+    ];
+  }
+  const shortTopic = userText.replace(/[?!.]+$/, "").slice(0, 32);
+  return [
+    "Brief me for today",
+    "Check my unread emails",
+    shortTopic.length > 6 ? `Search the web for ${shortTopic}` : "Check events and plan my month",
+  ];
 }
 
 function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
@@ -519,10 +609,16 @@ async function runD1Pipeline(
     intent: string;
     reply: string;
     suspicions: string[];
+    followUps: string[];
     buttons?: Array<{ label: string; action: string; url?: string }>;
     [k: string]: unknown;
   }> => {
     const doneAt = new Date().toISOString();
+    const uiCard = extra.uiCard ?? extra.card ?? undefined;
+    const followUps = Array.isArray(extra.followUps)
+      ? (extra.followUps as string[]).slice(0, 3)
+      : buildSuggestedFollowUps(intent, uiCard, msg.text);
+
     await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
     await db
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
@@ -546,7 +642,7 @@ async function runD1Pipeline(
           msg.channel,
           runId,
           typeof extra.reminderId === "string" ? extra.reminderId : null,
-          extra.uiCard ? JSON.stringify(extra.uiCard) : null,
+          uiCard ? JSON.stringify(uiCard) : null,
           Array.isArray(extra.usedTools) ? JSON.stringify(extra.usedTools) : null,
           doneAt
         )
@@ -554,7 +650,7 @@ async function runD1Pipeline(
     } catch {
       // non-fatal
     }
-    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra };
+    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra, uiCard, card: uiCard, followUps };
   };
 
   if (!sanitised.clean && sanitised.suspicions.length > 0) {
@@ -1140,9 +1236,21 @@ async function runD1Pipeline(
       const prefix = rawQuery
         ? `Found **${items.length}** email${items.length === 1 ? "" : "s"} for **${filterLabel}**.`
         : `You have **${items.length} unread** email${items.length === 1 ? "" : "s"}.`;
-      const reply = latest
+      let reply = latest
         ? `${prefix} Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
         : prefix;
+
+      // When searching a specific topic/sender (e.g. jobs, Glassdoor, bills), synthesize across ALL matching emails
+      if (rawQuery && items.length > 0) {
+        const digest = items
+          .map((it, i) => `${i + 1}. From: ${it.from} | Subject: ${it.subject} | Date: ${it.date} | Preview: ${it.snippet}`)
+          .join("\n");
+        const synth = await generateQuickReply(
+          `The user asked: "${sanitised.clean}".\nHere are the ${items.length} matching Gmail emails:\n${digest}\n\nGive a crisp, complete overview covering ALL matching emails (group by sender/company if helpful, mention specific roles/offers/dates found, and finish every sentence cleanly).`,
+          conversationCtx
+        );
+        if (synth?.text) reply = synth.text;
+      }
 
       return finish(parsed.intent, "completed", reply, {
         usedTools: ["Gmail"],
@@ -1410,21 +1518,66 @@ async function runD1Pipeline(
     const query = String(parsed.params.query || sanitised.clean).trim();
     const checkGmailFirst = Boolean(parsed.params.checkGmailFirst);
 
-    // 1. If the user asked to go in-depth on an email / deal (e.g. "tell me more about the mobbin event deal"), read the full Gmail body first
+    // 1. If the user asked to go in-depth on an email / deal (e.g. "tell me more about the mobbin event deal" or "others from glassdoor"), search Gmail first
     if (checkGmailFirst) {
       const gmailToken = await getGoogleTokenD1(db, userId, "google_gmail");
       if (gmailToken && !gmailToken.startsWith("sandbox")) {
-        const searchTerms = query
-          .replace(/\b(the|a|an|my|email|mail|about|deal|event|newsletter|from|in|more|info|details?)\b/gi, " ")
+        const normalizedQuery = query
+          .replace(/\bglasshoor\b/gi, "glassdoor")
+          .replace(/\b(the|a|an|my|email|emails|mail|about|deal|event|newsletter|from|in|more|info|details?|anther|another|other|others|there|is|are|one|ones|alot|lot|of|them|actually|for|to|apply|check|can|you)\b/gi, " ")
+          .replace(/[^a-zA-Z0-9@._ -]/g, " ")
           .replace(/\s+/g, " ")
-          .trim() || query;
+          .trim();
+        const searchTerms = normalizedQuery || query;
+        const wantsMultiple = /\b(others?|all|alot|lot|many|emails|jobs|alerts|list|find)\b/i.test(sanitised.clean);
         const listRes = await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(searchTerms)}&maxResults=1`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(searchTerms)}&maxResults=${wantsMultiple ? 6 : 3}`,
           { headers: { Authorization: `Bearer ${gmailToken}` }, redirect: "manual" }
         ).catch(() => null);
         if (listRes?.ok) {
           const listData = (await listRes.json()) as { messages?: Array<{ id: string }> };
-          const msgId = listData.messages?.[0]?.id;
+          const msgIds = (listData.messages ?? []).map((m) => m.id).filter(Boolean);
+
+          // If multiple emails match and the user asked broadly ("others from glassdoor", "job emails"), synthesize ALL of them + show emails card
+          if (wantsMultiple && msgIds.length > 1) {
+            const items = (
+              await Promise.all(
+                msgIds.slice(0, 6).map(async (id) => {
+                  const mRes = await fetch(
+                    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
+                    { headers: { Authorization: `Bearer ${gmailToken}` }, redirect: "manual" }
+                  ).catch(() => null);
+                  if (!mRes?.ok) return null;
+                  const m = (await mRes.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
+                  const hdr = (name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value || "";
+                  const subject = decodeHtmlEntities(sanitiseExternalData(hdr("subject") || "(No subject)").clean).slice(0, 100);
+                  const from = decodeHtmlEntities(sanitiseExternalData(hdr("from")).clean).replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60) || "Unknown";
+                  const snippet = decodeHtmlEntities(sanitiseExternalData(m.snippet || "").clean).slice(0, 180);
+                  const date = hdr("date") ? formatHumanDate(hdr("date"), now, timeZone) : "";
+                  return { id, subject, from, snippet, date };
+                })
+              )
+            ).filter((x): x is { id: string; subject: string; from: string; snippet: string; date: string } => Boolean(x));
+
+            if (items.length > 0) {
+              const digest = items.map((it, i) => `${i + 1}. ${it.from} — "${it.subject}" (${it.date}): ${it.snippet}`).join("\n");
+              const synth = await generateQuickReply(
+                `The user asked: "${sanitised.clean}".\nHere are the ${items.length} matching Gmail emails:\n${digest}\n\nSummarize ALL ${items.length} matching emails clearly (list the specific roles, senders, and dates found, and finish every bullet completely).`,
+                conversationCtx
+              );
+              return finish(
+                parsed.intent,
+                "completed",
+                synth?.text || `Found **${items.length}** emails matching **${searchTerms}**.`,
+                {
+                  usedTools: ["Gmail Search", "Annie Brain"],
+                  uiCard: { type: "emails", label: searchTerms, unreadCount: items.length, items },
+                }
+              );
+            }
+          }
+
+          const msgId = msgIds[0];
           if (msgId) {
             const fullRes = await fetch(
               `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`,
