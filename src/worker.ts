@@ -910,6 +910,82 @@ async function runD1Pipeline(
     );
   }
 
+  if (parsed.intent === "delete_reminder") {
+    const rawQuery = String(parsed.params.query || "").trim();
+    const cleanedQuery = rawQuery
+      .replace(/^(?:please\s+)?(?:delete|remove|clear|cancel)\s+(?:all\s+)?(?:the\s+)?(?:my\s+)?(?:entries\s+for\s+|events?\s+for\s+|reminders?\s+for\s+|reminder\s+|event\s+)?/i, "")
+      .replace(/\s+(?:reminder|reminders|event|events|entries|entry|scheduled\s+(?:for|at)\s+\w+|for\s+tomorrow|tomorrow|today|please)\b/gi, "")
+      .replace(/[?!.]+$/, "")
+      .trim();
+    const needle = cleanedQuery.toLowerCase();
+
+    const { results: scheduled } = await db
+      .prepare("SELECT id, title, event_at FROM reminders WHERE user_id = ? AND status = 'scheduled' ORDER BY event_at ASC LIMIT 30")
+      .bind(userId)
+      .all<{ id: string; title: string; event_at: string }>();
+
+    const matches = scheduled.filter((r) => !needle || r.title.toLowerCase().includes(needle) || needle.includes(r.title.toLowerCase()));
+    let dbDeleted = 0;
+    for (const m of matches) {
+      await db.prepare("UPDATE reminders SET status = 'cancelled' WHERE id = ? AND user_id = ?").bind(m.id, userId).run();
+      dbDeleted++;
+    }
+
+    // Also delete matching events from Google Calendar if connected
+    let gcalDeleted = 0;
+    if (cleanedQuery) {
+      let gcalToken = await getGoogleTokenD1(db, userId, "google_calendar");
+      if (gcalToken && !gcalToken.startsWith("sandbox")) {
+        const searchUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events?q=${encodeURIComponent(cleanedQuery)}&singleEvents=true&maxResults=5`;
+        let listRes = await fetch(searchUrl, { headers: { Authorization: `Bearer ${gcalToken}` }, redirect: "manual" }).catch(() => null);
+        if (listRes?.status === 401) {
+          const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
+          if (refreshed) {
+            gcalToken = refreshed;
+            listRes = await fetch(searchUrl, { headers: { Authorization: `Bearer ${gcalToken}` }, redirect: "manual" }).catch(() => null);
+          }
+        }
+        if (listRes?.ok) {
+          const data = (await listRes.json()) as { items?: Array<{ id?: string; summary?: string }> };
+          for (const ev of data.items ?? []) {
+            if (!ev.id) continue;
+            const delRes = await fetch(
+              `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(ev.id)}`,
+              { method: "DELETE", headers: { Authorization: `Bearer ${gcalToken}` }, redirect: "manual" }
+            ).catch(() => null);
+            if (delRes && (delRes.ok || delRes.status === 204 || delRes.status === 410)) gcalDeleted++;
+          }
+        }
+      }
+    }
+
+    await d1AppendAudit(db, {
+      runId,
+      actor: "calendar",
+      type: "reminder_deleted",
+      summary: `Cancelled ${dbDeleted} local reminder(s) and ${gcalDeleted} Google Calendar event(s) matching "${cleanedQuery}"`,
+    });
+
+    if (dbDeleted === 0 && gcalDeleted === 0) {
+      return finish(
+        parsed.intent,
+        "completed",
+        `I couldn't find any scheduled reminders or calendar events matching **${cleanedQuery || "that"}** to delete.`,
+        { usedTools: ["Reminders", "Google Calendar"] }
+      );
+    }
+
+    const parts: string[] = [];
+    if (dbDeleted > 0) parts.push(`**${dbDeleted}** Annie reminder${dbDeleted === 1 ? "" : "s"}`);
+    if (gcalDeleted > 0) parts.push(`**${gcalDeleted}** Google Calendar event${gcalDeleted === 1 ? "" : "s"}`);
+    return finish(
+      parsed.intent,
+      "completed",
+      `Deleted ${parts.join(" and ")} matching **${cleanedQuery || "your request"}**.`,
+      { usedTools: gcalDeleted > 0 ? ["Reminders", "Google Calendar"] : ["Reminders"] }
+    );
+  }
+
   if (parsed.intent === "calendar_list") {
     const range = String(parsed.params.range || "today");
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));

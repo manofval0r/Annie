@@ -5,6 +5,7 @@ export type Channel = z.infer<typeof ChannelSchema>;
 
 export const IntentSchema = z.enum([
   "schedule_reminder",
+  "delete_reminder",
   "calendar_list",
   "plan_weekend",
   "triage_renewal",
