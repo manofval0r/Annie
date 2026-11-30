@@ -39,6 +39,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "api.frankfurter.app",
   "world.openfoodfacts.org",
   "en.wikipedia.org",
+  "hn.algolia.com",
   "html.duckduckgo.com",
   "api.duckduckgo.com",
   "ntfy.sh",
