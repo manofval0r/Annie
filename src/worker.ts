@@ -2,8 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
-import { normalizeDiscordInteraction, verifyDiscordSignature } from "./channels/discord.js";
-import { telegramAdapter } from "./channels/telegram.js";
+import { normalizeDiscordInteraction, pickStatusEmoji, verifyDiscordSignature } from "./channels/discord.js";
+import { setTelegramReaction, telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
@@ -1094,19 +1094,31 @@ async function runD1Pipeline(
       );
     }
 
+    const showCalendarCard =
+      merged.length >= 3 ||
+      range === "week" ||
+      range === "month" ||
+      /\b(?:view|card|show\s+my\s+calendar|list\s+all)\b/i.test(sanitised.clean);
+
     const reply =
       merged.length === 0
         ? `You have **no events** on your calendar for **${rangeLabel}**.`
-        : `**${rangeLabel}'s schedule (${merged.length}):**\n${merged.map((e) => `- **${e.title}** — ${e.timeLabel}${e.location ? ` (${e.location})` : ""}`).join("\n")}`;
+        : merged.length === 1 && !showCalendarCard
+          ? `For **${rangeLabel}**, you just have **${merged[0].title}** (${merged[0].timeLabel}${merged[0].location ? `, ${merged[0].location}` : ""}).`
+          : `**${rangeLabel}'s schedule (${merged.length}):**\n${merged.map((e) => `- **${e.title}** — ${e.timeLabel}${e.location ? ` (${e.location})` : ""}`).join("\n")}`;
 
     return finish(parsed.intent, "completed", reply, {
       usedTools,
-      uiCard: {
-        type: "calendar",
-        rangeLabel,
-        connected: gcalData.connected,
-        events: merged,
-      },
+      ...(showCalendarCard
+        ? {
+            uiCard: {
+              type: "calendar",
+              rangeLabel,
+              connected: gcalData.connected,
+              events: merged,
+            },
+          }
+        : {}),
     });
   }
 
@@ -1206,6 +1218,73 @@ async function runD1Pipeline(
         `Confirmed via A2A! **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Confirmation code: \`${confCode}\`.`,
         { usedTools: ["A2A Booking", "Policy Approval"] }
       );
+    }
+
+    // If this approval corresponds to a pending Gmail reply draft, send it via Gmail API
+    if (apr.action === "send_gmail_reply") {
+      const draftRow = await db
+        .prepare("SELECT content FROM memories WHERE user_id = ? AND category = ? ORDER BY id DESC LIMIT 1")
+        .bind(userId, `pending_email:${apr.id}`)
+        .first<{ content: string }>()
+        .catch(() => null);
+      if (draftRow?.content) {
+        try {
+          const draft = JSON.parse(draftRow.content) as { to: string; subject: string; body: string; threadId?: string };
+          let gToken = await getGoogleTokenD1(db, userId, "google_gmail");
+          if (gToken && !gToken.startsWith("sandbox")) {
+            const rawMime = `To: ${draft.to}\r\nSubject: ${draft.subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${draft.body}`;
+            const rawB64 = Buffer.from(rawMime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+            const sendBody: Record<string, string> = { raw: rawB64 };
+            if (draft.threadId) sendBody.threadId = draft.threadId;
+            let sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${gToken}`, "Content-Type": "application/json" },
+              body: JSON.stringify(sendBody),
+              redirect: "manual",
+            });
+            if (sendRes.status === 401) {
+              const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail");
+              if (refreshed) {
+                gToken = refreshed;
+                sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+                  method: "POST",
+                  headers: { Authorization: `Bearer ${gToken}`, "Content-Type": "application/json" },
+                  body: JSON.stringify(sendBody),
+                  redirect: "manual",
+                });
+              }
+            }
+            if (sendRes.status === 403) {
+              return finish(
+                parsed.intent,
+                "completed",
+                "Your Google connection currently has read-only Gmail access. Reconnect Google once below to grant **Gmail Send & Label** permission.",
+                {
+                  usedTools: ["Gmail"],
+                  uiCard: makeGoogleConnectCard("Reconnect Google once to enable sending email replies and editing Gmail labels."),
+                }
+              );
+            }
+            if (!sendRes.ok) {
+              return finish(parsed.intent, "completed", `Gmail send returned HTTP ${sendRes.status}.`, { usedTools: ["Gmail"] });
+            }
+            await d1AppendAudit(db, {
+              runId,
+              actor: "gmail",
+              type: "email_sent",
+              summary: `Sent Gmail reply to ${draft.to} (${draft.subject})`,
+            });
+            return finish(
+              parsed.intent,
+              "completed",
+              `Email sent via **Gmail** to **${draft.to}** — *${draft.subject}*.`,
+              { usedTools: ["Gmail Send", "Policy Approval"] }
+            );
+          }
+        } catch {
+          // fall through to generic approval message
+        }
+      }
     }
 
     return finish(parsed.intent, "completed", `Approved and executed '${apr.action}' for run ${apr.run_id} (single-use token consumed).`);
@@ -1381,13 +1460,175 @@ async function runD1Pipeline(
 
       return finish(parsed.intent, "completed", reply, {
         usedTools: ["Gmail"],
-        uiCard: { type: "emails", label: filterLabel, unreadCount: items.length, items },
+        ...(items.length >= 2 ? { uiCard: { type: "emails", label: filterLabel, unreadCount: items.length, items } } : {}),
       });
     }
     return finish(parsed.intent, "completed", "I couldn't refresh your Gmail session. Tap below to reconnect Google.", {
       usedTools: ["Gmail"],
       uiCard: makeGoogleConnectCard("Your Google token expired. Reconnect once to restore Gmail and Calendar access."),
     });
+  }
+
+  if (parsed.intent === "gmail_action") {
+    let token = await getGoogleTokenD1(db, userId, "google_gmail");
+    if (!token) {
+      const unlinked = buildUnlinkedGoogleResponse(
+        msg.channel,
+        userId,
+        "Gmail",
+        "Connect Google to draft replies, send emails (with your approval), and organize Gmail labels."
+      );
+      return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
+    }
+    const action = String(parsed.params.action || "reply");
+    const promptText = String(parsed.params.prompt || sanitised.clean);
+    const searchQuery =
+      promptText
+        .replace(
+          /\b(?:reply|respond|draft|send|star|archive|mark|label|email|mail|the|to|a|an|my|as|read|important|saying|that|with|please|can|you)\b/gi,
+          " "
+        )
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60) || "in:inbox";
+
+    const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(searchQuery)}&maxResults=1`;
+    let listRes = await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }).catch(() => null);
+    if (listRes?.status === 401) {
+      const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail");
+      if (refreshed) {
+        token = refreshed;
+        listRes = await fetch(listUrl, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }).catch(() => null);
+      }
+    }
+    const listData = listRes?.ok ? ((await listRes.json()) as { messages?: Array<{ id?: string; threadId?: string }> }) : null;
+    const targetMsgId = listData?.messages?.[0]?.id;
+
+    // 1. Reversible label / archive / star / mark-read actions
+    if (action !== "reply") {
+      if (!targetMsgId) {
+        return finish(parsed.intent, "completed", `I couldn't find an email matching **${searchQuery}** to update.`, {
+          usedTools: ["Gmail"],
+        });
+      }
+      const addLabelIds: string[] = [];
+      const removeLabelIds: string[] = [];
+      let actionDesc = "updated";
+      if (action === "star") {
+        addLabelIds.push("STARRED");
+        actionDesc = "starred";
+      } else if (action === "important") {
+        addLabelIds.push("IMPORTANT");
+        actionDesc = "labeled as **Important**";
+      } else if (action === "archive") {
+        removeLabelIds.push("INBOX");
+        actionDesc = "archived";
+      } else if (action === "mark_read") {
+        removeLabelIds.push("UNREAD");
+        actionDesc = "marked as **read**";
+      }
+
+      const modRes = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(targetMsgId)}/modify`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ addLabelIds, removeLabelIds }),
+        redirect: "manual",
+      }).catch(() => null);
+
+      if (modRes?.status === 403) {
+        return finish(
+          parsed.intent,
+          "completed",
+          "Your current Google token is read-only. Reconnect Google once below to grant **Gmail Label & Send** permissions.",
+          {
+            usedTools: ["Gmail"],
+            uiCard: makeGoogleConnectCard("Reconnect Google once to edit Gmail labels, archive, and send replies."),
+          }
+        );
+      }
+      if (!modRes?.ok) {
+        return finish(parsed.intent, "completed", `Couldn't update that email's labels (HTTP ${modRes?.status ?? "network error"}).`, {
+          usedTools: ["Gmail"],
+        });
+      }
+      await d1AppendAudit(db, {
+        runId,
+        actor: "gmail",
+        type: "labels_modified",
+        summary: `Modified Gmail message ${targetMsgId}: +[${addLabelIds.join(",")}] -[${removeLabelIds.join(",")}]`,
+      });
+      return finish(parsed.intent, "completed", `Done — ${actionDesc} the matching email (**${searchQuery}**).`, {
+        usedTools: ["Gmail Labels"],
+      });
+    }
+
+    // 2. Draft & Policy-Gated Email Reply
+    let toEmail = promptText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] || "";
+    let subject = "Re: Follow-up";
+    let threadId: string | undefined;
+    let contextSnippet = "";
+
+    if (targetMsgId) {
+      const metaRes = await fetch(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(targetMsgId)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Reply-To`,
+        { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }
+      ).catch(() => null);
+      if (metaRes?.ok) {
+        const m = (await metaRes.json()) as {
+          threadId?: string;
+          snippet?: string;
+          payload?: { headers?: Array<{ name: string; value: string }> };
+        };
+        threadId = m.threadId;
+        contextSnippet = decodeHtmlEntities(sanitiseExternalData(m.snippet || "").clean);
+        const hdr = (n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value || "";
+        const replyAddr = (hdr("reply-to") || hdr("from")).match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0];
+        if (!toEmail && replyAddr) toEmail = replyAddr;
+        const origSub = decodeHtmlEntities(hdr("subject"));
+        if (origSub) subject = /^re:/i.test(origSub) ? origSub : `Re: ${origSub}`;
+      }
+    }
+
+    if (!toEmail) {
+      return finish(
+        parsed.intent,
+        "completed",
+        'Tell me which email or address to reply to — e.g. *"Draft a reply to alex@example.com saying I can make Tuesday at 3pm"*.',
+        { usedTools: ["Gmail"] }
+      );
+    }
+
+    const drafted = await generateQuickReply(
+      `Draft a short, natural, human email reply body ONLY (no subject line, no markdown bold, under 90 words) based on the user's request: "${sanitised.clean}".\nRecipient: ${toEmail}\nSubject: ${subject}\nOriginal email preview: ${contextSnippet}`,
+      conversationCtx
+    );
+    const bodyText = (drafted?.text || "Hi,\n\nThanks for reaching out — I'll follow up shortly.\n\nBest,").trim();
+
+    const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+    await db
+      .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, 'send_gmail_reply', 0, 0, ?)")
+      .bind(approvalId, runId, userId, now.toISOString())
+      .run();
+    await db
+      .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, ?, ?, ?)")
+      .bind(userId, `pending_email:${approvalId}`, JSON.stringify({ to: toEmail, subject, body: bodyText, threadId }), now.toISOString())
+      .run();
+
+    return finish(
+      parsed.intent,
+      "awaiting_approval",
+      `Drafted a reply to **${toEmail}** (*${subject}*). Review below and reply \`YES ${approvalId}\` (or tap **Approve & Send**) to send it.`,
+      {
+        usedTools: ["Gmail Draft", "Policy Guard"],
+        uiCard: {
+          type: "email_draft",
+          approvalId,
+          to: toEmail,
+          subject,
+          body: bodyText,
+        },
+      }
+    );
   }
 
   if (parsed.intent === "pro_analytics") {
@@ -2535,7 +2776,7 @@ app.get("/auth/google", async (c) => {
     response_type: "code",
     access_type: "offline",
     prompt: "consent",
-    scope: "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
+    scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
     state,
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -2697,7 +2938,11 @@ app.post("/webhooks/telegram", async (c) => {
   } catch {
     return c.json({ ok: true, ignored: true });
   }
+  // Immediately react with 👀 so the user knows Annie saw the message and is working
+  await setTelegramReaction(msg.senderId, msg.messageId, "👀");
   const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
+  const doneEmoji = pickStatusEmoji(result.intent, result.status);
+  await setTelegramReaction(msg.senderId, msg.messageId, doneEmoji);
   await telegramAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined).catch(() => {});
   return c.json(result);
 });
@@ -2760,7 +3005,8 @@ app.post("/webhooks/discord", async (c) => {
   if (!msg) return c.json({ type: 4, data: { content: "Try `/annie` with a prompt — e.g., `Brief me for today` or `Convert $100 to NGN`." } });
 
   const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
-  const content = String(result.reply || "Done.").slice(0, 1950);
+  const emoji = pickStatusEmoji(result.intent, result.status);
+  const content = `${emoji} ${String(result.reply || "Done.")}`.slice(0, 1950);
   return c.json({ type: 4, data: { content } });
 });
 

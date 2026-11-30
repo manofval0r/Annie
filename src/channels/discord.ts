@@ -58,3 +58,10 @@ export function normalizeDiscordInteraction(rawPayload: any): NormalizedMessage 
     timestamp: new Date().toISOString(),
   };
 }
+
+export function pickStatusEmoji(intent: string, status: string): string {
+  if (status === "awaiting_approval") return "🤔";
+  if (intent === "quarantined") return "🛡️";
+  if (intent === "schedule_reminder" || intent === "book_venue") return "🎉";
+  return "👍";
+}

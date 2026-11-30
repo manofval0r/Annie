@@ -34,6 +34,33 @@ function stripMarkdownPlain(md: string): string {
     .replace(/`([^`]+)`/g, "$1");
 }
 
+/**
+ * Sets an emoji reaction on a Telegram message (e.g. 👀 while working, 👍 when done).
+ * Best-effort: never throws if Telegram rejects a reaction in a chat.
+ */
+export async function setTelegramReaction(chatId: string, messageId: number | string, emoji: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const numId = typeof messageId === "number" ? messageId : Number(String(messageId).replace(/^tg-/, ""));
+  if (!token || !TELEGRAM_BOT_TOKEN_RE.test(token) || !Number.isFinite(numId) || numId <= 0) return;
+  const url = `https://api.telegram.org/bot${token}/setMessageReaction`;
+  if (!isUrlAllowed(url).allowed) return;
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: numId,
+        reaction: [{ type: "emoji", emoji }],
+      }),
+      signal: AbortSignal.timeout(4_000),
+      redirect: "manual",
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
 export const telegramAdapter: ChannelAdapter = {
   channel: "telegram",
 

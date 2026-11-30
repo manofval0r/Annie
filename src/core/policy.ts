@@ -10,6 +10,7 @@ export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "pro_analytics",
   "github_check",
   "gmail_check",
+  "gmail_action",
   "lookup_info",
   "grocery_check",
   "nearby_places",

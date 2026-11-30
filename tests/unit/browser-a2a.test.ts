@@ -5,7 +5,7 @@ import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2A
 import { isBlockedSessionDomain, parseCookieInput, validateBrowseUrl } from "../../src/tools/browser.js";
 import { parseDuckDuckGoHtml } from "../../src/tools/web-search.js";
 import { parseCurrencyQuery } from "../../src/tools/currency.js";
-import { normalizeDiscordInteraction } from "../../src/channels/discord.js";
+import { normalizeDiscordInteraction, pickStatusEmoji } from "../../src/channels/discord.js";
 
 describe("Headless Browser SSRF & Intent Routing", () => {
   it("blocks non-HTTPS and private/local hosts", () => {
@@ -55,6 +55,19 @@ describe("Headless Browser SSRF & Intent Routing", () => {
     const stopCron = parseIntentDeterministic("cancel cron, dont watch it");
     expect(stopCron.intent).toBe("watch_url");
     expect(stopCron.params.action).toBe("stop");
+
+    const draftReply = parseIntentDeterministic("Draft a reply to alex@example.com saying thanks");
+    expect(draftReply.intent).toBe("gmail_action");
+    expect(draftReply.params.action).toBe("reply");
+
+    const starMail = parseIntentDeterministic("Star the email from Glassdoor");
+    expect(starMail.intent).toBe("gmail_action");
+    expect(starMail.params.action).toBe("star");
+
+    expect(pickStatusEmoji("schedule_reminder", "completed")).toBe("🎉");
+    expect(pickStatusEmoji("gmail_action", "awaiting_approval")).toBe("🤔");
+    expect(pickStatusEmoji("quarantined", "quarantined")).toBe("🛡️");
+    expect(pickStatusEmoji("help", "completed")).toBe("👍");
   });
 
   it("parses currency queries and Discord slash interactions", () => {
