@@ -208,8 +208,13 @@ export function handleCinemaA2ARpc(
     return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported A2A method: ${body?.method}` } };
   }
   const text = sanitiseExternalData(extractTextFromA2AParams(body?.params)).clean;
-  const countMatch = text.match(/\b(\d)\s*(?:tickets?|seats?)\b/i) ?? text.match(/\bfor\s+(\d)\b/i);
-  const count = Math.min(4, Math.max(1, Number(countMatch?.[1] ?? 2)));
+  const countMatch =
+    text.match(/\b(\d)\s*(?:tickets?|seats?)\b/i) ??
+    text.match(/\b(one|two|three|four)\s*(?:tickets?|seats?)\b/i) ??
+    text.match(/\bfor\s+(\d)\b/i);
+  const wordMap: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+  const rawCount = countMatch?.[1]?.toLowerCase();
+  const count = Math.min(4, Math.max(1, rawCount ? (wordMap[rawCount] ?? Number(rawCount)) : 2));
 
   // Baseline realistic theater occupancy + any D1 booked seats
   const taken = new Set<string>(["E3", "E4", "E5", "F3", "F6", "G2", "G7", ...takenSeatIds]);
@@ -347,7 +352,7 @@ export async function runA2ANegotiation(options: {
     const card = buildCinemaAgentCard(options.origin);
     const agentUrl = card.supportedInterfaces[0].url;
     const movieMatch = options.prompt.match(
-      /(?:for|watch|see)\s+["']?([A-Za-z0-9:'-]+(?:\s+[A-Za-z0-9:'-]+){0,3}?)["']?(?=\s+(?:at|tonight|tomorrow|on|and|hold|book|tickets?|seats?)\b|$)/i
+      /(?:for|to|watch|see)\s+["']?([A-Za-z0-9:'-]+(?:\s+[A-Za-z0-9:'-]+){0,3}?)["']?(?=\s+(?:at|tonight|tomorrow|on|and|hold|book|tickets?|seats?|what|near|theat)\b|$)/i
     );
     const movieName = movieMatch?.[1]?.trim() || "Tonight's Feature";
 

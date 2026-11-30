@@ -138,9 +138,9 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 4e. Agent-to-Agent (A2A) Venue Booking, Cinema Seats & External Agent Delegation
+  // 4e. Agent-to-Agent (A2A) Venue Booking, Cinema Seats/Tickets & External Agent Delegation
   if (
-    /\b(book\s+(?:a\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
+    /\b(book\s+(?:a\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|prices?\s+of\s+(?:\w+\s+)?tickets?|tickets?\s+(?:to|for)\b|what\s+theat(?:re|er)\s+near\s+me|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
       lower
     )
   ) {
@@ -539,8 +539,8 @@ export function enrichIntentParams(
     const rawEventAt = typeof params.eventAt === "string" ? params.eventAt : "";
     const llmMs = Date.parse(rawEventAt);
 
-    // Detect if the user is correcting/updating the previous reminder ("change the name to ...", "not tomorrow, december 6th")
-    const isUpdate = /\b(?:change\s+(?:the\s+)?(?:name|title|date|time)|rename|actually|not\s+(?:today|tomorrow)|move\s+it|update\s+(?:that|it|the\s+event))\b/i.test(
+    // Detect if the user is correcting/updating the previous reminder ("change the name/label to ...", "not tomorrow, december 6th")
+    const isUpdate = /\b(?:change\s+(?:the\s+)?(?:name|title|label|date|time)|rename|actually|not\s+(?:today|tomorrow)|move\s+it|update\s+(?:that|it|the\s+event))\b/i.test(
       rawText
     );
     if (isUpdate) params.isUpdate = true;
@@ -556,12 +556,17 @@ export function enrichIntentParams(
       params.eventAt = new Date(now.getTime() + 24 * 3600_000).toISOString();
     }
 
-    const renameMatch = rawText.match(/(?:change\s+(?:the\s+)?(?:name|title)\s+to|rename(?:\s+it)?\s+to)\s+(.+)/i);
+    const renameMatch = rawText.match(/(?:change\s+(?:the\s+)?(?:name|title|label)\??\s+to|rename(?:\s+it)?\s+to)\s+(.+)/i);
     if (renameMatch) {
       params.title = renameMatch[1].replace(/[?!.]+$/, "").trim();
       params.hasExplicitTitle = true;
-    } else if (!params.title || typeof params.title !== "string") {
-      params.title = rawText.replace(/^remind\s+me\s+to\s+/i, "").trim() || "Scheduled Reminder";
+    } else if (!params.title || typeof params.title !== "string" || /\b(?:can\s+you\s+add|to\s+the\s+calendar|and\s+remind\s+me)\b/i.test(params.title)) {
+      const cleaned = rawText
+        .replace(/^(?:please\s+)?(?:can\s+you\s+)?(?:add|schedule|set|create|remind\s+me\s+(?:to|about)?)\s+/i, "")
+        .replace(/\b(?:to\s+(?:my|the)\s+calendar|and\s+remind\s+me|on\s+(?:my|the)\s+calendar|my\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|today|tomorrow|tonight)\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      params.title = cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : "Scheduled Reminder";
     }
     return { ...intent, params };
   }
@@ -673,6 +678,10 @@ export function enrichIntentParams(
   }
 
   if (intent.intent === "web_search") {
+    // Route movie/theater ticket price & seat availability asks to A2A Cinema Box-Office instead of dead-end search
+    if (/\b(?:tickets?|seats?|showtimes?)\b/i.test(rawText) && /\b(?:theat(?:re|er)|cinema|movie|film|imax|prices?)\b/i.test(rawText)) {
+      return { intent: "book_venue", confidence: 0.94, params: { prompt: rawText }, meta: intent.meta };
+    }
     // Guard: if the user asked a pure follow-up ("so what is it about?"), route to conversational help instead of repeating Gmail bullets
     if (/^(?:so\s+)?(?:what(?:'s|\s+is)\s+(?:it|that|this)\s+about|what\s+does\s+(?:it|that|this)\s+mean|explain\s+(?:it|that|this))\??$/i.test(rawText.trim())) {
       return { intent: "help", confidence: 0.95, params: { originalText: rawText }, meta: intent.meta };
