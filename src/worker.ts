@@ -2036,10 +2036,15 @@ async function runD1Pipeline(
     });
 
     if (searchRes.results.length === 0 && !searchRes.abstract) {
+      const helpful = await generateQuickReply(
+        `The user asked: "${sanitised.clean}". Live open web search returned 0 exact hits for "${query}". Answer helpfully using conversation context — explain clearly what you know, suggest concrete official sites/URLs they can ask you to browse with Headless Chromium (e.g. Fandango, AMC, or the official site), and do NOT say a robotic error.`,
+        conversationCtx
+      );
       return finish(
         parsed.intent,
         "completed",
-        `I couldn't find live web results for **"${query}"** right now. Try rephrasing or give me a direct URL to browse with headless Chromium.`,
+        helpful?.text ||
+          `I couldn't find live web results for **"${query}"** right now. Give me a specific URL (like \`https://www.fandango.com\`) and I'll open it in headless Chromium for you.`,
         { usedTools: ["Open Web Search"] }
       );
     }
