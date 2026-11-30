@@ -356,6 +356,9 @@ export default function App() {
   const [integFilter, setIntegFilter] = useState<IntegrationFilter>("all");
   const [expandedInteg, setExpandedInteg] = useState<string | null>(null);
   const [pulseInteg, setPulseInteg] = useState<string | null>(null);
+  const [watchers, setWatchers] = useState<
+    Array<{ id: string; url: string; label: string; status: string; lastHash?: string; changeCount?: number; lastCheckedAt?: string }>
+  >([]);
 
   // Monitor interactive state
   const [monitorFilter, setMonitorFilter] = useState<MonitorFilter>("all");
@@ -621,6 +624,21 @@ export default function App() {
       // ignore
     }
   };
+
+  const refreshWatchers = async () => {
+    try {
+      const res = await fetch("/api/watchers");
+      if (!res.ok) return;
+      const data = (await res.json()) as { watchers?: typeof watchers };
+      setWatchers(data.watchers ?? []);
+    } catch {
+      // non-fatal
+    }
+  };
+
+  useEffect(() => {
+    if (tab === "monitor") void refreshWatchers();
+  }, [tab]);
 
   const handlePairPhone = async () => {
     try {
@@ -1858,7 +1876,10 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void refreshEvents()}
+                      onClick={() => {
+                        void refreshEvents();
+                        void refreshWatchers();
+                      }}
                       aria-label="Refresh activity"
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                     >
@@ -1875,6 +1896,51 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* Background Watchers (5-Min Cloudflare Cron) */}
+                {watchers.length > 0 && (
+                  <div className="mb-5 space-y-2">
+                    <div className="text-[12px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">
+                      Background Watchers (5m Cron)
+                    </div>
+                    {watchers.map((w) => (
+                      <SpotlightCard key={w.id} className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{w.label || w.url}</div>
+                          <div className="truncate font-mono text-[11px] text-[#A8B0B8]">
+                            {w.id} · {w.status} · hash {w.lastHash || "pending"} · {w.changeCount ?? 0} change(s)
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {w.status === "active" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await fetch(`/api/watchers/${encodeURIComponent(w.id)}/check`, { method: "POST" });
+                                  await refreshWatchers();
+                                }}
+                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+                              >
+                                Check Now
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
+                                  await refreshWatchers();
+                                }}
+                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                              >
+                                Stop
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </SpotlightCard>
+                    ))}
+                  </div>
+                )}
 
                 {/* Minimal Telemetry Ribbon */}
                 <div className="mb-5 grid grid-cols-3 gap-3">

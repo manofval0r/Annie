@@ -108,7 +108,7 @@ describe("Hash-Chain Audit, Kill Switch, IDOR & Parser Security", () => {
 
   it("does not hijack Life Admin phrases like 'Stop the subscription renewal' as cancel_run", () => {
     expect(parseIntentDeterministic("Stop the subscription renewal").intent).toBe("triage_renewal");
-    expect(parseIntentDeterministic("Cancel my gym appointment").intent).toBe("schedule_reminder");
+    expect(parseIntentDeterministic("Cancel my gym appointment").intent).toBe("delete_reminder");
     expect(parseIntentDeterministic("cancel run r-12ab34").intent).toBe("cancel_run");
   });
 });
