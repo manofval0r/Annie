@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
+export interface BrowserCookieInput {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+}
+
 export interface BrowseResult {
   url: string;
   domain: string;
@@ -13,6 +20,45 @@ export interface BrowseResult {
   contentHash: string;
   suspicions: string[];
   latencyMs: number;
+  requiresAuth?: boolean;
+  usedSavedSession?: boolean;
+}
+
+export function parseCookieInput(raw: string, domain: string): BrowserCookieInput[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  // Support Cookie-Editor JSON export array
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Array<Record<string, unknown>>;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((c) => typeof c?.name === "string" && typeof c?.value === "string")
+          .slice(0, 40)
+          .map((c) => ({
+            name: String(c.name).trim(),
+            value: String(c.value).trim(),
+            domain: typeof c.domain === "string" ? c.domain : domain,
+            path: typeof c.path === "string" ? c.path : "/",
+          }));
+      }
+    } catch {
+      // fall through to semicolon cookie header parsing
+    }
+  }
+  // Support standard "name=value; name2=value2" cookie header string
+  return trimmed
+    .split(/;\s*/)
+    .map((pair) => {
+      const idx = pair.indexOf("=");
+      if (idx <= 0) return null;
+      const name = pair.slice(0, idx).trim();
+      const value = pair.slice(idx + 1).trim();
+      if (!name || !value) return null;
+      return { name, value, domain, path: "/" };
+    })
+    .filter((c): c is { name: string; value: string; domain: string; path: string } => Boolean(c))
+    .slice(0, 40);
 }
 
 export function validateBrowseUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
@@ -76,6 +122,8 @@ export async function browseUrl(
     browserBinding?: unknown;
     signal?: AbortSignal;
     screenshot?: boolean;
+    cookies?: BrowserCookieInput[];
+    wantsAuthContext?: boolean;
   } = {}
 ): Promise<BrowseResult> {
   const started = Date.now();
@@ -84,6 +132,7 @@ export async function browseUrl(
 
   const targetUrl = check.url.toString();
   const domain = check.url.hostname.toLowerCase();
+  const usedSavedSession = Boolean(options.cookies && options.cookies.length > 0);
 
   if (options.signal?.aborted) {
     throw new Error("Run aborted: killed_by_user");
@@ -99,6 +148,18 @@ export async function browseUrl(
       const page = await browser!.newPage();
       await page.setViewport({ width: 1280, height: 720 });
 
+      if (options.cookies && options.cookies.length > 0 && typeof page.setCookie === "function") {
+        await page.setCookie(
+          ...options.cookies.map((c) => ({
+            name: c.name,
+            value: c.value,
+            domain: c.domain || domain,
+            path: c.path || "/",
+            secure: true,
+          }))
+        );
+      }
+
       const onAbort = () => {
         browser?.close().catch(() => {});
       };
@@ -108,7 +169,12 @@ export async function browseUrl(
         await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 14_000 });
         const extracted = (await page.evaluate(`(() => {
           const title = (document.title || "").trim().slice(0, 140);
+          const finalUrl = location.href || "";
           const bodyText = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 4000);
+          const hasPasswordInput = Boolean(document.querySelector("input[type='password']"));
+          const hasSignInButton = Array.from(document.querySelectorAll("a, button")).some((el) =>
+            /^\\s*(sign\\s*in|log\\s*in|continue\\s+with\\s+google)\\s*$/i.test(el.textContent || "")
+          );
           const links = Array.from(document.querySelectorAll("a[href^='http']"))
             .slice(0, 8)
             .map((a) => ({
@@ -117,8 +183,15 @@ export async function browseUrl(
             }))
             .filter((l) => l.text.length >= 3 && l.href.startsWith("https://"))
             .slice(0, 5);
-          return { title, bodyText, links };
-        })()`)) as { title: string; bodyText: string; links: Array<{ text: string; href: string }> };
+          return { title, finalUrl, bodyText, hasPasswordInput, hasSignInButton, links };
+        })()`)) as {
+          title: string;
+          finalUrl: string;
+          bodyText: string;
+          hasPasswordInput: boolean;
+          hasSignInButton: boolean;
+          links: Array<{ text: string; href: string }>;
+        };
 
         let screenshotDataUrl: string | undefined;
         if (options.screenshot !== false) {
@@ -129,6 +202,12 @@ export async function browseUrl(
         }
 
         const san = sanitiseExternalData(extracted.bodyText || extracted.title || targetUrl);
+        const loginUrlMatch = /\/(?:login|signin|sign-in|auth|sso|account\/login)\b/i.test(extracted.finalUrl);
+        const requiresAuth =
+          loginUrlMatch ||
+          extracted.hasPasswordInput ||
+          (Boolean(options.wantsAuthContext) && extracted.hasSignInButton && !usedSavedSession);
+
         return {
           url: targetUrl,
           domain,
@@ -140,6 +219,8 @@ export async function browseUrl(
           contentHash: hashText(san.clean),
           suspicions: san.suspicions,
           latencyMs: Date.now() - started,
+          requiresAuth,
+          usedSavedSession,
         };
       } finally {
         options.signal?.removeEventListener("abort", onAbort);

@@ -6,7 +6,7 @@ import { normalizeDiscordInteraction, verifyDiscordSignature } from "./channels/
 import { telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
-import { evaluatePolicy, isUrlAllowed } from "./core/policy.js";
+import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import {
   buildClearSessionCookie,
@@ -24,7 +24,7 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
-import { browseUrl } from "./tools/browser.js";
+import { browseUrl, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { convertCurrency } from "./tools/currency.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
@@ -739,7 +739,7 @@ async function runD1Pipeline(
     await ensureChatTable(db);
     const [histRes, connRes] = await Promise.all([
       db
-        .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 8")
+        .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
         .bind(userId)
         .all<{ role: string; text: string }>(),
       db
@@ -1760,7 +1760,7 @@ async function runD1Pipeline(
       .join("\n");
 
     const synth = await generateQuickReply(
-      `The user asked: "${sanitised.clean}".\nUse ONLY these live web search results to give a clear, concise answer in Markdown (under 160 words) with key facts:\n${contextBlock}`,
+      `The user asked: "${sanitised.clean}".\nUse the conversation history for continuity (never ask which site/topic they mean if it was already discussed) together with these live web search results to give a clear, complete answer in Markdown:\n${contextBlock}`,
       conversationCtx
     );
 
@@ -1824,38 +1824,80 @@ async function runD1Pipeline(
       });
     }
     try {
-      const browsed = await browseUrl(rawUrl, { browserBinding: extra.browserBinding, screenshot: true });
+      const urlCheck = validateBrowseUrl(rawUrl);
+      if (!urlCheck.ok) throw new Error(urlCheck.reason);
+      const targetDomain = urlCheck.url.hostname.toLowerCase().replace(/^www\./, "");
+
+      // Load any encrypted saved browser session cookies for this domain from D1 (AES-256-GCM, never shown to LLM)
+      let savedCookies: BrowserCookieInput[] | undefined;
+      const savedRow = await db
+        .prepare("SELECT encrypted_access_token FROM oauth_connections WHERE user_id = ? AND provider IN (?, ?)")
+        .bind(userId, `browser:${targetDomain}`, `browser:www.${targetDomain}`)
+        .first<{ encrypted_access_token: string }>()
+        .catch(() => null);
+      if (savedRow?.encrypted_access_token) {
+        try {
+          const decrypted = decryptSecret(savedRow.encrypted_access_token);
+          const parsedCookies = JSON.parse(decrypted) as BrowserCookieInput[];
+          if (Array.isArray(parsedCookies) && parsedCookies.length > 0) savedCookies = parsedCookies;
+        } catch {
+          // ignore corrupted/old key
+        }
+      }
+
+      const recentText = [sanitised.clean, ...recentHistory.slice(-4).map((t) => t.text)].join(" ");
+      const wantsAuthContext = /\b(profile|my\s+account|logged\s+in|signed\s+in|dashboard|inbox|messages|settings|check\s+in\s+on\s+my)\b/i.test(
+        recentText
+      );
+
+      const browsed = await browseUrl(rawUrl, {
+        browserBinding: extra.browserBinding,
+        screenshot: true,
+        cookies: savedCookies,
+        wantsAuthContext,
+      });
       await d1AppendAudit(db, {
         runId,
         actor: "browser",
         type: "page_captured",
-        summary: `Visited ${browsed.domain} via ${browsed.mode} (${browsed.latencyMs}ms)${browsed.suspicions.length ? ` · quarantined ${browsed.suspicions.length} suspicious pattern(s)` : ""}`,
+        summary: `Visited ${browsed.domain} via ${browsed.mode} (${browsed.latencyMs}ms)${browsed.requiresAuth ? " · sign-in required" : ""}${browsed.usedSavedSession ? " · saved session" : ""}`,
       });
       const qNote =
         browsed.suspicions.length > 0
           ? `\n\n> Quarantined ${browsed.suspicions.length} prompt-injection pattern(s) on this page.`
           : "";
       const modeLabel = browsed.mode === "headless-chromium" ? "Headless Chromium" : "Safe Fetch";
-      return finish(
-        parsed.intent,
-        "completed",
-        `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`,
-        {
-          usedTools: [modeLabel, browsed.domain],
-          card: {
-            type: "browser",
-            url: browsed.url,
-            domain: browsed.domain,
-            title: browsed.title,
-            summary: browsed.summary.slice(0, 480),
-            mode: browsed.mode,
-            latencyMs: browsed.latencyMs,
-            screenshotDataUrl: browsed.screenshotDataUrl,
-            links: browsed.links,
-            suspicions: browsed.suspicions,
-          },
-        }
-      );
+
+      let replyText: string;
+      if (browsed.requiresAuth) {
+        replyText = `I opened **[${browsed.title}](${browsed.url})** in my cloud browser, but it's on the **Sign In** page — Cloudflare's headless browser doesn't share your local Chrome cookies.\n\nUse **Sign In & Save Session** in the card below once for **${targetDomain}**. I'll encrypt your session with AES-256-GCM and reuse it automatically on future tasks.${qNote}`;
+      } else {
+        const synth = await generateQuickReply(
+          `The user asked: "${sanitised.clean}".\nI just visited ${browsed.url} (${browsed.title}) via ${modeLabel}${browsed.usedSavedSession ? " using their saved signed-in session" : ""}.\nExtracted page text:\n${browsed.summary}\n\nAnswer the user's request directly using the conversation context and what was found on this page (do not dump raw navbar links).`,
+          conversationCtx
+        );
+        replyText =
+          synth?.text ||
+          `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`;
+      }
+
+      return finish(parsed.intent, "completed", replyText, {
+        usedTools: browsed.usedSavedSession ? [modeLabel, "Encrypted Session", browsed.domain] : [modeLabel, browsed.domain],
+        uiCard: {
+          type: "browser",
+          url: browsed.url,
+          domain: targetDomain,
+          title: browsed.title,
+          summary: browsed.summary.slice(0, 480),
+          mode: browsed.mode,
+          latencyMs: browsed.latencyMs,
+          screenshotDataUrl: browsed.screenshotDataUrl,
+          links: browsed.links,
+          suspicions: browsed.suspicions,
+          requiresAuth: browsed.requiresAuth,
+          usedSavedSession: browsed.usedSavedSession,
+        },
+      });
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Failed to load page";
       await d1AppendAudit(db, { runId, actor: "browser", type: "browse_blocked", summary: reason });
@@ -2723,6 +2765,41 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
   }
   return { checked: results.length, changed: changedCount };
 }
+
+// Encrypted Cloud Browser Session Vault (AES-256-GCM in oauth_connections, never exposed to LLM)
+app.post("/api/browser-session", async (c) => {
+  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const body = (await c.req.json().catch(() => null)) as { domain?: string; cookieInput?: string } | null;
+  const rawDomain = String(body?.domain || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+  if (!rawDomain || !rawDomain.includes(".") || isPrivateHost(rawDomain)) {
+    return c.json({ error: "Invalid or unsafe domain" }, 400);
+  }
+  const cookies = parseCookieInput(String(body?.cookieInput || ""), rawDomain);
+  if (cookies.length === 0) {
+    return c.json({ error: "Paste valid cookie header (name=value; ...) or Cookie-Editor JSON array" }, 400);
+  }
+  const encrypted = encryptSecret(JSON.stringify(cookies));
+  const nowIso = new Date().toISOString();
+  const provider = `browser:${rawDomain}`;
+  await c.env.DB.prepare(
+    `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, scopes, created_at)
+     VALUES (?, ?, ?, ?, 'browser:session', ?)
+     ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token, created_at = excluded.created_at`
+  )
+    .bind(`bs-${randomBytes(4).toString("hex")}`, uid, provider, encrypted, nowIso)
+    .run();
+  return c.json({ ok: true, domain: rawDomain, cookieCount: cookies.length });
+});
+
+app.delete("/api/browser-session/:domain", async (c) => {
+  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const domain = c.req.param("domain").toLowerCase().replace(/^www\./, "");
+  await c.env.DB.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider IN (?, ?)")
+    .bind(uid, `browser:${domain}`, `browser:www.${domain}`)
+    .run()
+    .catch(() => {});
+  return c.json({ ok: true, domain });
+});
 
 // Background Watchers API (Monitor tab)
 app.get("/api/watchers", async (c) => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
+import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, KeyRound, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
 export type UiCard =
   | {
@@ -58,6 +58,8 @@ export type UiCard =
       screenshotDataUrl?: string;
       links?: Array<{ text: string; href: string }>;
       suspicions?: string[];
+      requiresAuth?: boolean;
+      usedSavedSession?: boolean;
     }
   | {
       type: "a2a";
@@ -257,6 +259,9 @@ function MonthlyCalendarWidget({
 
 export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showAuthForm, setShowAuthForm] = useState(false);
+  const [cookieDraft, setCookieDraft] = useState("");
+  const [authStatus, setAuthStatus] = useState<string | null>(null);
 
   if (card.type === "connect") {
     return (
@@ -465,6 +470,29 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {card.requiresAuth && (
+              <button
+                type="button"
+                onClick={() => setShowAuthForm((v) => !v)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Sign In &amp; Save Session
+              </button>
+            )}
+            {card.usedSavedSession && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch(`/api/browser-session/${encodeURIComponent(card.domain)}`, { method: "DELETE" });
+                  setAuthStatus("Saved session removed.");
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-[12px] font-bold text-emerald-200 transition hover:border-emerald-300"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Session Active · Forget
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onSendPrompt(`Watch ${card.url} for changes`)}
@@ -474,6 +502,66 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
               Watch in background (5m Cron)
             </button>
           </div>
+
+          {showAuthForm && (
+            <div className="mt-2 space-y-2.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] font-extrabold text-[#F4F6F8]">
+                  Save Encrypted Session for {card.domain}
+                </span>
+                <a
+                  href={`https://${card.domain}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#D6DCE2] hover:text-[#F4F6F8] hover:underline"
+                >
+                  1. Open {card.domain} to Sign In
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-[#A8B0B8]">
+                2. Copy your session cookie header (DevTools → Network/Application → Cookies, or Cookie-Editor JSON) and paste below. Annie encrypts it with AES-256-GCM and never sends it to any LLM.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="password"
+                  value={cookieDraft}
+                  onChange={(e) => setCookieDraft(e.target.value)}
+                  placeholder="Paste cookie header (name=value; ...) or Cookie-Editor JSON"
+                  className="min-w-0 flex-1 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-3 py-2 text-[12px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none focus:border-[#F4F6F8]"
+                />
+                <button
+                  type="button"
+                  disabled={!cookieDraft.trim()}
+                  onClick={async () => {
+                    setAuthStatus("Encrypting & saving...");
+                    try {
+                      const res = await fetch("/api/browser-session", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ domain: card.domain, cookieInput: cookieDraft }),
+                      });
+                      const data = (await res.json()) as { ok?: boolean; cookieCount?: number; error?: string };
+                      if (!res.ok || !data.ok) {
+                        setAuthStatus(data.error || "Could not save session.");
+                        return;
+                      }
+                      setCookieDraft("");
+                      setShowAuthForm(false);
+                      setAuthStatus(`Saved ${data.cookieCount} encrypted cookie(s). Re-opening ${card.domain}...`);
+                      onSendPrompt(`Browse ${card.url}`);
+                    } catch {
+                      setAuthStatus("Failed to save encrypted session.");
+                    }
+                  }}
+                  className="min-h-[36px] rounded-lg bg-[#F4F6F8] px-3.5 text-[12px] font-extrabold text-[#0D0E11] disabled:opacity-40"
+                >
+                  Save &amp; Retry
+                </button>
+              </div>
+            </div>
+          )}
+          {authStatus && <div className="text-[11.5px] font-semibold text-[#D6DCE2]">{authStatus}</div>}
         </div>
       </div>
     );
