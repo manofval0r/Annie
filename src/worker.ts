@@ -912,6 +912,15 @@ async function runD1Pipeline(
 
   if (parsed.intent === "delete_reminder") {
     const rawQuery = String(parsed.params.query || "").trim();
+    const combinedRaw = `${sanitised.clean} ${rawQuery}`.toLowerCase();
+    const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+    let targetDayKey: string | null = null;
+    if (/\btoday\b/.test(combinedRaw)) {
+      targetDayKey = dayKey(now);
+    } else if (/\btomorrow\b/.test(combinedRaw)) {
+      targetDayKey = dayKey(new Date(now.getTime() + 24 * 3600_000));
+    }
+
     const cleanedQuery = rawQuery
       .replace(/^(?:please\s+)?(?:delete|remove|clear|cancel)\s+(?:all\s+)?(?:the\s+)?(?:my\s+)?(?:entries\s+for\s+|events?\s+for\s+|reminders?\s+for\s+|reminder\s+|event\s+)?/i, "")
       .replace(/\s+(?:reminder|reminders|event|events|entries|entry|scheduled\s+(?:for|at)\s+\w+|for\s+tomorrow|tomorrow|today|please)\b/gi, "")
@@ -924,19 +933,27 @@ async function runD1Pipeline(
       .bind(userId)
       .all<{ id: string; title: string; event_at: string }>();
 
-    const matches = scheduled.filter((r) => !needle || r.title.toLowerCase().includes(needle) || needle.includes(r.title.toLowerCase()));
+    const matches = scheduled.filter((r) => {
+      const titleMatch = !needle || r.title.toLowerCase().includes(needle) || needle.includes(r.title.toLowerCase());
+      if (!titleMatch) return false;
+      if (targetDayKey) {
+        const evDate = new Date(r.event_at);
+        if (Number.isFinite(evDate.getTime()) && dayKey(evDate) !== targetDayKey) return false;
+      }
+      return true;
+    });
     let dbDeleted = 0;
     for (const m of matches) {
       await db.prepare("UPDATE reminders SET status = 'cancelled' WHERE id = ? AND user_id = ?").bind(m.id, userId).run();
       dbDeleted++;
     }
 
-    // Also delete matching events from Google Calendar if connected
+    // Also delete matching events from Google Calendar if connected (respecting targetDayKey so future dates aren't wiped)
     let gcalDeleted = 0;
     if (cleanedQuery) {
       let gcalToken = await getGoogleTokenD1(db, userId, "google_calendar");
       if (gcalToken && !gcalToken.startsWith("sandbox")) {
-        const searchUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events?q=${encodeURIComponent(cleanedQuery)}&singleEvents=true&maxResults=5`;
+        const searchUrl = `https://www.googleapis.com/calendar/v3/calendars/primary/events?q=${encodeURIComponent(cleanedQuery)}&singleEvents=true&maxResults=10`;
         let listRes = await fetch(searchUrl, { headers: { Authorization: `Bearer ${gcalToken}` }, redirect: "manual" }).catch(() => null);
         if (listRes?.status === 401) {
           const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
@@ -946,9 +963,16 @@ async function runD1Pipeline(
           }
         }
         if (listRes?.ok) {
-          const data = (await listRes.json()) as { items?: Array<{ id?: string; summary?: string }> };
+          const data = (await listRes.json()) as {
+            items?: Array<{ id?: string; summary?: string; start?: { dateTime?: string; date?: string } }>;
+          };
           for (const ev of data.items ?? []) {
             if (!ev.id) continue;
+            if (targetDayKey) {
+              const evStart = ev.start?.dateTime || ev.start?.date || "";
+              const evDay = evStart.slice(0, 10);
+              if (evDay && evDay !== targetDayKey) continue;
+            }
             const delRes = await fetch(
               `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(ev.id)}`,
               { method: "DELETE", headers: { Authorization: `Bearer ${gcalToken}` }, redirect: "manual" }
@@ -1041,6 +1065,33 @@ async function runD1Pipeline(
         "Connect Google to view your live Google Calendar events and sync reminders automatically."
       );
       return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
+    }
+
+    // Distinguish targeted factual questions ("any birthdays this week?", "who's birthday is on 6th?", "what time is...")
+    // from broad schedule views ("show my calendar", "what's due tomorrow", "any events today").
+    const isSpecificQuestion =
+      /\b(?:any\s+(?!events?\b|plans?\b|meetings?\b)\w+|who(?:'s|\s+is)|whose|what\s+time|when\s+is|am\s+i\s+free|is\s+there\s+a)\b/i.test(
+        sanitised.clean
+      ) && !/\b(?:show|list|view|all|full)\s+(?:my\s+)?(?:calendar|schedule|events)\b/i.test(sanitised.clean);
+
+    if (isSpecificQuestion) {
+      const eventContext =
+        merged.length === 0
+          ? `No events scheduled for ${rangeLabel}.`
+          : merged.map((e) => `- ${e.title} (${e.timeLabel}${e.location ? `, ${e.location}` : ""})`).join("\n");
+      const direct = await generateQuickReply(
+        `The user asked: "${sanitised.clean}".\nUsing ONLY these real calendar events for ${rangeLabel}, answer their exact question in 1-2 short, direct sentences. Do NOT list unrelated events.\n${eventContext}`,
+        conversationCtx
+      );
+      return finish(
+        parsed.intent,
+        "completed",
+        direct?.text ||
+          (merged.length === 0
+            ? `Nothing matching that on your calendar for **${rangeLabel}**.`
+            : `Here's what I found for **${rangeLabel}**: ${merged.slice(0, 3).map((e) => `**${e.title}** (${e.timeLabel})`).join(", ")}.`),
+        { usedTools }
+      );
     }
 
     const reply =
@@ -1911,6 +1962,35 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "watch_url") {
+    if (String(parsed.params.action || "") === "stop") {
+      const { results: active } = await db
+        .prepare("SELECT id, url, label FROM background_tasks WHERE user_id = ? AND status = 'active'")
+        .bind(userId)
+        .all<{ id: string; url: string; label: string }>()
+        .catch(() => ({ results: [] }));
+      if (active.length === 0) {
+        return finish(parsed.intent, "completed", "You have no active background watchers running right now.", {
+          usedTools: ["Background Watcher"],
+        });
+      }
+      await db
+        .prepare("UPDATE background_tasks SET status = 'stopped' WHERE user_id = ? AND status = 'active'")
+        .bind(userId)
+        .run();
+      await d1AppendAudit(db, {
+        runId,
+        actor: "watcher",
+        type: "watcher_stopped",
+        summary: `Stopped ${active.length} active background watcher(s)`,
+      });
+      return finish(
+        parsed.intent,
+        "completed",
+        `Stopped **${active.length}** active background watcher${active.length === 1 ? "" : "s"} (${active.map((w) => w.id).join(", ")}). Cron won't check ${active.length === 1 ? "it" : "them"} anymore.`,
+        { usedTools: ["Background Watcher", "Cloudflare Cron"] }
+      );
+    }
+
     const rawUrl = String(parsed.params.url || "").trim();
     if (!rawUrl) {
       return finish(parsed.intent, "completed", 'Give me a URL to watch in the background — e.g. *"Watch https://example.com for ticket drops"*.', {

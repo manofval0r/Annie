@@ -51,6 +51,10 @@ describe("Headless Browser SSRF & Intent Routing", () => {
     const del = parseIntentDeterministic("Delete my call Alex reminder");
     expect(del.intent).toBe("delete_reminder");
     expect(String(del.params.query).toLowerCase()).toContain("call alex");
+
+    const stopCron = parseIntentDeterministic("cancel cron, dont watch it");
+    expect(stopCron.intent).toBe("watch_url");
+    expect(stopCron.params.action).toBe("stop");
   });
 
   it("parses currency queries and Discord slash interactions", () => {
