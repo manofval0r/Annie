@@ -14,9 +14,13 @@ import { createGoogleCalendarEvent, fetchGmailInbox } from "../tools/google.js";
 import { getOAuthToken } from "../auth/vault.js";
 import { lookupGroceryProduct, lookupWikipedia } from "../tools/knowledge.js";
 import { buildDailyBriefing } from "../tools/briefing.js";
+import { runA2ANegotiation } from "../tools/a2a.js";
+import { browseUrl } from "../tools/browser.js";
+import { convertCurrency } from "../tools/currency.js";
 import { findNearbyPlaces } from "../tools/overpass.js";
 import { buildWeekendPlan } from "../tools/planner.js";
 import { fetchRssSummary } from "../tools/rss.js";
+import { searchWebOpen } from "../tools/web-search.js";
 import { queryProAnalytics, type ProAnalyticsSource } from "../tools/treg.js";
 import { analyzeRenewalNotice } from "../workflows/renewal-triage.js";
 import type { NormalizedMessage, ParsedIntent } from "./types.js";
@@ -437,6 +441,63 @@ export async function runPipeline(
           ? `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`
           : `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`;
       return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "delete_reminder") {
+      const needle = String(parsed.params.query || "").trim().toLowerCase();
+      const rows = db
+        .prepare("SELECT id, title FROM reminders WHERE user_id = ? AND status = 'scheduled'")
+        .all(userId) as Array<{ id: string; title: string }>;
+      const matches = rows.filter((r) => !needle || r.title.toLowerCase().includes(needle) || needle.includes(r.title.toLowerCase()));
+      for (const m of matches) {
+        db.prepare("UPDATE reminders SET status = 'cancelled' WHERE id = ? AND user_id = ?").run(m.id, userId);
+      }
+      const reply =
+        matches.length > 0
+          ? `Deleted **${matches.length}** scheduled reminder${matches.length === 1 ? "" : "s"} matching **${needle || "your request"}**. Run ${runId}.`
+          : `No scheduled reminders matched **${needle || "that"}**. Run ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "currency_convert") {
+      const amount = Number(parsed.params.amount || 100);
+      const from = String(parsed.params.from || "USD").toUpperCase();
+      const to = String(parsed.params.to || "EUR").toUpperCase();
+      const conv = await convertCurrency(amount, from, to, controller.signal);
+      const reply = `**${conv.amount} ${conv.from} = ${conv.converted} ${conv.to}** (rate: 1 ${conv.from} = ${conv.rate.toFixed(4)} ${conv.to} via ${conv.source}). Run ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "browse_web") {
+      const url = String(parsed.params.url || "").trim();
+      const res = await browseUrl(url, { signal: controller.signal, screenshot: false });
+      const reply = `Visited **${res.title}** (${res.url}) via ${res.mode} (${res.latencyMs}ms): ${res.summary.slice(0, 320)}. Run ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "web_search") {
+      const q = String(parsed.params.query || sanitised.clean).trim();
+      const res = await searchWebOpen(q, controller.signal);
+      const reply =
+        res.results.length > 0
+          ? `Found **${res.results.length}** results for **${q}**: ${res.results.slice(0, 3).map((r) => `${r.title} (${r.domain})`).join(" · ")}. Run ${runId}.`
+          : `No live web results found for **${q}**. Run ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "completed", reply, opts.traceDir, sanitised.suspicions);
+    }
+
+    if (parsed.intent === "book_venue") {
+      const neg = await runA2ANegotiation({
+        prompt: String(parsed.params.prompt || sanitised.clean),
+        origin: "http://localhost:3000",
+        externalAgentUrl: typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined,
+        signal: controller.signal,
+      });
+      const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+      db.prepare(
+        "INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)"
+      ).run(approvalId, runId, userId, `confirm_${neg.venueType}_booking`, now.toISOString());
+      const reply = `Negotiated via **A2A v1.0** with **${neg.agentName}** — held **${neg.venueName}** at **${neg.slotLabel}** (${neg.seatsOrParty}). Reply \`YES ${approvalId}\` to confirm. Run ${runId}.`;
+      return finishRun(db, runId, parsed.intent, "awaiting_approval", reply, opts.traceDir, sanitised.suspicions);
     }
 
     if (parsed.intent === "pro_analytics") {
