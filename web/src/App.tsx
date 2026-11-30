@@ -89,6 +89,8 @@ function inferWorkingStatus(text: string): string {
   if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Arming background watcher...";
   if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening headless Chromium...";
   if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Negotiating via A2A v1.0...";
+  if (/\b(plan\s+(?:my|the)\s+(?:month|week|day|schedule)|organize\s+(?:my|the))\b/.test(lower)) return "Building your schedule plan...";
+  if (/\b(search\s+(?:the\s+)?web|tell\s+me\s+more|read\s+(?:the\s+)?full\s+email|google\s+)\b/.test(lower)) return "Searching inbox & open web...";
   if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Fetching news from feeds...";
   if (/\b(gmail|email|inbox|mail)\b/.test(lower)) return "Searching your Gmail...";
   if (/\b(calendar|remind|schedule|event|meeting|due)\b/.test(lower)) return "Checking Google Calendar...";
@@ -351,6 +353,7 @@ export default function App() {
   // Integrations interactive state
   const [integFilter, setIntegFilter] = useState<IntegrationFilter>("all");
   const [expandedInteg, setExpandedInteg] = useState<string | null>(null);
+  const [pulseInteg, setPulseInteg] = useState<string | null>(null);
 
   // Monitor interactive state
   const [monitorFilter, setMonitorFilter] = useState<MonitorFilter>("all");
@@ -619,6 +622,13 @@ export default function App() {
       const data = await postJson<{ userId: string; linkCode: string }>("/api/link-code", {});
       setLinkCode(data.linkCode);
       setTab("integrations");
+      setIntegFilter("all");
+      setExpandedInteg("telegram");
+      setPulseInteg("telegram");
+      setTimeout(() => {
+        document.getElementById("integ-telegram")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 120);
+      setTimeout(() => setPulseInteg(null), 4000);
     } catch (err) {
       pushMsg({
         role: "annie",
@@ -892,6 +902,35 @@ export default function App() {
       }));
   }, [visibleTurns]);
 
+  // Dynamically highlight whichever chat turn is currently in focus as the user scrolls
+  useEffect(() => {
+    if (tab !== "chat" || chatTurns.length === 0) return;
+    const container = mainRef.current;
+    if (!container) return;
+
+    const updateActiveFromScroll = () => {
+      const cRect = container.getBoundingClientRect();
+      const targetY = cRect.top + cRect.height * 0.34;
+      let bestId = chatTurns[chatTurns.length - 1]?.id ?? null;
+      let bestDist = Infinity;
+      for (const turn of chatTurns) {
+        const el = msgRefs.current[turn.id];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        const dist = Math.abs(r.top - targetY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestId = turn.id;
+        }
+      }
+      if (bestId) setActiveTurnId(bestId);
+    };
+
+    updateActiveFromScroll();
+    container.addEventListener("scroll", updateActiveFromScroll, { passive: true });
+    return () => container.removeEventListener("scroll", updateActiveFromScroll);
+  }, [tab, chatTurns]);
+
   const handleJumpToTurn = (id: string) => {
     setActiveTurnId(id);
     const el = msgRefs.current[id];
@@ -1112,7 +1151,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pb-8 pt-6 sm:pr-14"
+                className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
               >
                 {messages.length === 0 ? (
                   <div className="my-auto flex flex-col items-center pb-28 text-center">
@@ -1477,9 +1516,11 @@ export default function App() {
                       const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
                       const isLinked = connectedKeys.has(key);
                       const isExpanded = expandedInteg === key;
+                      const isPulsing = pulseInteg === key;
                       const canTry = Boolean(testPrompt && (isLinked || key === "github"));
                       return (
-                        <SpotlightCard key={key} className="p-0">
+                        <div key={key} id={`integ-${key}`} className={isPulsing ? "rounded-2xl pair-pulse-ring" : ""}>
+                          <SpotlightCard className={`p-0 ${isPulsing ? "!border-[#F4F6F8]/80" : ""}`}>
                           <div className="flex items-start gap-4 p-4">
                             <div
                               className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors ${
@@ -1596,6 +1637,7 @@ export default function App() {
                             </div>
                           </div>
                         </SpotlightCard>
+                        </div>
                       );
                     })}
                   </div>

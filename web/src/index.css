@@ -49,3 +49,39 @@
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+.annie-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 176, 184, 0.28) transparent;
+}
+.annie-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.annie-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.annie-scroll::-webkit-scrollbar-thumb {
+  background: rgba(168, 176, 184, 0.26);
+  border-radius: 9999px;
+}
+.annie-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 220, 226, 0.48);
+}
+.annie-scroll::-webkit-scrollbar-button {
+  display: none;
+}
+
+@keyframes pair-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(244, 246, 248, 0.45);
+    border-color: rgba(244, 246, 248, 0.8);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(244, 246, 248, 0);
+    border-color: rgba(244, 246, 248, 0.35);
+  }
+}
+.pair-pulse-ring {
+  animation: pair-pulse 1.2s ease-in-out 3;
+}

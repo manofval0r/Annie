@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseIntentDeterministic } from "../../src/llm/provider.js";
 import { buildAnnieAgentCard, handleCinemaA2ARpc, handleRestaurantA2ARpc, runA2ANegotiation } from "../../src/tools/a2a.js";
 import { validateBrowseUrl } from "../../src/tools/browser.js";
+import { parseDuckDuckGoHtml } from "../../src/tools/web-search.js";
 
 describe("Headless Browser SSRF & Intent Routing", () => {
   it("blocks non-HTTPS and private/local hosts", () => {
@@ -26,6 +27,23 @@ describe("Headless Browser SSRF & Intent Routing", () => {
 
     const c = parseIntentDeterministic("Check available seats for Dune tonight and hold 2 tickets");
     expect(c.intent).toBe("book_venue");
+
+    const p = parseIntentDeterministic("check events, plan my month");
+    expect(p.intent).toBe("plan_schedule");
+    expect(p.params.horizon).toBe("month");
+
+    const s = parseIntentDeterministic("tell me more about the mobbin event deal");
+    expect(s.intent).toBe("web_search");
+    expect(s.params.checkGmailFirst).toBe(true);
+  });
+
+  it("parses DuckDuckGo HTML search results cleanly", () => {
+    const html = `<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fmobbin.com%2Fpricing">Mobbin Pricing &amp; Deals</a><a class="result__snippet">Save 40% on annual design library plans.</a>`;
+    const items = parseDuckDuckGoHtml(html, 5);
+    expect(items.length).toBe(1);
+    expect(items[0].url).toBe("https://mobbin.com/pricing");
+    expect(items[0].domain).toBe("mobbin.com");
+    expect(items[0].title).toBe("Mobbin Pricing & Deals");
   });
 });
 
