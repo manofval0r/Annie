@@ -154,5 +154,53 @@ export async function searchWebOpen(query: string, signal?: AbortSignal): Promis
     }
   }
 
-  return { query: cleanQuery, abstract, results, source: "DuckDuckGo Open Search" };
+  // 3. Fallback: Wikipedia Search + HN Algolia (never rate-limited on Cloudflare Edge IPs)
+  if (results.length < 3) {
+    const [wikiRes, hnRes] = await Promise.all([
+      (async () => {
+        const wUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=3&utf8=1&format=json`;
+        if (!isUrlAllowed(wUrl).allowed) return [];
+        const r = await fetch(wUrl, { headers: { "User-Agent": "AnnieLifeAdmin/1.0" }, signal: signal ?? AbortSignal.timeout(5_000), redirect: "manual" }).catch(() => null);
+        if (!r?.ok) return [];
+        const d = (await r.json()) as { query?: { search?: Array<{ title: string; snippet: string }> } };
+        return (d.query?.search ?? []).map((s) => ({
+          title: sanitiseExternalData(s.title).clean,
+          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(s.title.replace(/ /g, "_"))}`,
+          domain: "en.wikipedia.org",
+          snippet: sanitiseExternalData(decodeEntities(s.snippet)).clean.slice(0, 220),
+        }));
+      })(),
+      (async () => {
+        const hUrl = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&hitsPerPage=4`;
+        if (!isUrlAllowed(hUrl).allowed) return [];
+        const r = await fetch(hUrl, { signal: signal ?? AbortSignal.timeout(5_000), redirect: "manual" }).catch(() => null);
+        if (!r?.ok) return [];
+        const d = (await r.json()) as { hits?: Array<{ title?: string; url?: string; objectID?: string; story_text?: string }> };
+        return (d.hits ?? [])
+          .filter((h) => h.title)
+          .map((h) => {
+            const url = h.url && /^https?:\/\//i.test(h.url) ? h.url : `https://news.ycombinator.com/item?id=${h.objectID}`;
+            let domain = "news.ycombinator.com";
+            try {
+              domain = new URL(url).hostname.replace(/^www\./, "");
+            } catch {
+              // ignore
+            }
+            return {
+              title: sanitiseExternalData(h.title || "").clean.slice(0, 140),
+              url,
+              domain,
+              snippet: sanitiseExternalData(decodeEntities(h.story_text || `Discussion on ${domain}`)).clean.slice(0, 220),
+            };
+          });
+      })(),
+    ]);
+
+    for (const item of [...hnRes, ...wikiRes]) {
+      if (results.length >= 6) break;
+      if (!results.some((r) => r.url === item.url)) results.push(item);
+    }
+  }
+
+  return { query: cleanQuery, abstract, results, source: results.some((r) => r.domain === "en.wikipedia.org" || r.domain === "news.ycombinator.com") ? "Open Web Search (DDG · HN · Wiki)" : "DuckDuckGo Open Search" };
 }
