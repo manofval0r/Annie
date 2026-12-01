@@ -41,10 +41,16 @@ import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
 import type { PairedDevice } from "./views/DevicesView";
-import type { ReminderItem } from "./views/RemindersView";
+import type {
+  AutopilotApproval,
+  AutopilotAutomation,
+  AutopilotSubscription,
+  AutopilotWatcher,
+  ReminderItem,
+} from "./views/AutopilotView";
 
 const DevicesView = lazy(() => import("./views/DevicesView"));
-const RemindersView = lazy(() => import("./views/RemindersView"));
+const AutopilotView = lazy(() => import("./views/AutopilotView"));
 
 type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
@@ -328,6 +334,10 @@ export default function App() {
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [traces, setTraces] = useState<TraceEvent[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [automations, setAutomations] = useState<AutopilotAutomation[]>([]);
+  const [autopilotWatchers, setAutopilotWatchers] = useState<AutopilotWatcher[]>([]);
+  const [autopilotSubs, setAutopilotSubs] = useState<AutopilotSubscription[]>([]);
+  const [autopilotApprovals, setAutopilotApprovals] = useState<AutopilotApproval[]>([]);
   const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [mcpConfigured, setMcpConfigured] = useState(false);
@@ -357,7 +367,6 @@ export default function App() {
   // Integrations interactive state
   const [integFilter, setIntegFilter] = useState<IntegrationFilter>("all");
   const [expandedInteg, setExpandedInteg] = useState<string | null>(null);
-  const [remFilter, setRemFilter] = useState<"upcoming" | "past" | "all">("upcoming");
   const [watchers, setWatchers] = useState<
     Array<{ id: string; url: string; label: string; status: string; lastHash?: string; changeCount?: number; lastCheckedAt?: string }>
   >([]);
@@ -416,15 +425,42 @@ export default function App() {
 
   const refreshReminders = async () => {
     try {
-      const res = await fetch("/api/reminders");
-      if (res.ok) {
-        const data = (await res.json()) as { reminders?: ReminderItem[]; calendarFeedPath?: string };
+      const [remRes, autoRes] = await Promise.all([fetch("/api/reminders"), fetch("/api/autopilot")]);
+      if (remRes.ok) {
+        const data = (await remRes.json()) as { reminders?: ReminderItem[]; calendarFeedPath?: string };
         setReminders(data.reminders ?? []);
         if (data.calendarFeedPath) setCalendarFeedPath(data.calendarFeedPath);
+      }
+      if (autoRes.ok) {
+        const data = (await autoRes.json()) as {
+          automations?: AutopilotAutomation[];
+          watchers?: AutopilotWatcher[];
+          subscriptions?: AutopilotSubscription[];
+          pendingApprovals?: AutopilotApproval[];
+        };
+        setAutomations(data.automations ?? []);
+        setAutopilotWatchers(data.watchers ?? []);
+        setAutopilotSubs(data.subscriptions ?? []);
+        setAutopilotApprovals(data.pendingApprovals ?? []);
       }
     } catch {
       // ignore offline
     }
+  };
+
+  const handleToggleAutomation = async (id: string) => {
+    const res = await fetch(`/api/automations/${encodeURIComponent(id)}/toggle`, { method: "POST" });
+    if (res.ok) await refreshReminders();
+  };
+
+  const handleRunAutomation = async (id: string) => {
+    const res = await fetch(`/api/automations/${encodeURIComponent(id)}/run`, { method: "POST" });
+    if (res.ok) await refreshReminders();
+  };
+
+  const handleDeleteAutomation = async (id: string) => {
+    const res = await fetch(`/api/automations/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) await refreshReminders();
   };
 
   const refreshConnections = async () => {
@@ -519,7 +555,7 @@ export default function App() {
           if (data.type === "chat_update") {
             if (data.channel && data.channel !== "web") void refreshMessages();
             void refreshEvents();
-          } else if (data.type === "reminder_alert") {
+          } else if (data.type === "reminder_alert" || data.type === "automation_alert") {
             void refreshReminders();
             void refreshEvents();
           }
@@ -752,6 +788,10 @@ export default function App() {
       setMessages([]);
       setHistoryRevealed(false);
       setReminders([]);
+      setAutomations([]);
+      setAutopilotWatchers([]);
+      setAutopilotSubs([]);
+      setAutopilotApprovals([]);
       setConnections([]);
       setTraces([]);
       setDevices([]);
@@ -1182,7 +1222,7 @@ export default function App() {
     () => [
       { id: "nav-chat", label: "Go to Chat", group: "Navigate", onSelect: () => setTab("chat") },
       { id: "nav-integ", label: "Go to Integrations", group: "Navigate", onSelect: () => setTab("integrations") },
-      { id: "nav-rem", label: "Go to Reminders", group: "Navigate", onSelect: () => setTab("reminders") },
+      { id: "nav-rem", label: "Go to Autopilot", hint: "Automations, reminders, watchers & renewals", group: "Navigate", onSelect: () => setTab("reminders") },
       { id: "nav-dev", label: "Go to Devices & Push Alerts", group: "Navigate", onSelect: () => setTab("devices") },
       { id: "nav-mon", label: "Go to Activity & Safety Monitor", group: "Navigate", onSelect: () => setTab("monitor") },
       {
@@ -1264,7 +1304,7 @@ export default function App() {
   const navItems: Array<{ key: TabKey; label: string; Icon: typeof MessageSquare }> = [
     { key: "chat", label: "Chat", Icon: MessageSquare },
     { key: "integrations", label: "Integrations", Icon: Blocks },
-    { key: "reminders", label: "Reminders", Icon: Bell },
+    { key: "reminders", label: "Autopilot", Icon: Bell },
     { key: "monitor", label: "Monitor", Icon: Activity },
   ];
 
@@ -2100,14 +2140,19 @@ export default function App() {
             )}
 
             {tab === "reminders" && (
-              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Reminders...</div>}>
-                <RemindersView
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Autopilot...</div>}>
+                <AutopilotView
+                  automations={automations}
                   reminders={reminders}
-                  remFilter={remFilter}
+                  watchers={autopilotWatchers}
+                  subscriptions={autopilotSubs}
+                  pendingApprovals={autopilotApprovals}
                   googleCalendarConnected={googleCalendarConnected}
                   calendarFeedPath={calendarFeedPath}
-                  onSetRemFilter={setRemFilter}
                   onAskInChat={handleAskInChat}
+                  onToggleAutomation={handleToggleAutomation}
+                  onRunAutomation={handleRunAutomation}
+                  onDeleteAutomation={handleDeleteAutomation}
                   onTick={() => void handleTick()}
                   onOpenMonthlyPlanner={() => {
                     setTab("chat");
@@ -2116,6 +2161,10 @@ export default function App() {
                   onCancelReminder={(title) => {
                     setTab("chat");
                     void handleSend(`Delete my ${title} reminder`);
+                  }}
+                  onApproveAction={(id, approve) => {
+                    setTab("chat");
+                    void handleSend(approve ? `YES ${id}` : `NO ${id}`);
                   }}
                 />
               </Suspense>

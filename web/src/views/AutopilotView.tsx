@@ -1,0 +1,653 @@
+import { useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Activity,
+  Bell,
+  CalendarHeart,
+  CalendarPlus,
+  Check,
+  Copy,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Navigation,
+  Pause,
+  Play,
+  Radar,
+  Repeat,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Webhook,
+  Zap,
+} from "lucide-react";
+import { SpotlightCard } from "../components/SpotlightCard";
+
+export interface ReminderItem {
+  id: string;
+  title: string;
+  locationLabel?: string | null;
+  eventAt: string;
+  notifyAt: string;
+  icsArtifactId?: string | null;
+  status: string;
+}
+
+export interface AutopilotAutomation {
+  id: string;
+  kind:
+    | "commute"
+    | "cron_routine"
+    | "holiday_greeting"
+    | "scheduled_message"
+    | "condition_watch"
+    | "agent_task"
+    | "webhook_routine";
+  title: string;
+  timezone: string;
+  trigger: {
+    type: string;
+    everyMinutes?: number;
+    expr?: string;
+    countryCode?: string;
+    runAt?: string;
+    skipHolidaysCountry?: string;
+  };
+  preAlerts: Array<{ offsetMinutes: number; channels: string[]; message: string }>;
+  action: {
+    type: string;
+    destination?: string;
+    mapsUrl?: string;
+    channel?: string;
+    target?: string;
+    channels?: string[];
+  };
+  status: "active" | "paused" | "completed";
+  approvalRequired: boolean;
+  webhookToken?: string | null;
+  nextRunAt: string | null;
+  lastRunAt?: string | null;
+  lastResult?: string | null;
+}
+
+export interface AutopilotWatcher {
+  id: string;
+  url: string;
+  label: string;
+  status: string;
+  lastSnippet?: string | null;
+  lastCheckedAt?: string | null;
+  changeCount?: number;
+}
+
+export interface AutopilotSubscription {
+  id: string;
+  vendor: string;
+  amount: number;
+  currency: string;
+  cadence: string;
+  nextRenewalAt?: string | null;
+}
+
+export interface AutopilotApproval {
+  id: string;
+  summary: string;
+  actionType?: string;
+  status: string;
+  createdAt?: string;
+}
+
+type AutopilotFilter = "all" | "automations" | "reminders" | "watchers" | "approvals" | "renewals";
+
+interface AutopilotViewProps {
+  automations: AutopilotAutomation[];
+  reminders: ReminderItem[];
+  watchers: AutopilotWatcher[];
+  subscriptions: AutopilotSubscription[];
+  pendingApprovals: AutopilotApproval[];
+  googleCalendarConnected: boolean;
+  calendarFeedPath: string | null;
+  onAskInChat: (draft: string) => void;
+  onToggleAutomation: (id: string) => Promise<void>;
+  onRunAutomation: (id: string) => Promise<void>;
+  onDeleteAutomation: (id: string) => Promise<void>;
+  onTick: () => void;
+  onOpenMonthlyPlanner: () => void;
+  onCancelReminder: (title: string) => void;
+  onApproveAction: (id: string, approve: boolean) => void;
+}
+
+function safeHref(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatTriggerBadge(a: AutopilotAutomation): string {
+  if (a.trigger.type === "interval" && a.trigger.everyMinutes) {
+    const mins = a.trigger.everyMinutes;
+    if (mins % 1440 === 0) return `Every ${mins / 1440}d`;
+    if (mins % 60 === 0) return `Every ${mins / 60}h`;
+    return `Every ${mins}m`;
+  }
+  if (a.trigger.type === "cron" && a.trigger.expr) return `Cron · ${a.trigger.expr}`;
+  if (a.trigger.type === "holiday") return `Public Holidays · ${a.trigger.countryCode || "NG"}`;
+  if (a.trigger.type === "webhook") return "Inbound Webhook";
+  return "One-time";
+}
+
+function formatRelative(iso?: string | null): string {
+  if (!iso) return "Event-driven";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "Scheduled";
+  const diffMin = Math.round((ms - Date.now()) / 60_000);
+  if (diffMin < 0) return "Due now";
+  if (diffMin < 60) return `In ${diffMin}m`;
+  if (diffMin < 1440) return `In ${Math.round(diffMin / 60)}h`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function automationMeta(kind: AutopilotAutomation["kind"]) {
+  switch (kind) {
+    case "commute":
+      return { Icon: Navigation, label: "Commute & Maps" };
+    case "holiday_greeting":
+      return { Icon: CalendarHeart, label: "Holiday Routine" };
+    case "scheduled_message":
+      return { Icon: Send, label: "Scheduled Message" };
+    case "condition_watch":
+      return { Icon: Activity, label: "Condition Watch" };
+    case "agent_task":
+      return { Icon: Sparkles, label: "Agent Routine" };
+    case "webhook_routine":
+      return { Icon: Webhook, label: "Webhook Trigger" };
+    default:
+      return { Icon: Repeat, label: "Cron Routine" };
+  }
+}
+
+export default function AutopilotView({
+  automations,
+  reminders,
+  watchers,
+  subscriptions,
+  pendingApprovals,
+  googleCalendarConnected,
+  calendarFeedPath,
+  onAskInChat,
+  onToggleAutomation,
+  onRunAutomation,
+  onDeleteAutomation,
+  onTick,
+  onOpenMonthlyPlanner,
+  onCancelReminder,
+  onApproveAction,
+}: AutopilotViewProps) {
+  const [filter, setFilter] = useState<AutopilotFilter>("all");
+  const [quickDraft, setQuickDraft] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const nowMs = Date.now();
+  const upcomingRems = reminders
+    .filter((r) => r.status === "scheduled" && Date.parse(r.eventAt) >= nowMs - 3600_000)
+    .sort((a, b) => Date.parse(a.eventAt) - Date.parse(b.eventAt));
+
+  const activeAutoCount = automations.filter((a) => a.status === "active").length;
+  const totalSystems = activeAutoCount + upcomingRems.length + watchers.length + subscriptions.length + pendingApprovals.length;
+
+  const nextTimestamps = [
+    ...automations.filter((a) => a.status === "active" && a.nextRunAt).map((a) => ({ title: a.title, iso: a.nextRunAt! })),
+    ...upcomingRems.map((r) => ({ title: r.title, iso: r.notifyAt })),
+  ].sort((a, b) => Date.parse(a.iso) - Date.parse(b.iso));
+  const nextUp = nextTimestamps[0];
+
+  const tabs: Array<{ key: AutopilotFilter; label: string; count: number }> = [
+    { key: "all", label: "All", count: totalSystems },
+    { key: "automations", label: "Automations", count: automations.length },
+    { key: "reminders", label: "Reminders", count: upcomingRems.length },
+    { key: "watchers", label: "Watchers", count: watchers.length },
+    { key: "approvals", label: "Approvals", count: pendingApprovals.length },
+    { key: "renewals", label: "Renewals", count: subscriptions.length },
+  ];
+
+  const handleQuickSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickDraft.trim();
+    if (!trimmed) return;
+    setQuickDraft("");
+    onAskInChat(trimmed);
+  };
+
+  const runAction = async (id: string, fn: () => Promise<void>) => {
+    setBusyId(id);
+    try {
+      await fn();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const copyWebhook = (id: string, token: string) => {
+    const full = `${window.location.origin}/api/hooks/${token}`;
+    void navigator.clipboard?.writeText(full);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800);
+  };
+
+  return (
+    <motion.div
+      key="autopilot"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      className="mx-auto w-full max-w-5xl px-4 pb-28 pt-8"
+    >
+      {/* Header */}
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8B0B8]">Control Plane</p>
+          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#F4F6F8]">Autopilot</h1>
+          <p className="mt-1 text-[13.5px] text-[#A8B0B8]">
+            Every running routine, commute deep-link, watcher, approval, and renewal Annie manages for you.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenMonthlyPlanner}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/50"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            Monthly Planner
+          </button>
+          <button
+            type="button"
+            onClick={onTick}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/50"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            Run Check
+          </button>
+          {calendarFeedPath && (
+            <a
+              href={calendarFeedPath}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45"
+            >
+              <Download className="h-3.5 w-3.5" />
+              .ics Feed
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Summary Strip */}
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Active Systems</div>
+          <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{totalSystems}</div>
+          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
+            {activeAutoCount} routines · {upcomingRems.length} reminders · {watchers.length} watchers
+          </div>
+        </div>
+        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Next Trigger</div>
+          <div className="mt-1 truncate text-[15px] font-bold text-[#F4F6F8]">{nextUp ? nextUp.title : "All quiet"}</div>
+          <div className="mt-0.5 text-[12px] text-[#D6DCE2]">{nextUp ? formatRelative(nextUp.iso) : "Nothing scheduled yet"}</div>
+        </div>
+        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Calendar Sync</div>
+          <div className="mt-1 flex items-center gap-1.5 text-[15px] font-bold text-[#F4F6F8]">
+            {googleCalendarConnected ? <Check className="h-4 w-4 text-[#D6DCE2]" /> : null}
+            {googleCalendarConnected ? "Google Calendar Live" : "Local + .ics Feed"}
+          </div>
+          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
+            {pendingApprovals.length > 0 ? `${pendingApprovals.length} awaiting approval` : "Zero blocked actions"}
+          </div>
+        </div>
+      </div>
+
+      {/* Natural-Language Quick-Add Bar */}
+      <form onSubmit={handleQuickSubmit} className="mb-5 flex flex-col gap-2 sm:flex-row">
+        <input
+          type="text"
+          value={quickDraft}
+          onChange={(e) => setQuickDraft(e.target.value)}
+          placeholder='Automate anything: "Every 3 days go to NUTM, Lagos + launch Maps + 5m heads-up on Telegram"'
+          aria-label="Create a new automation in plain English"
+          className="min-h-[44px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#14161A] px-4 py-2.5 text-[13.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none transition focus:border-[#F4F6F8]/60"
+        />
+        <button
+          type="submit"
+          className="min-h-[44px] rounded-xl bg-[#F4F6F8] px-5 py-2.5 text-[13px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+        >
+          Create in Chat
+        </button>
+      </form>
+
+      {/* Filter Ribbon */}
+      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Filter autopilot systems">
+        {tabs.map((t) => {
+          const active = filter === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(t.key)}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12.5px] font-bold transition ${
+                active
+                  ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
+                  : "border-[#A8B0B8]/20 bg-[#14161A] text-[#D6DCE2] hover:border-[#D6DCE2]/45"
+              }`}
+            >
+              <span>{t.label}</span>
+              <span className={`text-[11px] ${active ? "text-[#0D0E11]/75" : "text-[#A8B0B8]"}`}>{t.count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Empty State */}
+      {totalSystems === 0 && automations.length === 0 && (
+        <SpotlightCard className="p-8 text-center">
+          <Repeat className="mx-auto h-7 w-7 text-[#A8B0B8]" />
+          <h2 className="mt-3 text-[16px] font-bold text-[#F4F6F8]">No running systems yet</h2>
+          <p className="mx-auto mt-1 max-w-md text-[13px] text-[#A8B0B8]">
+            Tell Annie to set up recurring commutes with Maps links, public holiday greetings, site watchers, or renewal alerts.
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {[
+              "Remind me every 3 days to go to NUTM, Lagos and launch Maps with a 5-min heads-up on Telegram",
+              "Send a simple greeting to the team every public holiday on Discord",
+              "Create an inbound webhook trigger to notify me on Telegram",
+            ].map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                onClick={() => onAskInChat(sample)}
+                className="rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-2 text-left text-[12px] font-medium text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+              >
+                {sample}
+              </button>
+            ))}
+          </div>
+        </SpotlightCard>
+      )}
+
+      <div className="space-y-6">
+        {/* 1. Pending Approvals & A2A Holds */}
+        {(filter === "all" || filter === "approvals") && pendingApprovals.length > 0 && (
+          <section aria-label="Pending approvals">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Awaiting Approval</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {pendingApprovals.map((ap) => (
+                <SpotlightCard key={ap.id} className="p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2 text-[12px] font-bold text-[#F4F6F8]">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
+                      <span>{ap.actionType || "Action Approval"}</span>
+                    </div>
+                    <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
+                      Pending
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[13.5px] leading-snug text-[#D6DCE2]">{ap.summary}</p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onApproveAction(ap.id, true)}
+                      className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onApproveAction(ap.id, false)}
+                      className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </SpotlightCard>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 2. Elastic Automations (Commutes, Crons, Holidays, Conditions, Agent Tasks, Webhooks) */}
+        {(filter === "all" || filter === "automations") && automations.length > 0 && (
+          <section aria-label="Automations">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Automations &amp; Routines</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {automations.map((auto) => {
+                const { Icon, label } = automationMeta(auto.kind);
+                const mapsHref = safeHref(auto.action.mapsUrl);
+                const isPaused = auto.status === "paused";
+                const isBusy = busyId === auto.id;
+
+                return (
+                  <SpotlightCard key={auto.id} className="flex flex-col justify-between p-4">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                          <Icon className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                          <span>{label}</span>
+                        </div>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                            isPaused
+                              ? "border-[#A8B0B8]/25 bg-[#0D0E11] text-[#A8B0B8]"
+                              : "border-[#D6DCE2]/30 bg-[#1A1C20] text-[#F4F6F8]"
+                          }`}
+                        >
+                          {isPaused ? "Paused" : auto.status === "completed" ? "Done" : "Active"}
+                        </span>
+                      </div>
+
+                      <h3 className="mt-2 text-[15px] font-bold leading-snug text-[#F4F6F8]">{auto.title}</h3>
+
+                      <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+                        <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                          {formatTriggerBadge(auto)}
+                        </span>
+                        <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                          Next: {formatRelative(auto.nextRunAt)}
+                        </span>
+                        {auto.preAlerts.length > 0 && (
+                          <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                            {auto.preAlerts[0].offsetMinutes}m heads-up → {auto.action.type === "launch_maps" ? "Maps" : "Fire"}
+                          </span>
+                        )}
+                        {auto.approvalRequired && (
+                          <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                            Approval gated
+                          </span>
+                        )}
+                      </div>
+
+                      {auto.lastResult && (
+                        <p className="mt-2 truncate text-[12px] text-[#A8B0B8]">Last run: {auto.lastResult}</p>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#A8B0B8]/12 pt-3">
+                      {mapsHref && (
+                        <a
+                          href={mapsHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          Open Maps
+                        </a>
+                      )}
+                      {auto.webhookToken && (
+                        <button
+                          type="button"
+                          onClick={() => copyWebhook(auto.id, auto.webhookToken!)}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                        >
+                          {copiedId === auto.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copiedId === auto.id ? "Copied URL" : "Copy Webhook"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void runAction(auto.id, () => onToggleAutomation(auto.id))}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                      >
+                        {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                        {isPaused ? "Resume" : "Pause"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void runAction(auto.id, () => onRunAutomation(auto.id))}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        Run Now
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={`Delete ${auto.title}`}
+                        onClick={() => void runAction(auto.id, () => onDeleteAutomation(auto.id))}
+                        className="ml-auto inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#A8B0B8]/18 bg-[#0D0E11] text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8] disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </SpotlightCard>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 3. One-Off Reminders */}
+        {(filter === "all" || filter === "reminders") && upcomingRems.length > 0 && (
+          <section aria-label="Upcoming reminders">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Upcoming Reminders</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {upcomingRems.map((rem) => (
+                <SpotlightCard key={rem.id} className="p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                      <Bell className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                      <span>Reminder</span>
+                    </div>
+                    <span className="text-[12px] font-semibold text-[#D6DCE2]">{formatRelative(rem.eventAt)}</span>
+                  </div>
+                  <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{rem.title}</h3>
+                  <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
+                    {new Date(rem.eventAt).toLocaleString()}
+                    {rem.locationLabel ? ` · ${rem.locationLabel}` : ""}
+                  </p>
+                  <div className="mt-3 flex items-center gap-2">
+                    {rem.icsArtifactId && (
+                      <a
+                        href={`/artifacts/${rem.icsArtifactId}.ics`}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        .ics
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onCancelReminder(rem.title)}
+                      className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </SpotlightCard>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 4. Background URL Watchers */}
+        {(filter === "all" || filter === "watchers") && watchers.length > 0 && (
+          <section aria-label="Background URL watchers">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Background Watchers</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {watchers.map((w) => {
+                const href = safeHref(w.url);
+                return (
+                  <SpotlightCard key={w.id} className="p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <Radar className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                        <span>Site Monitor</span>
+                      </div>
+                      <span className="text-[11.5px] font-semibold text-[#D6DCE2]">{w.changeCount ?? 0} diffs</span>
+                    </div>
+                    <h3 className="mt-1.5 truncate text-[14.5px] font-bold text-[#F4F6F8]">{w.label}</h3>
+                    <p className="mt-0.5 truncate text-[12px] text-[#A8B0B8]">{w.url}</p>
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onAskInChat(`Check on ${w.url}`)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                      >
+                        Check Now
+                      </button>
+                      {href && (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                        >
+                          Open <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                  </SpotlightCard>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 5. Subscription Renewals */}
+        {(filter === "all" || filter === "renewals") && subscriptions.length > 0 && (
+          <section aria-label="Subscription renewals">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Subscription Radar</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {subscriptions.map((s) => (
+                <SpotlightCard key={s.id} className="p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                      <CreditCard className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                      <span>Renewal</span>
+                    </div>
+                    <span className="text-[13px] font-extrabold text-[#F4F6F8]">
+                      {s.amount} {s.currency}/{s.cadence}
+                    </span>
+                  </div>
+                  <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{s.vendor}</h3>
+                  <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                    {s.nextRenewalAt ? `Renews ${new Date(s.nextRenewalAt).toLocaleDateString()} · 3-day push alert armed` : "Renewal date pending"}
+                  </p>
+                </SpotlightCard>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </motion.div>
+  );
+}
