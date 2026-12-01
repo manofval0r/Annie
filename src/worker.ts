@@ -732,12 +732,36 @@ async function runD1Pipeline(
     });
   }
 
-  // Load recent conversation history + connected services so Annie has real multi-turn context
+  if (/^\/disconnect\b/.test(cleanLower)) {
+    if (msg.channel !== "web" && msg.senderId) {
+      await db
+        .prepare("DELETE FROM channel_identities WHERE channel = ? AND sender_id = ?")
+        .bind(msg.channel, msg.senderId)
+        .run()
+        .catch(() => {});
+      return finish(
+        "help",
+        "completed",
+        `Disconnected this **${msg.channel}** chat from your Annie Web Vault. Send \`/connect\` anytime to pair again.`,
+        { usedTools: ["Channel Pairing"] }
+      );
+    }
+    return finish(
+      "help",
+      "completed",
+      "To disconnect your account on Web, click the **Sign out** icon in the bottom-left sidebar.",
+      { usedTools: ["Channel Pairing"] }
+    );
+  }
+
+  // Load recent conversation history + connected services + active watchers + upcoming reminders so Annie has real live workspace awareness
   let recentHistory: Array<{ role: "user" | "assistant"; text: string }> = [];
   let connectedProviders: string[] = [];
+  let activeWatchers: Array<{ id: string; url: string; label: string; lastSnippet?: string; lastCheckedAt?: string; changeCount?: number }> = [];
+  let upcomingReminders: Array<{ id: string; title: string; eventAt: string }> = [];
   try {
     await ensureChatTable(db);
-    const [histRes, connRes] = await Promise.all([
+    const [histRes, connRes, watchRes, remRes] = await Promise.all([
       db
         .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
         .bind(userId)
@@ -746,16 +770,38 @@ async function runD1Pipeline(
         .prepare("SELECT provider FROM oauth_connections WHERE user_id = ?")
         .bind(userId)
         .all<{ provider: string }>(),
+      db
+        .prepare(
+          "SELECT id, url, label, last_snippet as lastSnippet, last_checked_at as lastCheckedAt, change_count as changeCount FROM background_tasks WHERE user_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 8"
+        )
+        .bind(userId)
+        .all<{ id: string; url: string; label: string; lastSnippet?: string; lastCheckedAt?: string; changeCount?: number }>()
+        .catch(() => ({ results: [] })),
+      db
+        .prepare(
+          "SELECT id, title, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? ORDER BY event_at ASC LIMIT 5"
+        )
+        .bind(userId, now.toISOString())
+        .all<{ id: string; title: string; eventAt: string }>()
+        .catch(() => ({ results: [] })),
     ]);
     recentHistory = histRes.results.reverse().map((r) => ({
       role: r.role === "user" ? "user" : "assistant",
       text: r.text,
     }));
     connectedProviders = connRes.results.map((r) => r.provider);
+    activeWatchers = watchRes.results ?? [];
+    upcomingReminders = remRes.results ?? [];
   } catch {
     // non-fatal
   }
-  const conversationCtx = { history: recentHistory, channel: msg.channel, connectedProviders };
+  const conversationCtx = {
+    history: recentHistory,
+    channel: msg.channel,
+    connectedProviders,
+    activeWatchers,
+    upcomingReminders,
+  };
 
   const parsed = await parseIntent(sanitised.clean, undefined, now, conversationCtx);
   await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
@@ -1011,7 +1057,11 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "calendar_list") {
-    const range = String(parsed.params.range || "today");
+    const hasSpecificDateMention =
+      /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b\d{1,2}(?:st|nd|rd|th)\b/i.test(
+        sanitised.clean
+      );
+    const range = hasSpecificDateMention ? "month" : String(parsed.params.range || "today");
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
     let startWindow = dayStart;
     let endWindow = new Date(dayStart.getTime() + 24 * 3600_000);
@@ -1067,20 +1117,21 @@ async function runD1Pipeline(
       return finish(parsed.intent, "completed", unlinked.reply, unlinked.extra);
     }
 
-    // Distinguish targeted factual questions ("any birthdays this week?", "who's birthday is on 6th?", "what time is...")
+    // Distinguish targeted factual questions ("any birthdays this week?", "who's birthday is on 6th?", "closest event?", "when do i have that meeting?")
     // from broad schedule views ("show my calendar", "what's due tomorrow", "any events today").
     const isSpecificQuestion =
-      /\b(?:any\s+(?!events?\b|plans?\b|meetings?\b)\w+|who(?:'s|\s+is)|whose|what\s+time|when\s+is|am\s+i\s+free|is\s+there\s+a)\b/i.test(
+      /\b(?:any\s+(?!events?\b|plans?\b|meetings?\b)\w+|who(?:'s|\s+is)|whose|what\s+time|when\s+(?:is|do\s+i)|am\s+i\s+free|is\s+there\s+a|closest|nearest|next\s+(?:event|meeting|appointment)|which\s+(?:is|one)|what\s+event\b.*\bon\b|on\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|\d{1,2}(?:st|nd|rd|th)))\b/i.test(
         sanitised.clean
       ) && !/\b(?:show|list|view|all|full)\s+(?:my\s+)?(?:calendar|schedule|events)\b/i.test(sanitised.clean);
 
     if (isSpecificQuestion) {
+      const nowLabel = formatHumanDate(now.toISOString(), now, timeZone);
       const eventContext =
         merged.length === 0
           ? `No events scheduled for ${rangeLabel}.`
           : merged.map((e) => `- ${e.title} (${e.timeLabel}${e.location ? `, ${e.location}` : ""})`).join("\n");
       const direct = await generateQuickReply(
-        `The user asked: "${sanitised.clean}".\nUsing ONLY these real calendar events for ${rangeLabel}, answer their exact question in 1-2 short, direct sentences. Do NOT list unrelated events.\n${eventContext}`,
+        `Current time: ${nowLabel}.\nThe user asked: "${sanitised.clean}".\nUsing ONLY these real calendar events for ${rangeLabel}, answer their exact question in 1-2 short, direct sentences (if they asked for the closest/next event, pick the soonest upcoming event after ${nowLabel}). Do NOT list unrelated events.\n${eventContext}`,
         conversationCtx
       );
       return finish(
@@ -1446,13 +1497,14 @@ async function runD1Pipeline(
         ? `${prefix} Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
         : prefix;
 
-      // When searching a specific topic/sender (e.g. jobs, Glassdoor, bills), synthesize across ALL matching emails
-      if (rawQuery && items.length > 0) {
+      // When searching a specific topic/sender OR asking for an inbox/email summary, synthesize across ALL matching emails
+      const wantsEmailSummary = /\b(?:summary|summarize|overview|digest|recent\s+emails?|latest\s+emails?)\b/i.test(sanitised.clean);
+      if ((rawQuery || wantsEmailSummary) && items.length > 0) {
         const digest = items
           .map((it, i) => `${i + 1}. From: ${it.from} | Subject: ${it.subject} | Date: ${it.date} | Preview: ${it.snippet}`)
           .join("\n");
         const synth = await generateQuickReply(
-          `The user asked: "${sanitised.clean}".\nHere are the ${items.length} matching Gmail emails:\n${digest}\n\nGive a crisp, complete overview covering ALL matching emails (group by sender/company if helpful, mention specific roles/offers/dates found, and finish every sentence cleanly).`,
+          `The user asked: "${sanitised.clean}".\nHere are the ${items.length} real Gmail emails:\n${digest}\n\nGive a crisp, complete overview covering ALL ${items.length} emails (mention senders, subjects, dates, and key takeaways; finish every sentence cleanly). Do not invent emails not listed above.`,
           conversationCtx
         );
         if (synth?.text) reply = synth.text;
@@ -2057,7 +2109,7 @@ async function runD1Pipeline(
       .join("\n");
 
     const synth = await generateQuickReply(
-      `The user asked: "${sanitised.clean}".\nUse the conversation history for continuity (never ask which site/topic they mean if it was already discussed) together with these live web search results to give a clear, complete answer in Markdown:\n${contextBlock}`,
+      `The user asked: "${sanitised.clean}".\nSTRICT GROUNDING RULE: Answer using ONLY facts explicitly present in the live search results below. NEVER invent or guess dates, CEOs, funding rounds, product releases, or statistics that are not in the results. If the results are sparse or outdated, say so plainly and offer to open a specific URL with Headless Chromium.\nLive search results:\n${contextBlock}`,
       conversationCtx
     );
 
@@ -2208,7 +2260,134 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "watch_url") {
-    if (String(parsed.params.action || "") === "stop") {
+    const watchAction = String(parsed.params.action || "start");
+
+    if (watchAction === "list" || watchAction === "check") {
+      const { results: active } = await db
+        .prepare(
+          "SELECT id, url, label, last_hash as lastHash, last_snippet as lastSnippet, last_checked_at as lastCheckedAt, change_count as changeCount FROM background_tasks WHERE user_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 8"
+        )
+        .bind(userId)
+        .all<{
+          id: string;
+          url: string;
+          label: string;
+          lastHash: string | null;
+          lastSnippet: string | null;
+          lastCheckedAt: string | null;
+          changeCount: number;
+        }>()
+        .catch(() => ({ results: [] }));
+
+      if (active.length === 0) {
+        return finish(
+          parsed.intent,
+          "completed",
+          'You don\'t have any active background watchers right now. Give me a URL — e.g. *"Watch https://news.ycombinator.com for changes"* — and I\'ll monitor it every 5 minutes.',
+          { usedTools: ["Background Watcher"] }
+        );
+      }
+
+      if (watchAction === "list") {
+        const lines = active.map((w) => {
+          const checked = w.lastCheckedAt ? formatHumanDate(w.lastCheckedAt, now, timeZone) : "pending";
+          return `- **${w.id}** — [${w.url}](${w.url}) · last checked **${checked}** · **${w.changeCount}** change${w.changeCount === 1 ? "" : "s"}`;
+        });
+        return finish(
+          parsed.intent,
+          "completed",
+          `**Active background watchers (${active.length}):**\n${lines.join("\n")}`,
+          { usedTools: ["Background Watcher", "Cloudflare Cron"] }
+        );
+      }
+
+      // action === "check": find targeted watcher (by watcherId, url, or default most recent) and run a live check
+      const targetId = String(parsed.params.watcherId || "");
+      const targetUrl = String(parsed.params.url || "");
+      const target =
+        active.find((w) => targetId && w.id === targetId) ??
+        active.find((w) => targetUrl && w.url === targetUrl) ??
+        active[0];
+
+      let domain = target.url;
+      try {
+        domain = new URL(target.url).hostname.replace(/^www\./, "");
+      } catch {
+        // keep raw
+      }
+
+      try {
+        const fresh = await browseUrl(target.url, { browserBinding: extra.browserBinding, screenshot: false });
+        const changed = Boolean(target.lastHash && fresh.contentHash !== target.lastHash);
+        const newChangeCount = target.changeCount + (changed ? 1 : 0);
+        await db
+          .prepare(
+            "UPDATE background_tasks SET last_hash = ?, last_snippet = ?, last_checked_at = ?, change_count = ? WHERE id = ?"
+          )
+          .bind(fresh.contentHash, fresh.summary.slice(0, 260), now.toISOString(), newChangeCount, target.id)
+          .run()
+          .catch(() => {});
+
+        await d1AppendAudit(db, {
+          runId,
+          actor: "watcher",
+          type: "watcher_checked",
+          summary: `Live-checked watcher ${target.id} (${fresh.domain}): ${changed ? "CHANGED" : "no change"}`,
+        });
+
+        const statusLine = changed
+          ? `**Update detected** on watched site **[${fresh.title}](${fresh.url})** (\`${target.id}\`).`
+          : `Checked watched site **[${fresh.title}](${fresh.url})** (\`${target.id}\`) — **no major structural change** since the last check.`;
+
+        const synth = await generateQuickReply(
+          `The user asked: "${sanitised.clean}".\nThis is a LIVE snapshot just fetched from their watched URL (${fresh.url}, watcher ${target.id}, ${changed ? "CHANGED since last check" : "unchanged since last check"}).\nSTRICT GROUNDING RULE: Summarize ONLY what is actually in the live page text below in 3-5 crisp bullets. Never invent stories, dates, or facts not present below.\nLive page text:\n${fresh.summary.slice(0, 2200)}`,
+          conversationCtx
+        );
+
+        return finish(
+          parsed.intent,
+          "completed",
+          synth?.text ? `${statusLine}\n\n${synth.text}` : `${statusLine}\n\n${fresh.summary.slice(0, 420)}`,
+          {
+            usedTools: ["Background Watcher", "Headless Chromium", fresh.domain],
+            card: {
+              type: "watcher",
+              id: target.id,
+              url: fresh.url,
+              domain: fresh.domain,
+              label: target.label,
+              lastHash: fresh.contentHash,
+              status: "active",
+            },
+          }
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "temporary fetch error";
+        const lastChecked = target.lastCheckedAt ? formatHumanDate(target.lastCheckedAt, now, timeZone) : "recently";
+        const fallbackNote = target.lastSnippet
+          ? `\n\n**Last recorded snapshot (${lastChecked}):**\n${target.lastSnippet}`
+          : "";
+        return finish(
+          parsed.intent,
+          "completed",
+          `Watcher **${target.id}** for **[${domain}](${target.url})** is active (${target.changeCount} change${target.changeCount === 1 ? "" : "s"} so far), but a live re-check hit a temporary error (${reason}).${fallbackNote}`,
+          {
+            usedTools: ["Background Watcher", domain],
+            card: {
+              type: "watcher",
+              id: target.id,
+              url: target.url,
+              domain,
+              label: target.label,
+              lastHash: target.lastHash || "",
+              status: "active",
+            },
+          }
+        );
+      }
+    }
+
+    if (watchAction === "stop") {
       const { results: active } = await db
         .prepare("SELECT id, url, label FROM background_tasks WHERE user_id = ? AND status = 'active'")
         .bind(userId)
@@ -2219,20 +2398,29 @@ async function runD1Pipeline(
           usedTools: ["Background Watcher"],
         });
       }
-      await db
-        .prepare("UPDATE background_tasks SET status = 'stopped' WHERE user_id = ? AND status = 'active'")
-        .bind(userId)
-        .run();
+      const lowerQ = String(parsed.params.query || sanitised.clean).toLowerCase();
+      const matched = active.filter((w) => {
+        try {
+          const host = new URL(w.url).hostname.replace(/^www\./, "").toLowerCase();
+          return host.split(".").some((p) => p.length >= 4 && lowerQ.includes(p)) || lowerQ.includes(w.id.toLowerCase());
+        } catch {
+          return false;
+        }
+      });
+      const toStop = matched.length > 0 ? matched : active;
+      for (const w of toStop) {
+        await db.prepare("UPDATE background_tasks SET status = 'stopped' WHERE id = ? AND user_id = ?").bind(w.id, userId).run();
+      }
       await d1AppendAudit(db, {
         runId,
         actor: "watcher",
         type: "watcher_stopped",
-        summary: `Stopped ${active.length} active background watcher(s)`,
+        summary: `Stopped ${toStop.length} active background watcher(s)`,
       });
       return finish(
         parsed.intent,
         "completed",
-        `Stopped **${active.length}** active background watcher${active.length === 1 ? "" : "s"} (${active.map((w) => w.id).join(", ")}). Cron won't check ${active.length === 1 ? "it" : "them"} anymore.`,
+        `Stopped **${toStop.length}** active background watcher${toStop.length === 1 ? "" : "s"} (${toStop.map((w) => w.id).join(", ")}). Cron won't check ${toStop.length === 1 ? "it" : "them"} anymore.`,
         { usedTools: ["Background Watcher", "Cloudflare Cron"] }
       );
     }

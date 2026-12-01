@@ -12,8 +12,8 @@ function isSafeHref(raw: string): boolean {
 
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  // Matches: [label](url), `code`, **bold**, *italic*, or bare https:// URL
-  const tokenRe = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|(https?:\/\/[^\s<>()]+))/g;
+  // Matches: [label](url), `code`, **bold**, ~~strike~~, *italic*, or bare https:// URL
+  const tokenRe = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*|(https?:\/\/[^\s<>()]+))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let key = 0;
@@ -51,13 +51,19 @@ function renderInline(text: string): ReactNode[] {
       );
     } else if (m[6]) {
       nodes.push(
-        <em key={key++} className="italic text-[#D6DCE2]">
+        <del key={key++} className="text-[#A8B0B8] line-through">
           {m[6]}
+        </del>
+      );
+    } else if (m[7]) {
+      nodes.push(
+        <em key={key++} className="italic text-[#D6DCE2]">
+          {m[7]}
         </em>
       );
-    } else if (m[7] && isSafeHref(m[7])) {
-      const cleanUrl = m[7].replace(/[.,;!?]+$/, "");
-      const trailing = m[7].slice(cleanUrl.length);
+    } else if (m[8] && isSafeHref(m[8])) {
+      const cleanUrl = m[8].replace(/[.,;!?]+$/, "");
+      const trailing = m[8].slice(cleanUrl.length);
       nodes.push(
         <Fragment key={key++}>
           <a
@@ -81,6 +87,18 @@ function renderInline(text: string): ReactNode[] {
     nodes.push(<Fragment key={key++}>{text.slice(last)}</Fragment>);
   }
   return nodes;
+}
+
+function parseTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return false;
+  const cells = parseTableRow(trimmed);
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -128,11 +146,77 @@ export function MarkdownText({ content }: { content: string }) {
           idx++;
           continue;
         }
-        // Headings
-        const hMatch = trimmed.match(/^(#{1,3})\s+(.+)/);
-        if (hMatch) {
+        // Horizontal rule
+        if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+          blocks.push(<hr key={key++} className="my-2.5 border-t border-[#A8B0B8]/20" />);
+          idx++;
+          continue;
+        }
+        // GFM Table
+        if (trimmed.includes("|") && idx + 1 < lines.length && isTableSeparator(lines[idx + 1])) {
+          const headers = parseTableRow(trimmed);
+          idx += 2;
+          const rows: string[][] = [];
+          while (idx < lines.length && lines[idx].trim().includes("|") && !/^[-*•]\s+/.test(lines[idx].trim())) {
+            rows.push(parseTableRow(lines[idx]));
+            idx++;
+          }
           blocks.push(
-            <div key={key++} className="mt-2 mb-1 text-[15.5px] font-extrabold text-[#F4F6F8]">
+            <div key={key++} className="annie-scroll my-2.5 overflow-x-auto rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]/80">
+              <table className="w-full border-collapse text-left text-[13.5px]">
+                <thead>
+                  <tr className="border-b border-[#A8B0B8]/20 bg-[#1A1C20]">
+                    {headers.map((h, hi) => (
+                      <th key={hi} className="px-3 py-2 font-extrabold text-[#F4F6F8] whitespace-nowrap">
+                        {renderInline(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#A8B0B8]/12">
+                  {rows.map((row, ri) => (
+                    <tr key={ri} className="align-top transition-colors hover:bg-[#1A1C20]/50">
+                      {headers.map((_, ci) => (
+                        <td key={ci} className="px-3 py-2 leading-relaxed text-[#D6DCE2]">
+                          {renderInline(row[ci] ?? "")}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+          continue;
+        }
+        // Blockquote
+        if (/^>\s?/.test(trimmed)) {
+          const qLines: string[] = [];
+          while (idx < lines.length && /^>\s?/.test(lines[idx].trim())) {
+            qLines.push(lines[idx].trim().replace(/^>\s?/, ""));
+            idx++;
+          }
+          blocks.push(
+            <blockquote
+              key={key++}
+              className="my-2 border-l-2 border-[#A8B0B8]/40 pl-3 text-[14px] italic text-[#D6DCE2]"
+            >
+              {qLines.map((ql, qi) => (
+                <p key={qi} className="my-0.5">
+                  {renderInline(ql)}
+                </p>
+              ))}
+            </blockquote>
+          );
+          continue;
+        }
+        // Headings
+        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)/);
+        if (hMatch) {
+          const level = hMatch[1].length;
+          const sizeClass = level === 1 ? "text-[17px]" : level === 2 ? "text-[16px]" : "text-[15px]";
+          blocks.push(
+            <div key={key++} className={`mt-2.5 mb-1 font-extrabold text-[#F4F6F8] ${sizeClass}`}>
               {renderInline(hMatch[2])}
             </div>
           );
