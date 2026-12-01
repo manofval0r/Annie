@@ -721,7 +721,7 @@ async function runD1Pipeline(
     const connectReply = [
       "**Pair this chat with your Annie Web Vault:**",
       "1. Open [anny-bre.pages.dev](https://anny-bre.pages.dev) and sign in with Google.",
-      "2. Tap **Pair Phone** in the sidebar (or Integrations).",
+      "2. Open **Devices** in the sidebar.",
       "3. Tap **Open in Telegram** for one-tap pairing, or paste your `LINK-XXXXXX` code right here.",
       "",
       "Once paired, this chat shares your encrypted Gmail, Google Calendar, reminders, and memory.",
@@ -732,13 +732,47 @@ async function runD1Pipeline(
     });
   }
 
-  if (/^\/disconnect\b/.test(cleanLower)) {
+  if (/^(?:\/disconnect(?:\s+confirm)?|yes\s+disconnect)\b/i.test(cleanLower)) {
+    const isConfirmed = /^(?:\/disconnect\s+confirm|yes\s+disconnect)\b/i.test(cleanLower);
     if (msg.channel !== "web" && msg.senderId) {
+      const existing = await db
+        .prepare("SELECT id FROM channel_identities WHERE channel = ? AND sender_id = ?")
+        .bind(msg.channel, msg.senderId)
+        .first<{ id: string }>()
+        .catch(() => null);
+
+      if (!existing) {
+        return finish(
+          "help",
+          "completed",
+          `This **${msg.channel}** chat isn't connected to an Annie Web Vault yet. Send \`/connect\` anytime to pair.`,
+          { usedTools: ["Channel Pairing"] }
+        );
+      }
+
+      if (!isConfirmed) {
+        return finish(
+          "help",
+          "completed",
+          `Confirm you want to disconnect this **${msg.channel}** chat from Annie.\n\nIf you disconnect, this chat will stop receiving synced reminders, Google Calendar/Gmail access, and watcher alerts.\n\nReply \`YES disconnect\` (or \`/disconnect confirm\`) to confirm, or ignore this message to stay connected.`,
+          {
+            usedTools: ["Channel Pairing"],
+            followUps: ["YES disconnect", "Keep connected"],
+          }
+        );
+      }
+
       await db
         .prepare("DELETE FROM channel_identities WHERE channel = ? AND sender_id = ?")
         .bind(msg.channel, msg.senderId)
         .run()
         .catch(() => {});
+      await d1AppendAudit(db, {
+        runId,
+        actor: "user",
+        type: "channel_disconnected",
+        summary: `User confirmed disconnect of ${msg.channel} device (${existing.id})`,
+      });
       return finish(
         "help",
         "completed",
@@ -749,7 +783,7 @@ async function runD1Pipeline(
     return finish(
       "help",
       "completed",
-      "To disconnect your account on Web, click the **Sign out** icon in the bottom-left sidebar.",
+      "To manage or disconnect paired devices on Web, open **Devices** in the sidebar. To sign out of this browser, click the **Sign out** icon at the bottom-left.",
       { usedTools: ["Channel Pairing"] }
     );
   }
@@ -2878,7 +2912,53 @@ app.post("/api/link-code", async (c) => {
     .prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)")
     .bind(linkCode, userId, exp)
     .run();
-  return c.json({ userId, linkCode });
+  return c.json({ userId, linkCode, expiresAt: exp });
+});
+
+app.get("/api/devices", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const { results } = await db
+    .prepare(
+      "SELECT id, channel, sender_id as senderId, verified_at as verifiedAt FROM channel_identities WHERE user_id = ? AND channel != 'web' ORDER BY verified_at DESC LIMIT 30"
+    )
+    .bind(userId)
+    .all<{ id: string; channel: string; senderId: string; verifiedAt: string }>()
+    .catch(() => ({ results: [] }));
+
+  const devices = results.map((row) => {
+    const raw = row.senderId || "";
+    const masked =
+      raw.length <= 6 ? `${raw.slice(0, 2)}***` : `${raw.slice(0, 3)}•••${raw.slice(-4)}`;
+    return {
+      id: row.id,
+      channel: row.channel,
+      handle: masked,
+      verifiedAt: row.verifiedAt,
+    };
+  });
+
+  return c.json({ userId, devices });
+});
+
+app.delete("/api/devices/:id", async (c) => {
+  const db = c.env.DB;
+  const id = c.req.param("id");
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const existing = await db
+    .prepare("SELECT id, channel FROM channel_identities WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<{ id: string; channel: string }>()
+    .catch(() => null);
+  if (!existing) return c.json({ error: "Device not found" }, 404);
+
+  await db
+    .prepare("DELETE FROM channel_identities WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .run();
+  return c.json({ ok: true, id: existing.id, channel: existing.channel });
 });
 
 app.get("/api/reminders", async (c) => {
