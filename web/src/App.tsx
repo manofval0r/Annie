@@ -360,6 +360,7 @@ export default function App() {
   const [activeTools, setActiveTools] = useState<string[]>([]);
   const [toolIndex, setToolIndex] = useState(0);
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
+  const [historyRevealed, setHistoryRevealed] = useState(false);
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -393,6 +394,7 @@ export default function App() {
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const mainRef = useRef<HTMLElement | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
 
   const refreshMessages = async () => {
     try {
@@ -544,9 +546,9 @@ export default function App() {
     return id;
   };
 
-  // Auto-scroll the <main> container all the way past the bottom spacer so replies never sit behind FloatingComposer
+  // Auto-scroll the <main> container all the way past the bottom spacer when history is visible
   useEffect(() => {
-    if (tab !== "chat") return;
+    if (tab !== "chat" || !historyRevealed) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const frame = window.requestAnimationFrame(() => {
       const el = mainRef.current;
@@ -555,10 +557,11 @@ export default function App() {
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messages.length, busy, tab]);
+  }, [messages.length, busy, tab, historyRevealed]);
 
   const handleSend = async (text: string) => {
     if (busy) return;
+    setHistoryRevealed(true);
     pushMsg({ role: "user", text, channel: "web" });
     setBusy(true);
     const statusText = inferWorkingStatus(text);
@@ -613,6 +616,7 @@ export default function App() {
         pushMsg({ role: "annie", text: "PDF upload failed: file exceeds 2 MB limit." });
         return;
       }
+      setHistoryRevealed(true);
       pushMsg({ role: "user", text: `Uploaded PDF: ${file.name}` });
       setBusy(true);
       try {
@@ -643,6 +647,7 @@ export default function App() {
     try {
       await postJson("/auth/logout", {});
       setMessages([]);
+      setHistoryRevealed(false);
       setReminders([]);
       setConnections([]);
       setTraces([]);
@@ -764,6 +769,7 @@ export default function App() {
           }
         }
         setTab("chat");
+        setHistoryRevealed(true);
         pushMsg({ role: "proactive", text: a.body, mapsUrl: safeUrl });
         void refreshReminders();
         void refreshEvents();
@@ -1223,7 +1229,30 @@ export default function App() {
           </div>
         </header>
 
-        <main ref={mainRef} className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
+        <main
+          ref={mainRef}
+          onWheel={(e) => {
+            if (tab === "chat" && !historyRevealed && messages.length > 0 && e.deltaY < -8) {
+              setHistoryRevealed(true);
+            }
+          }}
+          onTouchStart={(e) => {
+            touchStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(e) => {
+            if (tab === "chat" && !historyRevealed && messages.length > 0 && touchStartYRef.current !== null) {
+              const dy = (e.touches[0]?.clientY ?? 0) - touchStartYRef.current;
+              if (dy > 36) {
+                touchStartYRef.current = null;
+                setHistoryRevealed(true);
+              }
+            }
+          }}
+          onTouchEnd={() => {
+            touchStartYRef.current = null;
+          }}
+          className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}
+        >
           <AnimatePresence>
             {uiNotice && (
               <motion.div
@@ -1309,8 +1338,20 @@ export default function App() {
                 transition={{ duration: 0.18 }}
                 className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
               >
-                {messages.length === 0 ? (
+                {messages.length === 0 || !historyRevealed ? (
                   <div className="my-auto flex flex-col items-center pb-28 text-center">
+                    {messages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setHistoryRevealed(true)}
+                        className="mb-6 inline-flex min-h-[34px] items-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20]/80 px-4 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                      >
+                        <span>↑</span>
+                        <span>
+                          {structuredTurns.length} earlier conversation{structuredTurns.length === 1 ? "" : "s"} · scroll up or swipe down
+                        </span>
+                      </button>
+                    )}
                     <motion.div layoutId="annie-mascot-hero" className="mb-4">
                       <AnnieMascot size={84} state={busy ? "thinking" : "idle"} />
                     </motion.div>
@@ -2846,14 +2887,16 @@ export default function App() {
 
         {tab === "chat" && (
           <>
-            <ChatTickNav turns={chatTurns} activeId={activeTurnId} onJump={handleJumpToTurn} />
+            {historyRevealed && (
+              <ChatTickNav turns={chatTurns} activeId={activeTurnId} onJump={handleJumpToTurn} />
+            )}
             <FloatingComposer
               onSend={handleSend}
               onAttachFile={handleAttach}
               disabled={busy}
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}
-              showCat={messages.length > 0}
+              showCat={historyRevealed && messages.length > 0}
               statusLabel={workingStatus}
               inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
             />

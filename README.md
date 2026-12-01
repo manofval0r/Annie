@@ -34,7 +34,7 @@ Open `http://localhost:3000`:
 ```bash
 npm run build                                            # TypeScript typecheck (backend)
 npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
-npm test                                                 # 75 unit & HTTP integration tests (21 test files)
+npm test                                                 # 82 unit & HTTP integration tests (22 test files)
 npm run trap                                             # Run 20-file Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
