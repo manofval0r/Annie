@@ -44,6 +44,7 @@ import type { PairedDevice } from "./views/DevicesView";
 import type {
   AutopilotApproval,
   AutopilotAutomation,
+  AutopilotPeerProposal,
   AutopilotSubscription,
   AutopilotWatcher,
   ReminderItem,
@@ -338,6 +339,7 @@ export default function App() {
   const [autopilotWatchers, setAutopilotWatchers] = useState<AutopilotWatcher[]>([]);
   const [autopilotSubs, setAutopilotSubs] = useState<AutopilotSubscription[]>([]);
   const [autopilotApprovals, setAutopilotApprovals] = useState<AutopilotApproval[]>([]);
+  const [peerProposals, setPeerProposals] = useState<AutopilotPeerProposal[]>([]);
   const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [mcpConfigured, setMcpConfigured] = useState(false);
@@ -437,11 +439,13 @@ export default function App() {
           watchers?: AutopilotWatcher[];
           subscriptions?: AutopilotSubscription[];
           pendingApprovals?: AutopilotApproval[];
+          peerProposals?: AutopilotPeerProposal[];
         };
         setAutomations(data.automations ?? []);
         setAutopilotWatchers(data.watchers ?? []);
         setAutopilotSubs(data.subscriptions ?? []);
         setAutopilotApprovals(data.pendingApprovals ?? []);
+        setPeerProposals(data.peerProposals ?? []);
       }
     } catch {
       // ignore offline
@@ -460,6 +464,15 @@ export default function App() {
 
   const handleDeleteAutomation = async (id: string) => {
     const res = await fetch(`/api/automations/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) await refreshReminders();
+  };
+
+  const handleRespondPeerProposal = async (id: string, decision: "approved" | "declined") => {
+    const res = await fetch(`/api/peers/proposals/${encodeURIComponent(id)}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    });
     if (res.ok) await refreshReminders();
   };
 
@@ -792,6 +805,7 @@ export default function App() {
       setAutopilotWatchers([]);
       setAutopilotSubs([]);
       setAutopilotApprovals([]);
+      setPeerProposals([]);
       setConnections([]);
       setTraces([]);
       setDevices([]);
@@ -2147,12 +2161,14 @@ export default function App() {
                   watchers={autopilotWatchers}
                   subscriptions={autopilotSubs}
                   pendingApprovals={autopilotApprovals}
+                  peerProposals={peerProposals}
                   googleCalendarConnected={googleCalendarConnected}
                   calendarFeedPath={calendarFeedPath}
                   onAskInChat={handleAskInChat}
                   onToggleAutomation={handleToggleAutomation}
                   onRunAutomation={handleRunAutomation}
                   onDeleteAutomation={handleDeleteAutomation}
+                  onRespondPeerProposal={handleRespondPeerProposal}
                   onTick={() => void handleTick()}
                   onOpenMonthlyPlanner={() => {
                     setTab("chat");
