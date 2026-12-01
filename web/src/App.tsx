@@ -376,6 +376,7 @@ export default function App() {
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [verifiedRuns, setVerifiedRuns] = useState<Record<string, { valid: boolean; count: number; error?: string }>>({});
   const [sseConnected, setSseConnected] = useState(false);
+  const [wsConnected, setWsConnected] = useState(false);
 
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const mainRef = useRef<HTMLElement | null>(null);
@@ -503,7 +504,37 @@ export default function App() {
       }
     });
     sse.onerror = () => setSseConnected(false);
-    return () => sse.close();
+
+    // Real-time Durable Object WebSocket hub (replaces polling when connected)
+    let ws: WebSocket | null = null;
+    try {
+      const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${wsProto}//${window.location.host}/ws`);
+      ws.onopen = () => setWsConnected(true);
+      ws.onclose = () => setWsConnected(false);
+      ws.onerror = () => setWsConnected(false);
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(String(ev.data)) as { type?: string; channel?: string };
+          if (data.type === "chat_update") {
+            if (data.channel && data.channel !== "web") void refreshMessages();
+            void refreshEvents();
+          } else if (data.type === "reminder_alert") {
+            void refreshReminders();
+            void refreshEvents();
+          }
+        } catch {
+          // ignore pong or non-JSON frames
+        }
+      };
+    } catch {
+      setWsConnected(false);
+    }
+
+    return () => {
+      sse.close();
+      ws?.close();
+    };
   }, []);
 
   // Global Cmd+K / Ctrl+K shortcut for Command Palette
@@ -518,13 +549,14 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Keep Monitor synced with D1 on Cloudflare Workers where SSE is short-lived
+  // Keep Monitor synced with D1 only as a fallback when real-time WebSocket is offline
   useEffect(() => {
     if (tab !== "monitor") return;
     void refreshEvents();
+    if (wsConnected) return;
     const id = window.setInterval(() => void refreshEvents(), 3500);
     return () => window.clearInterval(id);
-  }, [tab]);
+  }, [tab, wsConnected]);
 
   // Cycle through active APIs/integrations in the top-right pill when multiple were used
   useEffect(() => {
