@@ -126,6 +126,18 @@ export type UiCard =
       to: string;
       subject: string;
       body: string;
+    }
+  | {
+      type: "subscriptions";
+      monthlyBurn: Record<string, number>;
+      items: Array<{
+        id: string;
+        vendor: string;
+        amount: number;
+        currency: string;
+        cadence: string;
+        nextRenewalAt: string | null;
+      }>;
     };
 
 interface ChatCardProps {
@@ -1001,6 +1013,42 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
         <div className="annie-scroll max-h-[220px] overflow-y-auto px-4 py-3 text-[13px] leading-relaxed text-[#D6DCE2] whitespace-pre-wrap">
           {card.body}
         </div>
+      </div>
+    );
+  }
+
+  if (card.type === "subscriptions") {
+    const burnEntries = Object.entries(card.monthlyBurn);
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="text-[13.5px] font-extrabold text-[#F4F6F8]">Subscription &amp; Renewal Radar</div>
+          {burnEntries.length > 0 && (
+            <span className="rounded-md border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-0.5 font-mono text-[11.5px] font-bold text-[#F4F6F8]">
+              {burnEntries.map(([cur, amt]) => `${amt.toFixed(2)} ${cur}/mo`).join(" · ")}
+            </span>
+          )}
+        </div>
+        {card.items.length === 0 ? (
+          <div className="px-4 py-3 text-[13px] text-[#A8B0B8]">No recurring subscriptions tracked yet.</div>
+        ) : (
+          <div className="annie-scroll max-h-[260px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
+            {card.items.map((s) => (
+              <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{s.vendor}</div>
+                  <div className="text-[11.5px] text-[#A8B0B8]">
+                    {s.cadence}
+                    {s.nextRenewalAt ? ` · renews ${new Date(s.nextRenewalAt).toLocaleDateString()}` : ""}
+                  </div>
+                </div>
+                <span className="shrink-0 font-mono text-[13px] font-extrabold text-[#F4F6F8]">
+                  {s.amount} {s.currency}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
