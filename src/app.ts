@@ -259,6 +259,39 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     return c.json({ userId, linkCode });
   });
 
+  app.get("/api/devices", (c) => {
+    const senderId = c.req.query("senderId") || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const rows = db
+      .prepare(
+        "SELECT id, channel, sender_id as senderId, verified_at as verifiedAt FROM channel_identities WHERE user_id = ? AND channel != 'web' ORDER BY verified_at DESC LIMIT 30"
+      )
+      .all(userId) as Array<{ id: string; channel: string; senderId: string; verifiedAt: string }>;
+    const devices = rows.map((row) => ({
+      id: row.id,
+      channel: row.channel,
+      handle: row.senderId.length <= 6 ? `${row.senderId.slice(0, 2)}***` : `${row.senderId.slice(0, 3)}•••${row.senderId.slice(-4)}`,
+      verifiedAt: row.verifiedAt,
+    }));
+    return c.json({ userId, devices });
+  });
+
+  app.delete("/api/devices/:id", (c) => {
+    const id = c.req.param("id");
+    const senderId = c.req.query("senderId") || "web-sandbox";
+    const userId = resolveChannelUserId(db, "web", senderId);
+    const res = db
+      .prepare("DELETE FROM channel_identities WHERE id = ? AND user_id = ?")
+      .run(id, userId);
+    if (res.changes === 0) return c.json({ error: "Device not found" }, 404);
+    return c.json({ ok: true, id });
+  });
+
+  app.get("/api/watchers", (c) => {
+    // shortcut: local SQLite dev server doesn't run Cloudflare Cron background_tasks; return empty list cleanly instead of 404
+    return c.json({ watchers: [] });
+  });
+
   app.get("/api/reminders", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
     const userId = resolveChannelUserId(db, "web", senderId);
