@@ -292,6 +292,10 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     return c.json({ watchers: [] });
   });
 
+  app.get("/api/push/config", (c) => {
+    return c.json({ enabled: false, publicKey: null, subscribedCount: 0 });
+  });
+
   app.get("/api/reminders", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
     const userId = resolveChannelUserId(db, "web", senderId);

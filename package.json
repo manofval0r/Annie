@@ -20,6 +20,7 @@
     "msg": "tsx src/channels/mock-cli.ts"
   },
   "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
     "@cloudflare/puppeteer": "^2.0.1",
     "better-auth": "^1.2.0",
     "chrono-node": "^2.10.3",

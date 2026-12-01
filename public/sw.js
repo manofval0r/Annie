@@ -1,18 +1,17 @@
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
-
 self.addEventListener("push", (event) => {
-  let data = { title: "Annie Reminder", body: "Check your upcoming event.", url: "/" };
-  if (event.data) {
-    try {
-      data = { ...data, ...event.data.json() };
-    } catch {
-      data.body = event.data.text() || data.body;
+  let data = { title: "Annie", body: "You have a new update.", url: "/", tag: "annie-alert" };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
     }
+  } catch {
+    if (event.data) data.body = event.data.text();
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Annie", {
-      body: data.body || "",
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      tag: data.tag,
       data: { url: data.url || "/" },
     })
   );
@@ -20,6 +19,17 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = event.notification.data?.url || "/";
-  event.waitUntil(self.clients.openWindow(target));
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
 });

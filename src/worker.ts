@@ -32,6 +32,7 @@ import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
+import { isValidPushEndpoint, sendWebPushToSubscriptions } from "./tools/web-push.js";
 import { searchWebOpen } from "./tools/web-search.js";
 import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
 
@@ -75,6 +76,10 @@ interface WorkerEnv {
   DISCORD_PUBLIC_KEY?: string;
   NTFY_TOPIC?: string;
   ANNIE_MCP_TOKEN?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  SEARXNG_URL?: string;
 }
 
 const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
@@ -103,6 +108,10 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "DISCORD_PUBLIC_KEY",
   "NTFY_TOPIC",
   "ANNIE_MCP_TOKEN",
+  "VAPID_PUBLIC_KEY",
+  "VAPID_PRIVATE_KEY",
+  "VAPID_SUBJECT",
+  "SEARXNG_URL",
 ];
 
 function syncEnv(env: WorkerEnv): void {
@@ -2691,6 +2700,30 @@ async function runD1Pipeline(
   );
 }
 
+async function dispatchUserWebPush(
+  db: D1Database,
+  userId: string,
+  payload: { title: string; body: string; url?: string; tag?: string }
+): Promise<number> {
+  const publicKey = (process.env.VAPID_PUBLIC_KEY || "").trim();
+  const privateKey = (process.env.VAPID_PRIVATE_KEY || "").trim();
+  const subject = (process.env.VAPID_SUBJECT || "mailto:annie@anny-bre.pages.dev").trim();
+  if (!publicKey || !privateKey) return 0;
+
+  const { results: subs } = await db
+    .prepare("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10")
+    .bind(userId)
+    .all<{ id: string; endpoint: string; p256dh: string; auth: string }>()
+    .catch(() => ({ results: [] }));
+  if (subs.length === 0) return 0;
+
+  const { sent, expiredIds } = await sendWebPushToSubscriptions(subs, payload, { publicKey, privateKey, subject });
+  for (const id of expiredIds) {
+    await db.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(id).run().catch(() => {});
+  }
+  return sent;
+}
+
 async function runD1Heartbeat(db: D1Database, now = new Date()) {
   const { results: due } = await db
     .prepare(
@@ -2745,6 +2778,12 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     if (rem.channel === "telegram") {
       await telegramAdapter.sendReply(rem.sender_id, body, buttons).catch(() => {});
     }
+    await dispatchUserWebPush(db, rem.user_id, {
+      title: `Annie: ${rem.title}`,
+      body,
+      url: "https://anny-bre.pages.dev",
+      tag: `rem-${rem.id}`,
+    }).catch(() => {});
 
     await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
     await d1AppendAudit(db, { runId: rem.run_id, actor: "system", type: "proactive_heartbeat_sent", summary: `Dispatched T-30m alert for ${rem.id}` });
@@ -2998,6 +3037,57 @@ app.delete("/api/devices/:id", async (c) => {
     .bind(id, userId)
     .run();
   return c.json({ ok: true, id: existing.id, channel: existing.channel });
+});
+
+app.get("/api/push/config", async (c) => {
+  const db = c.env.DB;
+  const publicKey = (process.env.VAPID_PUBLIC_KEY || "").trim() || null;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const row = await db
+    .prepare("SELECT COUNT(*) as cnt FROM push_subscriptions WHERE user_id = ?")
+    .bind(userId)
+    .first<{ cnt: number }>()
+    .catch(() => ({ cnt: 0 }));
+  return c.json({ enabled: Boolean(publicKey), publicKey, subscribedCount: Number(row?.cnt ?? 0) });
+});
+
+app.post("/api/push/subscribe", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const body = (await c.req.json().catch(() => null)) as {
+    senderId?: string;
+    subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+  } | null;
+  const sub = body?.subscription;
+  if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth || !isValidPushEndpoint(sub.endpoint)) {
+    return c.json({ error: "Invalid push subscription payload" }, 400);
+  }
+  const userId = sessionUid ?? (await resolveUserId(db, "web", body?.senderId || "web-sandbox"));
+  const id = `ps-${randomBytes(5).toString("hex")}`;
+  const ua = (c.req.header("user-agent") || "").slice(0, 140);
+  await db
+    .prepare(
+      `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`
+    )
+    .bind(id, userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth, ua, new Date().toISOString())
+    .run();
+  return c.json({ ok: true, id });
+});
+
+app.delete("/api/push/subscribe", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const body = (await c.req.json().catch(() => ({}))) as { endpoint?: string; senderId?: string };
+  const userId = sessionUid ?? (await resolveUserId(db, "web", body?.senderId || "web-sandbox"));
+  if (body?.endpoint) {
+    await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(userId, body.endpoint).run();
+  } else {
+    await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(userId).run();
+  }
+  return c.json({ ok: true });
 });
 
 app.get("/api/reminders", async (c) => {
@@ -3406,6 +3496,12 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
             buttons: [{ label: "Open Page", action: "open", url: task.url }],
           }).catch(() => {});
         }
+        await dispatchUserWebPush(env.DB, task.user_id, {
+          title: `Annie Watcher: ${res.domain}`,
+          body: `${res.title} changed — ${res.summary.slice(0, 140)}`,
+          url: "https://anny-bre.pages.dev",
+          tag: `wt-${task.id}`,
+        }).catch(() => {});
       }
     } catch {
       await env.DB.prepare("UPDATE background_tasks SET last_checked_at = ? WHERE id = ?").bind(now, task.id).run().catch(() => {});

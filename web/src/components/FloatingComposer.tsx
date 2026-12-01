@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Paperclip } from "lucide-react";
+import { ArrowRight, Mic, MicOff, Paperclip } from "lucide-react";
 import { AnnieMascot } from "./AnnieMascot";
+
+type SpeechRecCtor = new () => {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
 
 interface FloatingComposerProps {
   onSend: (text: string) => Promise<void>;
@@ -27,8 +38,60 @@ export function FloatingComposer({
   const [text, setText] = useState("");
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [savedDraft, setSavedDraft] = useState("");
+  const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const recRef = useRef<InstanceType<SpeechRecCtor> | null>(null);
+
+  const SpeechRec: SpeechRecCtor | undefined =
+    typeof window !== "undefined"
+      ? ((window as unknown as { SpeechRecognition?: SpeechRecCtor; webkitSpeechRecognition?: SpeechRecCtor })
+          .SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: SpeechRecCtor }).webkitSpeechRecognition)
+      : undefined;
+
+  useEffect(() => {
+    return () => {
+      try {
+        recRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  const toggleVoice = () => {
+    if (!SpeechRec || disabled) return;
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.lang = navigator.language || "en-US";
+      const base = text.trim();
+      rec.onresult = (ev) => {
+        let spoken = "";
+        for (let i = 0; i < ev.results.length; i++) {
+          spoken += ev.results[i]?.[0]?.transcript || "";
+        }
+        setText(base ? `${base} ${spoken.trim()}` : spoken.trim());
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => {
+        setListening(false);
+        inputRef.current?.focus();
+      };
+      recRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  };
 
   useEffect(() => {
     if (draft) {
@@ -139,6 +202,22 @@ export function FloatingComposer({
                 showCat ? "pl-1" : "pl-2.5"
               }`}
             />
+            {SpeechRec && (
+              <button
+                type="button"
+                onClick={toggleVoice}
+                disabled={disabled}
+                aria-label={listening ? "Stop voice input" : "Voice input"}
+                title={listening ? "Stop voice input" : "Dictate message"}
+                className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] disabled:opacity-40 ${
+                  listening
+                    ? "animate-pulse border-red-400/70 bg-red-500/20 text-red-300"
+                    : "border-transparent text-[#A8B0B8] hover:border-[#A8B0B8]/25 hover:text-[#F4F6F8]"
+                }`}
+              >
+                {listening ? <MicOff className="h-[17px] w-[17px]" /> : <Mic className="h-[17px] w-[17px]" />}
+              </button>
+            )}
             <button
               type="submit"
               disabled={disabled || !text.trim()}

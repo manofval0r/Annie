@@ -1,5 +1,8 @@
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Bell,
+  BellOff,
   Check,
   Copy,
   ExternalLink,
@@ -12,6 +15,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { IMessageIcon, TelegramIcon, WhatsAppIcon } from "../components/BrandIcons";
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const output = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
 
 export interface PairedDevice {
   id: string;
@@ -49,6 +61,86 @@ export default function DevicesView({
   onSetConfirmDisconnectId,
   onDisconnectDevice,
 }: DevicesViewProps) {
+  const [pushConfig, setPushConfig] = useState<{ enabled: boolean; publicKey: string | null; subscribedCount: number } | null>(null);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/push/config");
+        if (res.ok && active) {
+          const data = (await res.json()) as { enabled: boolean; publicKey: string | null; subscribedCount: number };
+          setPushConfig(data);
+        }
+        if ("serviceWorker" in navigator && "PushManager" in window) {
+          const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+          const sub = await reg?.pushManager.getSubscription();
+          if (active) setPushSubscribed(Boolean(sub));
+        }
+      } catch {
+        // non-fatal
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTogglePush = async () => {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      setPushStatus("This browser does not support Web Push notifications.");
+      return;
+    }
+    setPushBusy(true);
+    setPushStatus(null);
+    try {
+      if (pushSubscribed) {
+        const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+        const sub = await reg?.pushManager.getSubscription();
+        const endpoint = sub?.endpoint;
+        await sub?.unsubscribe();
+        await fetch("/api/push/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint }),
+        });
+        setPushSubscribed(false);
+        setPushStatus("Browser alerts disabled.");
+      } else {
+        if (!pushConfig?.publicKey) {
+          setPushStatus("Push alerts are not configured on this server.");
+          return;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          setPushStatus("Notification permission was denied in your browser.");
+          return;
+        }
+        const reg = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pushConfig.publicKey),
+        });
+        const res = await fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subscription: sub.toJSON() }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setPushSubscribed(true);
+        setPushStatus("Browser push alerts enabled for T-30m reminders & watchers.");
+      }
+    } catch (err) {
+      setPushStatus(`Could not update push alerts: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   const uniqueChannels = Array.from(
     new Set(
       devices.map((d) =>
@@ -302,6 +394,50 @@ export default function DevicesView({
           </div>
         )}
       </section>
+
+      {/* Offline Browser Push Alerts (VAPID) */}
+      {pushConfig?.enabled && (
+        <section className="mb-8" aria-label="Browser push notifications">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#A8B0B8]/20 bg-[#1A1C20] px-5 py-4">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#F4F6F8]">
+                {pushSubscribed ? <Bell className="h-5 w-5 text-emerald-400" /> : <BellOff className="h-5 w-5 text-[#A8B0B8]" />}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[15px] font-extrabold text-[#F4F6F8]">Offline Browser Alerts</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      pushSubscribed
+                        ? "bg-emerald-400/15 text-emerald-300"
+                        : "border border-[#A8B0B8]/20 text-[#A8B0B8]"
+                    }`}
+                  >
+                    {pushSubscribed ? "Active on this browser" : "Off"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[12.5px] text-[#A8B0B8]">
+                  Receive encrypted Web Push alerts for T-30m reminders and background watcher changes even when this tab is closed.
+                </p>
+                {pushStatus && <div className="mt-1 text-[12px] font-semibold text-[#D6DCE2]">{pushStatus}</div>}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={() => void handleTogglePush()}
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-bold transition disabled:opacity-50 ${
+                pushSubscribed
+                  ? "border border-[#A8B0B8]/25 bg-[#0D0E11] text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                  : "bg-[#F4F6F8] text-[#0D0E11] hover:opacity-90"
+              }`}
+            >
+              {pushSubscribed ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+              {pushBusy ? "Updating..." : pushSubscribed ? "Disable Alerts" : "Enable Browser Alerts"}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Add a Device — Connection Methods */}
       <section aria-label="Add a device">
