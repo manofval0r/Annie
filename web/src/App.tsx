@@ -1,18 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   Activity,
   ArrowUpRight,
   Bell,
   Blocks,
-  CalendarPlus,
   Check,
   ChevronDown,
   Copy,
   Download,
   ExternalLink,
-  Globe,
-  Link2,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -20,7 +17,6 @@ import {
   ShieldCheck,
   Smartphone,
   Square,
-  Trash2,
   User,
   Volume2,
   Zap,
@@ -43,18 +39,16 @@ import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
+import type { PairedDevice } from "./views/DevicesView";
+import type { ReminderItem } from "./views/RemindersView";
+
+const DevicesView = lazy(() => import("./views/DevicesView"));
+const RemindersView = lazy(() => import("./views/RemindersView"));
 
 type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
 type MonitorFilter = "all" | "quarantined" | "policy" | "tools";
 type ChatGroupKey = "All" | "Calendar" | "Gmail" | "Briefs" | "News" | "General";
-
-interface PairedDevice {
-  id: string;
-  channel: string;
-  handle: string;
-  verifiedAt: string;
-}
 
 interface ChatMessage {
   id: string;
@@ -161,16 +155,6 @@ interface RunGroup {
   latestTs?: string;
   hasWarn: boolean;
   headline: string;
-}
-
-interface ReminderItem {
-  id: string;
-  title: string;
-  locationLabel?: string | null;
-  eventAt: string;
-  notifyAt: string;
-  icsArtifactId?: string | null;
-  status: string;
 }
 
 interface ConnectionItem {
@@ -568,23 +552,26 @@ export default function App() {
     setWorkingStatus(statusText);
     setActiveTools([statusText.replace(/\.\.\.$/, "")]);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    try {
-      const data = await postJson<{
-        runId?: string;
-        reply?: string;
-        reminderId?: string;
-        uiCard?: UiCard;
-        card?: UiCard;
-        usedTools?: string[];
-        followUps?: string[];
-      }>("/message", { channel: "web", senderId: "web-sandbox", text, timeZone });
+
+    type MessageResponse = {
+      runId?: string;
+      reply?: string;
+      reminderId?: string;
+      uiCard?: UiCard;
+      card?: UiCard;
+      usedTools?: string[];
+      followUps?: string[];
+      error?: string;
+    };
+
+    const applyDone = (data: MessageResponse, streamMsgId: string | null) => {
       if (data.runId) setLastRunId(data.runId);
       if (data.usedTools && data.usedTools.length > 0) {
         setActiveTools(data.usedTools);
         setToolIndex(0);
       }
-      pushMsg({
-        role: "annie",
+      const finalMsg = {
+        role: "annie" as const,
         text: data.reply || "Done.",
         channel: "web",
         runId: data.runId,
@@ -592,19 +579,89 @@ export default function App() {
         uiCard: data.uiCard ?? data.card,
         usedTools: data.usedTools,
         followUps: data.followUps,
-      });
-      if (
-        data.reminderId ||
-        data.usedTools?.some((t) => /reminder|calendar/i.test(t))
-      ) {
+      };
+      if (streamMsgId) {
+        setMessages((prev) => prev.map((m) => (m.id === streamMsgId ? { ...m, ...finalMsg } : m)));
+      } else {
+        pushMsg(finalMsg);
+      }
+      if (data.reminderId || data.usedTools?.some((t) => /reminder|calendar/i.test(t))) {
         void refreshReminders();
       }
       void refreshEvents();
-    } catch (err) {
-      pushMsg({
-        role: "annie",
-        text: `Could not finish that request: ${err instanceof Error ? err.message : String(err)}`,
+    };
+
+    let streamMsgId: string | null = null;
+    try {
+      const res = await fetch("/message?stream=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: "web", senderId: "web-sandbox", text, timeZone }),
       });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const ctype = res.headers.get("content-type") || "";
+      if (ctype.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let currentEvent = "";
+        let finished = false;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (line.startsWith("event:")) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              const payloadStr = line.slice(5).trim();
+              if (!payloadStr) continue;
+              let payload: Record<string, unknown>;
+              try {
+                payload = JSON.parse(payloadStr) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              if (currentEvent === "delta" && typeof payload.text === "string") {
+                const delta = payload.text;
+                if (!streamMsgId) {
+                  streamMsgId = pushMsg({ role: "annie", text: delta, channel: "web" });
+                } else {
+                  const targetId = streamMsgId;
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === targetId ? { ...m, text: m.text + delta } : m))
+                  );
+                }
+              } else if (currentEvent === "done") {
+                finished = true;
+                applyDone(payload as MessageResponse, streamMsgId);
+              } else if (currentEvent === "error") {
+                throw new Error(typeof payload.error === "string" ? payload.error : "Stream failed");
+              }
+            }
+          }
+        }
+        if (!finished && !streamMsgId) {
+          pushMsg({ role: "annie", text: "Done.", channel: "web" });
+        }
+      } else {
+        const data = (await res.json()) as MessageResponse;
+        applyDone(data, null);
+      }
+    } catch (err) {
+      const errText = `Could not finish that request: ${err instanceof Error ? err.message : String(err)}`;
+      if (streamMsgId) {
+        const targetId = streamMsgId;
+        setMessages((prev) => prev.map((m) => (m.id === targetId ? { ...m, text: errText } : m)));
+      } else {
+        pushMsg({ role: "annie", text: errText });
+      }
     } finally {
       setBusy(false);
     }
@@ -1194,6 +1251,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
+      <LayoutGroup>
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact Mobile Header */}
         <header className="flex items-center justify-between border-b border-[#A8B0B8]/15 px-4 py-3 md:hidden">
@@ -1405,6 +1463,13 @@ export default function App() {
                         })}
                       </div>
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryRevealed(false)}
+                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
+                        >
+                          Clean canvas
+                        </button>
                         <button
                           type="button"
                           onClick={() => setFoldFillers((f) => !f)}
@@ -1885,730 +1950,44 @@ export default function App() {
             )}
 
             {tab === "reminders" && (
-              <motion.div
-                key="reminders"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-4xl px-4 pb-28 pt-8"
-              >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                  <div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">Reminders &amp; Schedule</h1>
-                    <p className="mt-1 text-[14px] text-[#A8B0B8]">
-                      Proactive T-30m weather and OSRM commute checks, synced with Google Calendar.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAskInChat("Remind me to ")}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <CalendarPlus className="h-4 w-4" />
-                      New Reminder
-                    </button>
-                    {!googleCalendarConnected && calendarFeedPath && (
-                      <a
-                        href={calendarFeedPath}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#A8B0B8]/25 px-4 text-[13px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-                      >
-                        <Download className="h-4 w-4" />
-                        .ics Feed
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleTick()}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F4F6F8] px-5 text-[13px] font-extrabold text-[#0D0E11] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      Run T-30m Check
-                    </button>
-                  </div>
-                </div>
-
-                {/* Overview Telemetry Strip */}
-                {(() => {
-                  const nowMs = Date.now();
-                  const upcomingRems = reminders
-                    .filter((r) => r.status === "scheduled" && Date.parse(r.eventAt) >= nowMs - 3600_000)
-                    .sort((a, b) => Date.parse(a.eventAt) - Date.parse(b.eventAt));
-                  const pastRems = reminders
-                    .filter((r) => r.status !== "scheduled" || Date.parse(r.eventAt) < nowMs - 3600_000)
-                    .sort((a, b) => Date.parse(b.eventAt) - Date.parse(a.eventAt));
-                  const nextUp = upcomingRems[0];
-                  const shown =
-                    remFilter === "upcoming" ? upcomingRems : remFilter === "past" ? pastRems : [...upcomingRems, ...pastRems];
-
-                  return (
-                    <>
-                      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <SpotlightCard className="p-4">
-                          <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">Upcoming</div>
-                          <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{upcomingRems.length}</div>
-                          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">Armed for T-30m check</div>
-                        </SpotlightCard>
-                        <SpotlightCard className="p-4">
-                          <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">Next Up</div>
-                          <div className="mt-1 truncate text-[15px] font-extrabold text-[#F4F6F8]">
-                            {nextUp ? nextUp.title : "Clear schedule"}
-                          </div>
-                          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                            {nextUp
-                              ? new Date(nextUp.eventAt).toLocaleString("en-US", {
-                                  weekday: "short",
-                                  month: "short",
-                                  day: "numeric",
-                                  hour: "numeric",
-                                  minute: "2-digit",
-                                })
-                              : "Nothing due soon"}
-                          </div>
-                        </SpotlightCard>
-                        <SpotlightCard className="p-4">
-                          <div className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">Calendar Sync</div>
-                          <div className="mt-1 flex items-center gap-1.5 text-[15px] font-extrabold text-[#F4F6F8]">
-                            {googleCalendarConnected ? (
-                              <>
-                                <Check className="h-4 w-4 text-emerald-400" />
-                                <span>Google Calendar</span>
-                              </>
-                            ) : (
-                              <span>Local + .ics Export</span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                            {googleCalendarConnected ? "Two-way synced" : "Connect Google in Integrations"}
-                          </div>
-                        </SpotlightCard>
-                      </div>
-
-                      {/* Filter Bar */}
-                      <div className="mb-4 flex items-center justify-between gap-2 border-b border-[#A8B0B8]/15 pb-3">
-                        <div className="flex items-center gap-1.5" role="tablist" aria-label="Reminder filters">
-                          {(
-                            [
-                              ["upcoming", `Upcoming (${upcomingRems.length})`],
-                              ["past", `Past & Cancelled (${pastRems.length})`],
-                              ["all", `All (${reminders.length})`],
-                            ] as const
-                          ).map(([key, label]) => (
-                            <button
-                              key={key}
-                              type="button"
-                              role="tab"
-                              aria-selected={remFilter === key}
-                              onClick={() => setRemFilter(key)}
-                              className={`min-h-[32px] rounded-lg px-3 text-[12px] font-bold transition ${
-                                remFilter === key
-                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
-                              }`}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTab("chat");
-                            void handleSend("Check events, plan my month");
-                          }}
-                          className="text-[12px] font-bold text-[#D6DCE2] transition hover:text-[#F4F6F8] hover:underline"
-                        >
-                          Open Monthly Planner →
-                        </button>
-                      </div>
-
-                      {shown.length === 0 ? (
-                        <SpotlightCard className="p-8 text-center">
-                          <Bell className="mx-auto h-7 w-7 text-[#A8B0B8]/60" />
-                          <div className="mt-3 text-[15px] font-extrabold text-[#F4F6F8]">
-                            {remFilter === "upcoming" ? "No upcoming reminders" : "No reminders in this view"}
-                          </div>
-                          <p className="mx-auto mt-1 max-w-sm text-[13px] text-[#A8B0B8]">
-                            Ask Annie in Chat (or Telegram / Discord) to schedule an event and she'll sync it and check weather + walking ETA 30 minutes prior.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => handleAskInChat("Remind me to ")}
-                            className="mt-4 inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11]"
-                          >
-                            <CalendarPlus className="h-3.5 w-3.5" />
-                            Schedule in Chat
-                          </button>
-                        </SpotlightCard>
-                      ) : (
-                        <div className="flex flex-col gap-2.5">
-                          {shown.map((r) => {
-                            const d = new Date(r.eventAt);
-                            const validDate = Number.isFinite(d.getTime());
-                            const monthStr = validDate ? d.toLocaleString("en-US", { month: "short" }).toUpperCase() : "---";
-                            const dayNum = validDate ? d.getDate() : "--";
-                            const timeStr = validDate
-                              ? d.toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })
-                              : r.eventAt;
-                            const isCancelled = r.status === "cancelled";
-                            const isNotified = r.status === "notified";
-
-                            return (
-                              <SpotlightCard
-                                key={r.id}
-                                className={`flex flex-wrap items-center justify-between gap-4 p-4 ${isCancelled ? "opacity-55" : ""}`}
-                              >
-                                <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                                  {/* Date Tile */}
-                                  <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]">
-                                    <span className="text-[10px] font-extrabold tracking-wider text-[#A8B0B8]">{monthStr}</span>
-                                    <span className="text-[17px] font-extrabold leading-tight text-[#F4F6F8]">{dayNum}</span>
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span
-                                        className={`truncate text-[15px] font-extrabold text-[#F4F6F8] ${
-                                          isCancelled ? "line-through" : ""
-                                        }`}
-                                      >
-                                        {r.title}
-                                      </span>
-                                      <span
-                                        className={`rounded-md px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wider ${
-                                          isCancelled
-                                            ? "bg-[#262932] text-[#A8B0B8]"
-                                            : isNotified
-                                            ? "bg-emerald-500/15 text-emerald-300"
-                                            : "border border-[#A8B0B8]/25 bg-[#0D0E11] text-[#D6DCE2]"
-                                        }`}
-                                      >
-                                        {isCancelled ? "Cancelled" : isNotified ? "Checked" : "T-30m Armed"}
-                                      </span>
-                                    </div>
-                                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-[#A8B0B8]">
-                                      <span className="font-semibold text-[#D6DCE2]">{timeStr}</span>
-                                      {googleCalendarConnected && <span>· Synced to Google Calendar</span>}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {!isCancelled && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAskInChat(`Reschedule "${r.title}" to `)}
-                                        className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-                                      >
-                                        Reschedule
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setTab("chat");
-                                          void handleSend(`Delete my ${r.title} reminder`);
-                                        }}
-                                        className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </>
-                                  )}
-                                  {!googleCalendarConnected && r.icsArtifactId && (
-                                    <a
-                                      href={`/artifacts/${encodeURIComponent(r.icsArtifactId)}`}
-                                      download
-                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
-                                    >
-                                      <Download className="h-3.5 w-3.5" />
-                                      .ics
-                                    </a>
-                                  )}
-                                </div>
-                              </SpotlightCard>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-              </motion.div>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Reminders...</div>}>
+                <RemindersView
+                  reminders={reminders}
+                  remFilter={remFilter}
+                  googleCalendarConnected={googleCalendarConnected}
+                  calendarFeedPath={calendarFeedPath}
+                  onSetRemFilter={setRemFilter}
+                  onAskInChat={handleAskInChat}
+                  onTick={() => void handleTick()}
+                  onOpenMonthlyPlanner={() => {
+                    setTab("chat");
+                    void handleSend("Check events, plan my month");
+                  }}
+                  onCancelReminder={(title) => {
+                    setTab("chat");
+                    void handleSend(`Delete my ${title} reminder`);
+                  }}
+                />
+              </Suspense>
             )}
 
             {tab === "devices" && (
-              <motion.div
-                key="devices"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="mx-auto w-full max-w-4xl px-5 pb-28 pt-8 sm:px-8"
-              >
-                {/* Header */}
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                  <div>
-                    <h1 className="text-[28px] font-extrabold tracking-tight text-[#F4F6F8]">Devices</h1>
-                    <p className="mt-1 text-[14px] text-[#A8B0B8]">
-                      Phones, chat channels, and browser bridges linked to your encrypted Annie vault.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void refreshDevices()}
-                      disabled={devicesLoading}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#A8B0B8]/25 px-4 text-[13px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${devicesLoading ? "animate-spin" : ""}`} />
-                      Refresh
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleGenerateLinkCode()}
-                      disabled={generatingCode}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 disabled:opacity-60"
-                    >
-                      <Link2 className="h-4 w-4" />
-                      {generatingCode ? "Generating..." : linkCode ? "New Link Code" : "Generate Link Code"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Telemetry Strip */}
-                {(() => {
-                  const uniqueChannels = Array.from(
-                    new Set(
-                      devices.map((d) =>
-                        d.channel === "extension"
-                          ? "Chrome Bridge"
-                          : d.channel.charAt(0).toUpperCase() + d.channel.slice(1)
-                      )
-                    )
-                  );
-                  return (
-                    <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="rounded-2xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-4 py-3.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          Connected Devices
-                        </div>
-                        <div className="mt-1.5 flex items-baseline gap-2.5">
-                          <span className="text-[26px] font-extrabold leading-none text-[#F4F6F8]">
-                            {devices.length}
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#D6DCE2]">
-                            <span
-                              className={`h-2 w-2 rounded-full ${
-                                devices.length > 0 ? "bg-emerald-400" : "bg-[#A8B0B8]/40"
-                              }`}
-                            />
-                            {devices.length > 0 ? "Active sync" : "None paired yet"}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-4 py-3.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          Active Channels
-                        </div>
-                        <div className="mt-1.5 truncate text-[15px] font-extrabold text-[#F4F6F8]">
-                          {uniqueChannels.length > 0 ? uniqueChannels.join(" · ") : "Web only"}
-                        </div>
-                        <div className="mt-1 text-[12px] text-[#A8B0B8]">
-                          {uniqueChannels.length > 0
-                            ? "Shared timeline & alerts"
-                            : "Add Telegram, Discord, or Chrome below"}
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-4 py-3.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          Vault Security
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2 text-[15px] font-extrabold text-[#F4F6F8]">
-                          <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                          <span>AES-256-GCM</span>
-                        </div>
-                        <div className="mt-1 text-[12px] text-[#A8B0B8]">
-                          Single-use 15m pairing codes · Revoke anytime
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Active Link Code Banner */}
-                <AnimatePresence>
-                  {linkCode && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#F4F6F8]/30 bg-[#1A1C20] px-5 py-4"
-                    >
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          Active Pairing Code · Single-use · Expires in 15 min
-                        </div>
-                        <div className="mt-1 flex items-center gap-3">
-                          <span className="font-mono text-[22px] font-extrabold tracking-wide text-[#F4F6F8]">
-                            {linkCode}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => copyText("device-link-code", linkCode)}
-                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
-                          >
-                            {copiedKey === "device-link-code" ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3.5 w-3.5" />
-                                Copy Code
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                      <a
-                        href={`https://t.me/nianniebot?start=${encodeURIComponent(linkCode)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90"
-                      >
-                        <TelegramIcon className="h-4 w-4" />
-                        Open in Telegram
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {/* Connected Devices List */}
-                <section className="mb-8" aria-label="Connected devices">
-                  <div className="mb-3 flex items-center justify-between">
-                    <h2 className="text-[13px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">
-                      Connected Devices ({devices.length})
-                    </h2>
-                    {devices.length > 0 && (
-                      <span className="text-[12px] text-[#A8B0B8]">
-                        Disconnecting requires confirmation
-                      </span>
-                    )}
-                  </div>
-
-                  {devices.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[#A8B0B8]/25 bg-[#1A1C20]/50 px-6 py-8 text-center">
-                      <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]">
-                        <Smartphone className="h-5 w-5 text-[#A8B0B8]" />
-                      </div>
-                      <div className="text-[15px] font-bold text-[#F4F6F8]">No external devices linked yet</div>
-                      <p className="mx-auto mt-1 max-w-md text-[13px] text-[#A8B0B8]">
-                        Pair Telegram, Discord, or the Chrome Session Bridge below to share one encrypted vault and get proactive alerts on the go.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {devices.map((dev) => {
-                        const channelLabel =
-                          dev.channel === "telegram"
-                            ? "Telegram"
-                            : dev.channel === "discord"
-                              ? "Discord"
-                              : dev.channel === "extension"
-                                ? "Chrome Session Bridge"
-                                : dev.channel === "whatsapp"
-                                  ? "WhatsApp"
-                                  : dev.channel === "imessage"
-                                    ? "iMessage"
-                                    : dev.channel;
-                        const isConfirming = confirmDisconnectId === dev.id;
-                        const isBusy = disconnectingId === dev.id;
-                        const verifiedText = dev.verifiedAt
-                          ? new Date(dev.verifiedAt).toLocaleDateString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              hour: "numeric",
-                              minute: "2-digit",
-                            })
-                          : "Connected";
-                        return (
-                          <div
-                            key={dev.id}
-                            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#A8B0B8]/18 bg-[#1A1C20] px-4 py-3.5 transition hover:border-[#A8B0B8]/35"
-                          >
-                            <div className="flex min-w-0 items-center gap-3.5">
-                              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#F4F6F8]">
-                                {dev.channel === "telegram" ? (
-                                  <TelegramIcon className="h-5 w-5" />
-                                ) : dev.channel === "whatsapp" ? (
-                                  <WhatsAppIcon className="h-5 w-5" />
-                                ) : dev.channel === "imessage" ? (
-                                  <IMessageIcon className="h-5 w-5" />
-                                ) : dev.channel === "extension" ? (
-                                  <Globe className="h-5 w-5" />
-                                ) : (
-                                  <MessageSquare className="h-5 w-5" />
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-[14.5px] font-extrabold text-[#F4F6F8]">
-                                    {channelLabel}
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                                    Connected
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#A8B0B8]">
-                                  <span className="font-mono text-[#D6DCE2]">{dev.handle}</span>
-                                  <span>·</span>
-                                  <span>Linked {verifiedText}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              {isConfirming ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDisconnectDevice(dev.id)}
-                                    disabled={isBusy}
-                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-red-500/90 px-3.5 text-[12.5px] font-bold text-white transition hover:bg-red-500 disabled:opacity-60"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    {isBusy ? "Disconnecting..." : "Confirm Disconnect"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDisconnectId(null)}
-                                    disabled={isBusy}
-                                    className="inline-flex min-h-[38px] items-center rounded-xl border border-[#A8B0B8]/25 px-3 text-[12.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-                                  >
-                                    Cancel
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDisconnectId(dev.id)}
-                                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/20 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] transition hover:border-red-400/60 hover:text-red-300"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  Disconnect
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* Add a Device — Connection Methods */}
-                <section aria-label="Add a device">
-                  <div className="mb-3">
-                    <h2 className="text-[13px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">
-                      Add a Device
-                    </h2>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                    {/* Telegram */}
-                    <div className="flex flex-col justify-between rounded-2xl border border-[#A8B0B8]/18 bg-[#1A1C20] p-5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]">
-                              <TelegramIcon className="h-5 w-5" />
-                            </div>
-                            <div>
-                              <div className="text-[15px] font-extrabold text-[#F4F6F8]">Telegram</div>
-                              <div className="text-[12px] text-[#A8B0B8]">@nianniebot · Live reactions & T-30m alerts</div>
-                            </div>
-                          </div>
-                          <span className="rounded-full border border-[#A8B0B8]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2]">
-                            1-Tap
-                          </span>
-                        </div>
-                        <p className="mt-3 text-[13px] leading-relaxed text-[#D6DCE2]">
-                          Generate a single-use code and tap Open in Telegram, or paste <code className="rounded bg-[#0D0E11] px-1.5 py-0.5 font-mono text-[12px] text-[#F4F6F8]">{linkCode || "LINK-XXXXXX"}</code> directly in your chat with <strong className="text-[#F4F6F8]">@nianniebot</strong>.
-                        </p>
-                      </div>
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        {linkCode ? (
-                          <a
-                            href={`https://t.me/nianniebot?start=${encodeURIComponent(linkCode)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] transition hover:opacity-90"
-                          >
-                            Open in Telegram
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleGenerateLinkCode()}
-                            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] transition hover:opacity-90"
-                          >
-                            <Link2 className="h-3.5 w-3.5" />
-                            Generate Code for Telegram
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Discord */}
-                    <div className="flex flex-col justify-between rounded-2xl border border-[#A8B0B8]/18 bg-[#1A1C20] p-5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#F4F6F8]">
-                              <MessageSquare className="h-5 w-5" />
-                            </div>
-                            <div>
-                              <div className="text-[15px] font-extrabold text-[#F4F6F8]">Discord</div>
-                              <div className="text-[12px] text-[#A8B0B8]">/annie slash command · DMs & Servers</div>
-                            </div>
-                          </div>
-                          <span className="rounded-full border border-[#A8B0B8]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2]">
-                            Slash App
-                          </span>
-                        </div>
-                        <p className="mt-3 text-[13px] leading-relaxed text-[#D6DCE2]">
-                          In any DM or server where Annie is installed, run{" "}
-                          <code className="rounded bg-[#0D0E11] px-1.5 py-0.5 font-mono text-[12px] text-[#F4F6F8]">
-                            /annie {linkCode || "LINK-XXXXXX"}
-                          </code>{" "}
-                          to link Discord to this vault.
-                        </p>
-                      </div>
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const code = linkCode || (await handleGenerateLinkCode());
-                            if (code) copyText("discord-cmd", `/annie ${code}`);
-                          }}
-                          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
-                        >
-                          {copiedKey === "discord-cmd" ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              Copied /annie command
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              Copy /annie Link Command
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Chrome Session Bridge */}
-                    <div className="flex flex-col justify-between rounded-2xl border border-[#A8B0B8]/18 bg-[#1A1C20] p-5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#F4F6F8]">
-                              <Globe className="h-5 w-5" />
-                            </div>
-                            <div>
-                              <div className="text-[15px] font-extrabold text-[#F4F6F8]">Chrome Session Bridge</div>
-                              <div className="text-[12px] text-[#A8B0B8]">Manifest V3 Extension · Sync logged-in tabs</div>
-                            </div>
-                          </div>
-                          <span className="rounded-full border border-[#A8B0B8]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2]">
-                            Browser
-                          </span>
-                        </div>
-                        <p className="mt-3 text-[13px] leading-relaxed text-[#D6DCE2]">
-                          Load <code className="rounded bg-[#0D0E11] px-1.5 py-0.5 font-mono text-[12px] text-[#F4F6F8]">extension/</code> via <code className="rounded bg-[#0D0E11] px-1.5 py-0.5 font-mono text-[12px] text-[#F4F6F8]">chrome://extensions</code> and paste your pairing code into the popup to sync site sessions with AES-256-GCM encryption.
-                        </p>
-                      </div>
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const code = linkCode || (await handleGenerateLinkCode());
-                            if (code) copyText("ext-code", code);
-                          }}
-                          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
-                        >
-                          {copiedKey === "ext-code" ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              Copied Extension Code
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              Copy Code for Extension
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* WhatsApp & iMessage */}
-                    <div className="flex flex-col justify-between rounded-2xl border border-[#A8B0B8]/18 bg-[#1A1C20] p-5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]">
-                              <WhatsAppIcon className="h-5 w-5" />
-                            </div>
-                            <div>
-                              <div className="text-[15px] font-extrabold text-[#F4F6F8]">WhatsApp & iMessage</div>
-                              <div className="text-[12px] text-[#A8B0B8]">Cloud Webhook · BlueBubbles Bridge</div>
-                            </div>
-                          </div>
-                          <span className="rounded-full border border-[#A8B0B8]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2]">
-                            Code Pair
-                          </span>
-                        </div>
-                        <p className="mt-3 text-[13px] leading-relaxed text-[#D6DCE2]">
-                          Send your single-use <code className="rounded bg-[#0D0E11] px-1.5 py-0.5 font-mono text-[12px] text-[#F4F6F8]">{linkCode || "LINK-XXXXXX"}</code> code from your WhatsApp Cloud or BlueBubbles chat to connect it.
-                        </p>
-                      </div>
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const code = linkCode || (await handleGenerateLinkCode());
-                            if (code) copyText("wa-code", code);
-                          }}
-                          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
-                        >
-                          {copiedKey === "wa-code" ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              Copied Pairing Code
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              Copy Pairing Code
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              </motion.div>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Devices...</div>}>
+                <DevicesView
+                  devices={devices}
+                  devicesLoading={devicesLoading}
+                  linkCode={linkCode}
+                  generatingCode={generatingCode}
+                  copiedKey={copiedKey}
+                  confirmDisconnectId={confirmDisconnectId}
+                  disconnectingId={disconnectingId}
+                  onRefresh={() => void refreshDevices()}
+                  onGenerateLinkCode={handleGenerateLinkCode}
+                  onCopyText={copyText}
+                  onSetConfirmDisconnectId={setConfirmDisconnectId}
+                  onDisconnectDevice={handleDisconnectDevice}
+                />
+              </Suspense>
             )}
 
             {tab === "monitor" && (
@@ -2927,6 +2306,7 @@ export default function App() {
           })}
         </nav>
       </div>
+      </LayoutGroup>
     </div>
   );
 }
