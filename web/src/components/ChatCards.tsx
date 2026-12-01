@@ -138,6 +138,16 @@ export type UiCard =
         cadence: string;
         nextRenewalAt: string | null;
       }>;
+    }
+  | {
+      type: "automation";
+      id: string;
+      kind: string;
+      title: string;
+      status: string;
+      nextRunAt?: string | null;
+      mapsUrl?: string;
+      webhookPath?: string;
     };
 
 interface ChatCardProps {
@@ -1054,6 +1064,55 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   }
 
   // Daily briefing card
+  if (card.type === "automation") {
+    const mapsHref = safeHref(card.mapsUrl);
+    return (
+      <div className="mt-3 rounded-xl border border-[#A8B0B8]/22 bg-[#0D0E11] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+            <ListChecks className="h-3.5 w-3.5 text-[#F4F6F8]" />
+            <span>Autopilot · {card.kind.replace(/_/g, " ")}</span>
+          </div>
+          <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
+            {card.status}
+          </span>
+        </div>
+        <div className="mt-2 text-[14.5px] font-bold text-[#F4F6F8]">{card.title}</div>
+        {card.nextRunAt && (
+          <div className="mt-1 text-[12px] text-[#A8B0B8]">
+            Next trigger: {new Date(card.nextRunAt).toLocaleString()}
+          </div>
+        )}
+        {card.webhookPath && (
+          <div className="mt-1.5 truncate rounded-lg border border-[#A8B0B8]/18 bg-[#14161A] px-2.5 py-1 font-mono text-[11px] text-[#D6DCE2]">
+            POST {card.webhookPath}
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {mapsHref && (
+            <a
+              href={mapsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Open Maps Directions
+            </a>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSendPrompt("Show my automations")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#1A1C20] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+          >
+            View All Routines
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mt-3 space-y-2.5 rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] p-4">
       <div className="grid grid-cols-2 gap-2.5">
