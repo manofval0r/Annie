@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/auth/*", "/webhooks/*", "/artifacts/*", "/calendar/*", "/a2a*", "/.well-known/*", "/message", "/monitor", "/kill/*", "/mcp", "/health"]
+run_worker_first = ["/api/*", "/auth/*", "/webhooks/*", "/artifacts/*", "/calendar/*", "/a2a*", "/.well-known/*", "/message", "/monitor", "/ws", "/kill/*", "/mcp", "/health"]
 
 [browser]
 binding = "MYBROWSER"
@@ -28,3 +28,11 @@ crons = ["*/5 * * * *"]
 binding = "DB"
 database_name = "annie-db"
 database_id = "40db7f1b-12a9-48b0-a15f-5446af4dc9ba"
+
+[[durable_objects.bindings]]
+name = "USER_HUB"
+class_name = "AnnieUserHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AnnieUserHub"]

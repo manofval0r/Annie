@@ -59,11 +59,21 @@ interface D1Database {
   prepare(query: string): D1PreparedStatement;
 }
 
+interface DurableObjectStubLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
 interface WorkerEnv {
   DB: D1Database;
   ASSETS?: { fetch(req: Request): Promise<Response> };
   MYBROWSER?: unknown;
   AI?: unknown;
+  USER_HUB?: DurableObjectNamespaceLike;
   LLM_PROVIDER?: string;
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
@@ -573,12 +583,50 @@ function buildIcs(events: Array<{ id: string; title: string; eventAt: string; lo
   return lines.join("\r\n") + "\r\n";
 }
 
+async function notifyUserHub(
+  hub: DurableObjectNamespaceLike | undefined,
+  userId: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  if (!hub || !userId) return;
+  try {
+    const stub = hub.get(hub.idFromName(userId));
+    await stub.fetch("https://hub/broadcast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // non-fatal realtime broadcast
+  }
+}
+
+async function scheduleUserHubAlarm(
+  hub: DurableObjectNamespaceLike | undefined,
+  userId: string,
+  atIso: string
+): Promise<void> {
+  if (!hub || !userId) return;
+  const atMs = Date.parse(atIso);
+  if (!Number.isFinite(atMs)) return;
+  try {
+    const stub = hub.get(hub.idFromName(userId));
+    await stub.fetch("https://hub/schedule-alarm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ atMs }),
+    });
+  } catch {
+    // non-fatal; 5-minute Cron remains as backup
+  }
+}
+
 async function runD1Pipeline(
   db: D1Database,
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
   timeZone = "UTC",
-  extra: { browserBinding?: unknown; aiBinding?: unknown; origin?: string; onDelta?: (chunk: string) => void } = {}
+  extra: { browserBinding?: unknown; aiBinding?: unknown; userHub?: DurableObjectNamespaceLike; origin?: string; onDelta?: (chunk: string) => void } = {}
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -620,6 +668,8 @@ async function runD1Pipeline(
     });
   }
 
+  const userHub = extra.userHub;
+
   const finish = async (
     intent: string,
     status: string,
@@ -646,6 +696,13 @@ async function runD1Pipeline(
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
       .bind(intent, status, doneAt, runId)
       .run();
+    await notifyUserHub(userHub, userId, {
+      type: "chat_update",
+      runId,
+      intent,
+      channel: msg.channel,
+      ts: doneAt,
+    });
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
     try {
       await ensureChatTable(db);
@@ -1023,6 +1080,8 @@ async function runD1Pipeline(
       summary: `Created reminder ${reminderId} (${title})${gcal.created ? " + synced to Google Calendar" : ""}; T-30m alert at ${notifyAt}`,
       payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created },
     });
+
+    await scheduleUserHubAlarm(extra.userHub, userId, notifyAt);
 
     const syncNote = gcal.created ? " Synced directly to your **Google Calendar**." : "";
     const whenText = formatHumanDate(eventAt, now, timeZone);
@@ -3062,6 +3121,7 @@ app.post("/message", async (c) => {
           const result = await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
             browserBinding: c.env.MYBROWSER,
             aiBinding: c.env.AI,
+            userHub: c.env.USER_HUB,
             origin,
             onDelta: (chunk) => emit("delta", { text: chunk }),
           });
@@ -3085,6 +3145,7 @@ app.post("/message", async (c) => {
     await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
       browserBinding: c.env.MYBROWSER,
       aiBinding: c.env.AI,
+      userHub: c.env.USER_HUB,
       origin,
     })
   );
@@ -3934,11 +3995,117 @@ app.post("/a2a/cinema", async (c) => {
   return c.json(handleCinemaA2ARpc(body, takenSeats));
 });
 
+// Realtime WebSocket endpoint backed by per-user hibernating SQLite Durable Object (Free Tier)
+app.get("/ws", async (c) => {
+  if (!c.env.USER_HUB) return c.text("Realtime hub not bound", 501);
+  if (c.req.header("upgrade")?.toLowerCase() !== "websocket") {
+    return c.text("Expected WebSocket upgrade", 426);
+  }
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const stub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId));
+  return stub.fetch(c.req.raw);
+});
+
 // Fallback to Cloudflare Static Assets (React 19 Obsidian UI)
 app.all("*", async (c) => {
   if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req.raw);
   return c.text("Annie Edge online", 200);
 });
+
+/**
+ * Per-user hibernating SQLite Durable Object (Workers Free Plan: 100k req/day, $0 idle).
+ * Handles:
+ * 1. Real-time WebSocket broadcasts across Web, Telegram, Discord, and Monitor.
+ * 2. Exact-second alarm() dispatch for T-30m reminder checks.
+ */
+export class AnnieUserHub {
+  private ctx: {
+    acceptWebSocket: (ws: WebSocket) => void;
+    getWebSockets: () => WebSocket[];
+    storage: {
+      getAlarm: () => Promise<number | null>;
+      setAlarm: (scheduledTime: number) => Promise<void>;
+    };
+  };
+  private env: WorkerEnv;
+
+  constructor(ctx: AnnieUserHub["ctx"], env: WorkerEnv) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const PairCtor = (globalThis as unknown as { WebSocketPair: new () => { 0: WebSocket; 1: WebSocket } }).WebSocketPair;
+      const pair = new PairCtor();
+      this.ctx.acceptWebSocket(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit & { webSocket: WebSocket });
+    }
+
+    if (url.pathname === "/broadcast" && request.method === "POST") {
+      const msg = await request.text();
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(msg);
+        } catch {
+          // ignore closed socket
+        }
+      }
+      return new Response("ok");
+    }
+
+    if (url.pathname === "/schedule-alarm" && request.method === "POST") {
+      const data = (await request.json().catch(() => null)) as { atMs?: number } | null;
+      const atMs = Number(data?.atMs);
+      if (Number.isFinite(atMs) && atMs > Date.now() - 5_000) {
+        const targetMs = Math.max(Date.now() + 1_000, atMs);
+        const current = await this.ctx.storage.getAlarm();
+        if (current === null || targetMs < current) {
+          await this.ctx.storage.setAlarm(targetMs);
+        }
+      }
+      return new Response("ok");
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (message === "ping") {
+      try {
+        ws.send("pong");
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  async alarm(): Promise<void> {
+    syncEnv(this.env);
+    const res = await runD1Heartbeat(this.env.DB, new Date()).catch(() => ({ processed: 0, alerts: [] }));
+    if (res.processed > 0) {
+      const payload = JSON.stringify({ type: "reminder_alert", processed: res.processed, ts: new Date().toISOString() });
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(payload);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}
 
 export default {
   fetch: app.fetch,
