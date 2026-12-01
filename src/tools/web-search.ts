@@ -172,11 +172,19 @@ export async function searchWebOpen(query: string, signal?: AbortSignal): Promis
         }));
       })(),
       (async () => {
-        const hUrl = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&hitsPerPage=4`;
+        const isFrontPageNews = /\b(?:tech\s+news|any\s+news|latest\s+news|hacker\s*news|y\s*combinator)\b/i.test(cleanQuery);
+        const isRecencyQuery = /\b(?:latest|update|updates|recent|today|new|news)\b/i.test(cleanQuery);
+        const hUrl = isFrontPageNews
+          ? "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6"
+          : isRecencyQuery
+            ? `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(cleanQuery)}&tags=story&hitsPerPage=4`
+            : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&tags=story&hitsPerPage=4`;
         if (!isUrlAllowed(hUrl).allowed) return [];
         const r = await fetch(hUrl, { signal: signal ?? AbortSignal.timeout(5_000), redirect: "manual" }).catch(() => null);
         if (!r?.ok) return [];
-        const d = (await r.json()) as { hits?: Array<{ title?: string; url?: string; objectID?: string; story_text?: string }> };
+        const d = (await r.json()) as {
+          hits?: Array<{ title?: string; url?: string; objectID?: string; story_text?: string; points?: number; created_at?: string }>;
+        };
         return (d.hits ?? [])
           .filter((h) => h.title)
           .map((h) => {
@@ -187,11 +195,14 @@ export async function searchWebOpen(query: string, signal?: AbortSignal): Promis
             } catch {
               // ignore
             }
+            const dateTag = h.created_at ? h.created_at.slice(0, 10) : "";
+            const meta = [dateTag, h.points ? `${h.points} pts` : ""].filter(Boolean).join(" · ");
+            const fallbackSnippet = meta ? `${meta} — Discussion on ${domain}` : `Discussion on ${domain}`;
             return {
               title: sanitiseExternalData(h.title || "").clean.slice(0, 140),
               url,
               domain,
-              snippet: sanitiseExternalData(decodeEntities(h.story_text || `Discussion on ${domain}`)).clean.slice(0, 220),
+              snippet: sanitiseExternalData(decodeEntities(h.story_text || fallbackSnippet)).clean.slice(0, 220),
             };
           });
       })(),

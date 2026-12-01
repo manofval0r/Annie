@@ -1078,6 +1078,15 @@ export default function App() {
           )}
           <button
             type="button"
+            onClick={handleExportChatJson}
+            disabled={structuredTurns.length === 0}
+            className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/20 bg-transparent px-4 text-[12.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Chat JSON
+          </button>
+          <button
+            type="button"
             onClick={() => void handlePairPhone()}
             className="flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
           >
