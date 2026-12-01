@@ -285,6 +285,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   const [showAuthForm, setShowAuthForm] = useState(false);
   const [cookieDraft, setCookieDraft] = useState("");
   const [authStatus, setAuthStatus] = useState<string | null>(null);
+  const [approvalChoice, setApprovalChoice] = useState<"pending" | "approved" | "declined">("pending");
 
   if (card.type === "connect") {
     const href = safeHref(card.actionUrl);
@@ -633,15 +634,41 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             </div>
           </div>
           {card.approvalId && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Confirm ({card.approvalId})
-            </button>
+            <div className="flex items-center gap-1.5">
+              {approvalChoice === "approved" ? (
+                <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 text-[12px] font-extrabold text-emerald-200">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Approved ({card.approvalId})
+                </span>
+              ) : approvalChoice === "declined" ? (
+                <span className="inline-flex min-h-[36px] items-center rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12px] font-bold text-[#A8B0B8]">
+                  Declined
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setApprovalChoice("approved");
+                      onSendPrompt(`YES ${card.approvalId}`);
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Confirm ({card.approvalId})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setApprovalChoice("declined")}
+                    className="inline-flex min-h-[38px] items-center rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
+                  >
+                    Decline
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
 
@@ -657,20 +684,31 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                 </span>
               </div>
               <div className="grid grid-cols-8 gap-1.5">
-                {card.seatGrid.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`rounded py-1 text-center font-mono text-[11px] font-bold ${
-                      s.status === "held"
-                        ? "border border-emerald-400/60 bg-emerald-500/25 text-emerald-200"
-                        : s.status === "taken"
-                        ? "bg-[#1F2229] text-[#6B7280] line-through"
-                        : "border border-[#A8B0B8]/25 bg-[#161920] text-[#D6DCE2]"
-                    }`}
-                  >
-                    {s.id}
-                  </div>
-                ))}
+                {card.seatGrid.map((s) =>
+                  s.status === "available" ? (
+                    <button
+                      key={s.id}
+                      type="button"
+                      disabled={busy || approvalChoice !== "pending"}
+                      onClick={() => onSendPrompt(`Hold seat ${s.id} for ${card.venueName}`)}
+                      title={`Hold seat ${s.id}`}
+                      className="rounded border border-[#A8B0B8]/25 bg-[#161920] py-1 text-center font-mono text-[11px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-50"
+                    >
+                      {s.id}
+                    </button>
+                  ) : (
+                    <div
+                      key={s.id}
+                      className={`rounded py-1 text-center font-mono text-[11px] font-bold ${
+                        s.status === "held"
+                          ? "border border-emerald-400/60 bg-emerald-500/25 text-emerald-200"
+                          : "bg-[#1F2229] text-[#6B7280] line-through"
+                      }`}
+                    >
+                      {s.id}
+                    </div>
+                  )
+                )}
               </div>
             </div>
           )}
@@ -678,16 +716,19 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
           {card.slots && card.slots.length > 0 && !card.seatGrid && (
             <div className="flex flex-wrap gap-1.5">
               {card.slots.map((slot) => (
-                <span
+                <button
                   key={slot}
-                  className={`rounded-lg px-2.5 py-1 text-[12px] font-bold ${
+                  type="button"
+                  disabled={busy || slot === card.slotLabel || approvalChoice !== "pending"}
+                  onClick={() => onSendPrompt(`Book ${card.venueName} at ${slot}`)}
+                  className={`rounded-lg px-2.5 py-1 text-[12px] font-bold transition ${
                     slot === card.slotLabel
                       ? "bg-[#F4F6F8] text-[#0D0E11]"
-                      : "border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#A8B0B8]"
+                      : "border border-[#A8B0B8]/20 bg-[#0D0E11] text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-50"
                   }`}
                 >
                   {slot}
-                </span>
+                </button>
               ))}
             </div>
           )}
@@ -921,15 +962,41 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             <div className="truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.subject}</div>
             <div className="truncate text-[12px] text-[#A8B0B8]">To: {card.to}</div>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            Approve &amp; Send ({card.approvalId})
-          </button>
+          <div className="flex items-center gap-1.5">
+            {approvalChoice === "approved" ? (
+              <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 text-[12px] font-extrabold text-emerald-200">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Approved &amp; Sent
+              </span>
+            ) : approvalChoice === "declined" ? (
+              <span className="inline-flex min-h-[36px] items-center rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12px] font-bold text-[#A8B0B8]">
+                Draft Discarded
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setApprovalChoice("approved");
+                    onSendPrompt(`YES ${card.approvalId}`);
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Approve &amp; Send ({card.approvalId})
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setApprovalChoice("declined")}
+                  className="inline-flex min-h-[36px] items-center rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
+                >
+                  Discard
+                </button>
+              </>
+            )}
+          </div>
         </div>
         <div className="annie-scroll max-h-[220px] overflow-y-auto px-4 py-3 text-[13px] leading-relaxed text-[#D6DCE2] whitespace-pre-wrap">
           {card.body}

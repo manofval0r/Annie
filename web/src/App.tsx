@@ -36,6 +36,7 @@ import {
 } from "./components/BrandIcons";
 import { ChatInlineCard, type UiCard } from "./components/ChatCards";
 import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
+import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
@@ -345,6 +346,7 @@ export default function App() {
   const [toolIndex, setToolIndex] = useState(0);
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
   const [historyRevealed, setHistoryRevealed] = useState(false);
+  const [cmdkOpen, setCmdkOpen] = useState(false);
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -502,6 +504,18 @@ export default function App() {
     });
     sse.onerror = () => setSseConnected(false);
     return () => sse.close();
+  }, []);
+
+  // Global Cmd+K / Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdkOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   // Keep Monitor synced with D1 on Cloudflare Workers where SSE is short-lived
@@ -1132,6 +1146,89 @@ export default function App() {
   const uniqueRunCount = useMemo(() => new Set(traces.map((t) => t.runId)).size, [traces]);
   const quarantinedCount = useMemo(() => traces.filter((t) => t.warn).length, [traces]);
 
+  const commandItems = useMemo<CommandItem[]>(
+    () => [
+      { id: "nav-chat", label: "Go to Chat", group: "Navigate", onSelect: () => setTab("chat") },
+      { id: "nav-integ", label: "Go to Integrations", group: "Navigate", onSelect: () => setTab("integrations") },
+      { id: "nav-rem", label: "Go to Reminders", group: "Navigate", onSelect: () => setTab("reminders") },
+      { id: "nav-dev", label: "Go to Devices & Push Alerts", group: "Navigate", onSelect: () => setTab("devices") },
+      { id: "nav-mon", label: "Go to Activity & Safety Monitor", group: "Navigate", onSelect: () => setTab("monitor") },
+      {
+        id: "act-clean",
+        label: "Clean Chat Canvas",
+        hint: "Hide previous chat history until scroll-up",
+        group: "Actions",
+        onSelect: () => {
+          setTab("chat");
+          setHistoryRevealed(false);
+        },
+      },
+      {
+        id: "act-export",
+        label: "Export Chat as JSON",
+        group: "Actions",
+        onSelect: () => handleExportChatJson(),
+      },
+      {
+        id: "act-pair",
+        label: "Generate Device Pairing Code",
+        group: "Actions",
+        onSelect: () => void handlePairPhone(),
+      },
+      {
+        id: "act-tick",
+        label: "Run T-30m Proactive Check",
+        group: "Actions",
+        onSelect: () => void handleTick(),
+      },
+      {
+        id: "act-kill",
+        label: "Stop Active Run (Kill Switch)",
+        group: "Actions",
+        onSelect: () => void handleKill(),
+      },
+      {
+        id: "q-brief",
+        label: "Brief me for today",
+        hint: "Weather, calendar, unread inbox & holidays",
+        group: "Quick Prompts",
+        onSelect: () => {
+          setTab("chat");
+          void handleSend("Brief me for today");
+        },
+      },
+      {
+        id: "q-month",
+        label: "Check events and plan my month",
+        hint: "Interactive monthly calendar widget",
+        group: "Quick Prompts",
+        onSelect: () => {
+          setTab("chat");
+          void handleSend("Check events, plan my month");
+        },
+      },
+      {
+        id: "q-mail",
+        label: "Summarize my recent emails",
+        group: "Quick Prompts",
+        onSelect: () => {
+          setTab("chat");
+          void handleSend("Email summary");
+        },
+      },
+      {
+        id: "q-watch",
+        label: "Check sites I am watching",
+        group: "Quick Prompts",
+        onSelect: () => {
+          setTab("chat");
+          void handleSend("What sites are you watching?");
+        },
+      },
+    ],
+    [structuredTurns.length, lastRunId, busy]
+  );
+
   const navItems: Array<{ key: TabKey; label: string; Icon: typeof MessageSquare }> = [
     { key: "chat", label: "Chat", Icon: MessageSquare },
     { key: "integrations", label: "Integrations", Icon: Blocks },
@@ -1144,12 +1241,23 @@ export default function App() {
       {/* Minimal Desktop Left Rail */}
       <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-[#A8B0B8]/15 bg-[#0D0E11] p-4 md:flex">
         <div>
-          <div className="mb-8 flex items-center gap-3 px-2 pt-1">
-            <AnnieMascot size={38} state={busy ? "thinking" : "idle"} />
-            <div>
-              <div className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">Annie</div>
-              <div className="text-[12px] text-[#A8B0B8]">Personal Agent</div>
+          <div className="mb-6 flex items-center justify-between gap-2 px-2 pt-1">
+            <div className="flex items-center gap-3">
+              <AnnieMascot size={38} state={busy ? "thinking" : "idle"} />
+              <div>
+                <div className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">Annie</div>
+                <div className="text-[12px] text-[#A8B0B8]">Personal Agent</div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setCmdkOpen(true)}
+              title="Command Palette (Ctrl+K)"
+              aria-label="Open command palette"
+              className="rounded-lg border border-[#A8B0B8]/20 bg-[#1A1C20] px-2 py-1 font-mono text-[11px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+            >
+              ⌘K
+            </button>
           </div>
 
           <nav className="flex flex-col gap-1" aria-label="Primary navigation">
@@ -1665,6 +1773,16 @@ export default function App() {
                         </div>
                       );
                     })}
+                    {busy && messages[messages.length - 1]?.role === "user" && (
+                      <div className="w-full max-w-2xl animate-pulse space-y-2.5 rounded-2xl border border-[#A8B0B8]/15 bg-[#14161B] p-4">
+                        <div className="flex items-center gap-2 text-[12px] font-bold text-[#D6DCE2]">
+                          <span className="h-2 w-2 rounded-full bg-[#F4F6F8]" />
+                          <span>{workingStatus}</span>
+                        </div>
+                        <div className="h-3 w-3/4 rounded bg-[#1A1C20]" />
+                        <div className="h-3 w-1/2 rounded bg-[#1A1C20]" />
+                      </div>
+                    )}
                     <div ref={chatBottomRef} className="h-40 shrink-0" aria-hidden="true" />
                   </div>
                 )}
@@ -2307,6 +2425,7 @@ export default function App() {
         </nav>
       </div>
       </LayoutGroup>
+      <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );
 }
