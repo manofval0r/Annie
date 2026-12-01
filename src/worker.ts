@@ -38,6 +38,12 @@ import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
+import {
+  computeMonthlyBurn,
+  extractSubscriptionFromText,
+  findCalendarConflict,
+  type StoredSubscription,
+} from "./tools/subscriptions.js";
 import { isValidPushEndpoint, sendWebPushToSubscriptions } from "./tools/web-push.js";
 import { searchWebOpen } from "./tools/web-search.js";
 import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
@@ -971,6 +977,30 @@ async function runD1Pipeline(
     const notifyAt = new Date(eventMs - 30 * 60_000).toISOString();
     const reminderId = `rem-${randomBytes(4).toString("hex")}`;
 
+    // Smart Calendar Conflict Check (±3h window across D1 reminders + Google Calendar)
+    let conflictNote = "";
+    try {
+      const winStart = new Date(eventMs - 3 * 3600_000).toISOString();
+      const winEnd = new Date(eventMs + 3 * 3600_000).toISOString();
+      const [gcalWin, dbWin] = await Promise.all([
+        fetchGoogleCalendarEventsD1(db, userId, winStart, winEnd, now, timeZone),
+        db
+          .prepare(
+            "SELECT title, event_at as start FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ?"
+          )
+          .bind(userId, winStart, winEnd)
+          .all<{ title: string; start: string }>(),
+      ]);
+      const conflict = findCalendarConflict([...gcalWin.events, ...dbWin.results], eventAt, 60);
+      if (conflict) {
+        const nextFreeLabel = formatHumanDate(conflict.suggestedNextFreeIso, now, timeZone);
+        const conflictTime = formatHumanDate(conflict.conflictStart, now, timeZone);
+        conflictNote = `\n\n⚠️ **Heads up:** Overlaps with **${conflict.conflictTitle}** (${conflictTime}). Next open slot is **${nextFreeLabel}** — reply *"move it to ${nextFreeLabel}"* to shift it.`;
+      }
+    } catch {
+      // non-fatal conflict check
+    }
+
     await db
       .prepare(
         `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, ics_artifact_id, status)
@@ -1001,7 +1031,7 @@ async function runD1Pipeline(
     return finish(
       parsed.intent,
       "completed",
-      `Scheduled **${title}** for **${whenText}**.${syncNote} I'll run a weather and directions check at **${alertText}**.`,
+      `Scheduled **${title}** for **${whenText}**.${syncNote} I'll run a weather and directions check at **${alertText}**.${conflictNote}`,
       { reminderId, usedTools }
     );
   }
@@ -1307,6 +1337,60 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "triage_renewal") {
+    const isListAsk =
+      /\b(?:show|list|my|what|check|monthly\s+burn|upcoming)\b/i.test(sanitised.clean) &&
+      /\b(?:subscriptions?|renewals?|recurring\s+bills?|monthly\s+burn)\b/i.test(sanitised.clean) &&
+      !/[$€£₦]\s*\d|\b\d+\s*(?:USD|EUR|GBP|NGN)\b/i.test(sanitised.clean);
+
+    if (isListAsk) {
+      const { results: subs } = await db
+        .prepare(
+          "SELECT id, vendor, amount, currency, cadence, next_renewal_at as nextRenewalAt FROM subscriptions WHERE user_id = ? ORDER BY next_renewal_at ASC LIMIT 25"
+        )
+        .bind(userId)
+        .all<StoredSubscription>()
+        .catch(() => ({ results: [] as StoredSubscription[] }));
+
+      const burn = computeMonthlyBurn(subs);
+      const burnText = Object.entries(burn)
+        .map(([cur, amt]) => `**${amt.toFixed(2)} ${cur}/mo**`)
+        .join(" · ");
+
+      const reply =
+        subs.length === 0
+          ? 'No tracked subscriptions yet. Paste any renewal notice or bill (e.g. *"Spotify renewal $11.99/mo on Dec 15"*) and I\'ll track it and alert you 3 days before renewal.'
+          : `Tracking **${subs.length}** subscription${subs.length === 1 ? "" : "s"} — estimated monthly burn: ${burnText}.`;
+
+      return finish(parsed.intent, "completed", reply, {
+        usedTools: ["Subscription Radar"],
+        uiCard: { type: "subscriptions", monthlyBurn: burn, items: subs },
+      });
+    }
+
+    // Track extracted subscription in D1 when a renewal/bill notice is triaged
+    const extractedSub = extractSubscriptionFromText(sanitised.clean, undefined, now);
+    if (extractedSub) {
+      const subId = `sub-${randomBytes(4).toString("hex")}`;
+      await db
+        .prepare(
+          `INSERT INTO subscriptions (id, user_id, vendor, amount, currency, cadence, next_renewal_at, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          subId,
+          userId,
+          extractedSub.vendor,
+          extractedSub.amount,
+          extractedSub.currency,
+          extractedSub.cadence,
+          extractedSub.nextRenewalAt,
+          msg.channel,
+          now.toISOString()
+        )
+        .run()
+        .catch(() => {});
+    }
+
     const analysis = analyzeRenewalNotice(sanitised.clean);
     const approvalId = `apr-${randomBytes(3).toString("hex")}`;
     await db
@@ -1317,10 +1401,14 @@ async function runD1Pipeline(
       .bind(approvalId, runId, userId, now.toISOString())
       .run();
     const qNote = sanitised.suspicions.length > 0 ? `Quarantined ${sanitised.suspicions.length} hostile instruction(s). ` : "";
+    const trackNote = extractedSub
+      ? ` Logged **${extractedSub.vendor}** (${extractedSub.amount} ${extractedSub.currency}/${extractedSub.cadence}) to your Subscription Radar.`
+      : "";
     return finish(
       parsed.intent,
       "awaiting_approval",
-      `${qNote}${analysis.recommendation} Reply "YES ${approvalId}" to approve sending a switch inquiry.`
+      `${qNote}${analysis.recommendation}${trackNote} Reply "YES ${approvalId}" to approve sending a switch inquiry.`,
+      { usedTools: extractedSub ? ["Renewal Triage", "Subscription Radar"] : ["Renewal Triage"] }
     );
   }
 
@@ -1602,8 +1690,55 @@ async function runD1Pipeline(
         if (synth?.text) reply = synth.text;
       }
 
+      // Bounded 2-step policy-gated tool chaining: if user asked to check email AND remind/schedule, run Hop 2 through evaluatePolicy
+      let chainedReminderId: string | undefined;
+      if (
+        latest &&
+        /\band\s+(?:remind\s+me|add\s+(?:it\s+)?to\s+(?:my\s+)?calendar|schedule\s+(?:it|a\s+reminder))\b/i.test(
+          sanitised.clean
+        )
+      ) {
+        const hop2Decision = evaluatePolicy({
+          runId,
+          userId,
+          intent: "schedule_reminder",
+          estimatedCostUsd: 0.001,
+          toolName: "schedule_reminder",
+          risk: "reversible",
+          rawArgs: { title: latest.subject },
+          killed: false,
+          activeApproval: null,
+        });
+        await d1AppendAudit(db, {
+          runId,
+          actor: "system",
+          type: "chain_hop_2_policy",
+          summary: `${hop2Decision.allowed ? "ALLOW" : "DENY"} chained schedule_reminder from Gmail`,
+        });
+        if (hop2Decision.allowed) {
+          const hopEventMs = now.getTime() + 24 * 3600_000;
+          const hopEventAt = new Date(hopEventMs).toISOString();
+          const hopNotifyAt = new Date(hopEventMs - 30 * 60_000).toISOString();
+          chainedReminderId = `rem-${randomBytes(4).toString("hex")}`;
+          await db
+            .prepare(
+              `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, ics_artifact_id, status)
+               VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'scheduled')`
+            )
+            .bind(chainedReminderId, userId, runId, `Follow up: ${latest.subject.slice(0, 70)}`, hopEventAt, hopNotifyAt, msg.channel, msg.senderId, `${chainedReminderId}.ics`)
+            .run()
+            .catch(() => {
+              chainedReminderId = undefined;
+            });
+          if (chainedReminderId) {
+            reply += `\n\n**Chained Action (Hop 2):** Scheduled reminder **Follow up: ${latest.subject.slice(0, 70)}** for **${formatHumanDate(hopEventAt, now, timeZone)}**.`;
+          }
+        }
+      }
+
       return finish(parsed.intent, "completed", reply, {
-        usedTools: ["Gmail"],
+        usedTools: chainedReminderId ? ["Gmail", "Reminders"] : ["Gmail"],
+        ...(chainedReminderId ? { reminderId: chainedReminderId } : {}),
         ...(items.length >= 2 ? { uiCard: { type: "emails", label: filterLabel, unreadCount: items.length, items } } : {}),
       });
     }
@@ -2838,6 +2973,32 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     await d1AppendAudit(db, { runId: rem.run_id, actor: "system", type: "proactive_heartbeat_sent", summary: `Dispatched T-30m alert for ${rem.id}` });
     alerts.push({ body, buttons });
   }
+
+  // Proactive 3-day Subscription Renewal Radar alerts
+  const threeDaysIso = new Date(now.getTime() + 3 * 24 * 3600_000).toISOString();
+  const dueSubs = await db
+    .prepare(
+      `SELECT id, user_id, vendor, amount, currency, cadence, next_renewal_at
+       FROM subscriptions
+       WHERE next_renewal_at IS NOT NULL AND next_renewal_at >= ? AND next_renewal_at <= ? AND notified_at IS NULL
+       LIMIT 10`
+    )
+    .bind(now.toISOString(), threeDaysIso)
+    .all<{ id: string; user_id: string; vendor: string; amount: number; currency: string; cadence: string; next_renewal_at: string }>()
+    .catch(() => ({ results: [] }));
+
+  for (const sub of dueSubs.results) {
+    const body = `Renewal heads-up: **${sub.vendor}** (${sub.amount} ${sub.currency}/${sub.cadence}) renews on **${formatHumanDate(sub.next_renewal_at, now)}**.`;
+    await dispatchUserWebPush(db, sub.user_id, {
+      title: `Renewal Alert: ${sub.vendor}`,
+      body,
+      url: "https://anny-bre.pages.dev",
+      tag: `sub-${sub.id}`,
+    }).catch(() => {});
+    await db.prepare("UPDATE subscriptions SET notified_at = ? WHERE id = ?").bind(now.toISOString(), sub.id).run().catch(() => {});
+    alerts.push({ body, buttons: [] });
+  }
+
   return { processed: alerts.length, alerts };
 }
 
