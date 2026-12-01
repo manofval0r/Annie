@@ -556,7 +556,7 @@ async function runD1Pipeline(
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
   timeZone = "UTC",
-  extra: { browserBinding?: unknown; origin?: string } = {}
+  extra: { browserBinding?: unknown; origin?: string; onDelta?: (chunk: string) => void } = {}
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -2144,7 +2144,8 @@ async function runD1Pipeline(
 
     const synth = await generateQuickReply(
       `The user asked: "${sanitised.clean}".\nSTRICT GROUNDING RULE: Answer using ONLY facts explicitly present in the live search results below. NEVER invent or guess dates, CEOs, funding rounds, product releases, or statistics that are not in the results. If the results are sparse or outdated, say so plainly and offer to open a specific URL with Headless Chromium.\nLive search results:\n${contextBlock}`,
-      conversationCtx
+      conversationCtx,
+      extra.onDelta
     );
 
     return finish(
@@ -2669,7 +2670,7 @@ async function runD1Pipeline(
   }
 
   // Handle simple everyday conversation and general questions naturally via Hybrid LLM with full multi-turn context
-  const quick = await generateQuickReply(sanitised.clean, conversationCtx);
+  const quick = await generateQuickReply(sanitised.clean, conversationCtx, extra.onDelta);
   if (quick) {
     return finish(parsed.intent, "completed", quick.text, { usedTools: [quick.provider] });
   }
@@ -2792,6 +2793,36 @@ app.post("/message", async (c) => {
   if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
   const forwardedHost = c.req.header("x-forwarded-host");
   const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+
+  if (c.req.query("stream") === "1") {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const emit = (event: string, data: unknown) => {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        };
+        try {
+          const result = await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
+            browserBinding: c.env.MYBROWSER,
+            origin,
+            onDelta: (chunk) => emit("delta", { text: chunk }),
+          });
+          emit("done", result);
+        } catch (err) {
+          emit("error", { error: err instanceof Error ? err.message : String(err) });
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+      },
+    });
+  }
+
   return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, { browserBinding: c.env.MYBROWSER, origin }));
 });
 
