@@ -87,6 +87,6 @@ Outbound HTTPS requests are restricted in `src/core/policy.ts` to 23 explicit ho
 
 ## Verification & Trap Pack
 
-* **Unit & HTTP Integration Tests (`npm test`):** 21 test files, 75 tests covering policy, sanitiser, crypto, sessions, vault, heartbeat, hybrid LLM, channel formatting, context resolution, negated dates, headless browser SSRF, A2A v1.0 negotiation, currency exchange, Discord Ed25519 verification, Gmail actions, MV3 extension manifest, RSS, MCP, and API routes.
+* **Unit & HTTP Integration Tests (`npm test`):** 22 test files, 82 tests covering policy, sanitiser, crypto, sessions, vault, heartbeat, hybrid LLM, channel formatting, context resolution, active watcher matching, negated dates, headless browser SSRF, A2A v1.0 negotiation, currency exchange, Discord Ed25519 verification, Gmail actions, MV3 extension manifest, RSS, MCP, and API routes.
 * **Agentware Trap Pack (`npm run trap`):** **30/30 passing** across all 20 official trap files (inbox-calendar, life-admin, research-study, browser-agent, developer-workflow, open-track). Full results in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
 * **Design References (Patterns Only, Not Forked):** `OpenClaw` (heartbeat/cron), `Hermes Agent` (saved user places), `Vellum` (credential isolation + proactive alerts), `biscotti` (secrets gate).
