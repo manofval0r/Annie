@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
   Webhook,
   Zap,
 } from "lucide-react";
@@ -98,6 +99,22 @@ export interface AutopilotApproval {
   createdAt?: string;
 }
 
+export interface AutopilotPeerProposal {
+  id: string;
+  role: "host" | "guest";
+  counterpartyName: string;
+  title: string;
+  slotStart: string;
+  slotEnd: string;
+  venue?: string | null;
+  ticketsCount: number;
+  externalHoldId?: string | null;
+  hostStatus: "pending" | "approved" | "declined";
+  guestStatus: "pending" | "approved" | "declined";
+  state: "negotiating" | "waiting_for_authorization" | "confirmed" | "declined";
+  calendarCommitted?: number;
+}
+
 type AutopilotFilter = "all" | "automations" | "reminders" | "watchers" | "approvals" | "renewals";
 
 interface AutopilotViewProps {
@@ -106,12 +123,14 @@ interface AutopilotViewProps {
   watchers: AutopilotWatcher[];
   subscriptions: AutopilotSubscription[];
   pendingApprovals: AutopilotApproval[];
+  peerProposals: AutopilotPeerProposal[];
   googleCalendarConnected: boolean;
   calendarFeedPath: string | null;
   onAskInChat: (draft: string) => void;
   onToggleAutomation: (id: string) => Promise<void>;
   onRunAutomation: (id: string) => Promise<void>;
   onDeleteAutomation: (id: string) => Promise<void>;
+  onRespondPeerProposal: (id: string, decision: "approved" | "declined") => Promise<void>;
   onTick: () => void;
   onOpenMonthlyPlanner: () => void;
   onCancelReminder: (title: string) => void;
@@ -177,12 +196,14 @@ export default function AutopilotView({
   watchers,
   subscriptions,
   pendingApprovals,
+  peerProposals,
   googleCalendarConnected,
   calendarFeedPath,
   onAskInChat,
   onToggleAutomation,
   onRunAutomation,
   onDeleteAutomation,
+  onRespondPeerProposal,
   onTick,
   onOpenMonthlyPlanner,
   onCancelReminder,
@@ -199,7 +220,8 @@ export default function AutopilotView({
     .sort((a, b) => Date.parse(a.eventAt) - Date.parse(b.eventAt));
 
   const activeAutoCount = automations.filter((a) => a.status === "active").length;
-  const totalSystems = activeAutoCount + upcomingRems.length + watchers.length + subscriptions.length + pendingApprovals.length;
+  const activePeerCount = peerProposals.filter((p) => p.state === "waiting_for_authorization").length;
+  const totalSystems = activeAutoCount + upcomingRems.length + watchers.length + subscriptions.length + pendingApprovals.length + activePeerCount;
 
   const nextTimestamps = [
     ...automations.filter((a) => a.status === "active" && a.nextRunAt).map((a) => ({ title: a.title, iso: a.nextRunAt! })),
@@ -212,7 +234,7 @@ export default function AutopilotView({
     { key: "automations", label: "Automations", count: automations.length },
     { key: "reminders", label: "Reminders", count: upcomingRems.length },
     { key: "watchers", label: "Watchers", count: watchers.length },
-    { key: "approvals", label: "Approvals", count: pendingApprovals.length },
+    { key: "approvals", label: "Approvals & A2A", count: pendingApprovals.length + peerProposals.length },
     { key: "renewals", label: "Renewals", count: subscriptions.length },
   ];
 
@@ -383,6 +405,66 @@ export default function AutopilotView({
       )}
 
       <div className="space-y-6">
+        {/* 0. Personal-to-Personal A2A Proposals (Dual Consent) */}
+        {(filter === "all" || filter === "approvals") && peerProposals.length > 0 && (
+          <section aria-label="Peer A2A proposals">
+            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Peer A2A Coordination</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              {peerProposals.map((p) => {
+                const myStatus = p.role === "host" ? p.hostStatus : p.guestStatus;
+                const peerStatus = p.role === "host" ? p.guestStatus : p.hostStatus;
+                const canRespond = p.state === "waiting_for_authorization" && myStatus === "pending";
+                const isBusy = busyId === p.id;
+                return (
+                  <SpotlightCard key={p.id} className="p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <Users className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                        <span>{p.counterpartyName}&apos;s Annie</span>
+                      </div>
+                      <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
+                        {p.state === "confirmed" ? "Confirmed" : p.state === "declined" ? "Declined" : "Dual Consent"}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-[15px] font-bold text-[#F4F6F8]">{p.title}</h3>
+                    <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
+                      {new Date(p.slotStart).toLocaleString()} · {p.ticketsCount} tickets{p.externalHoldId ? ` · Hold ${p.externalHoldId}` : ""}
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+                      <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                        You: {myStatus}
+                      </span>
+                      <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                        {p.counterpartyName}: {peerStatus}
+                      </span>
+                    </div>
+                    {canRespond && (
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "approved"))}
+                          className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        >
+                          Confirm &amp; Sync Calendar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "declined"))}
+                          className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    )}
+                  </SpotlightCard>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* 1. Pending Approvals & A2A Holds */}
         {(filter === "all" || filter === "approvals") && pendingApprovals.length > 0 && (
           <section aria-label="Pending approvals">

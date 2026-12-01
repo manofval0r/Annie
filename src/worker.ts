@@ -51,6 +51,19 @@ import {
   type AutomationTrigger,
   type MajorHoliday,
 } from "./tools/automations.js";
+import {
+  computeFreeWindows,
+  findMutualSlot,
+  generatePeerHandle,
+  generatePeerSecret,
+  signPeerRequest,
+  transitionProposalConsent,
+  validatePeerEndpoint,
+  verifyPeerSignature,
+  type ConsentStatus,
+  type ProposalState,
+  type TimeWindow,
+} from "./tools/peer-a2a.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
@@ -2727,6 +2740,116 @@ async function runD1Pipeline(
     });
   }
 
+  if (parsed.intent === "peer_coordinate") {
+    const rawText = String(parsed.params.rawText || sanitised.clean);
+    const profile = await ensurePeerProfile(db, userId);
+    const { results: contacts } = await db
+      .prepare("SELECT id, friend_name, peer_handle, peer_endpoint, shared_secret FROM peer_contacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+      .bind(userId)
+      .all<{ id: string; friend_name: string; peer_handle: string; peer_endpoint: string; shared_secret: string }>()
+      .catch(() => ({ results: [] }));
+
+    if (/\b(?:my\s+peer\s+handle|my\s+annie\s+handle|share\s+my\s+annie|peer\s+card)\b/i.test(rawText) || contacts.length === 0) {
+      const origin = extra.origin || "https://annie-agent.drawr-edge.workers.dev";
+      const reply =
+        contacts.length === 0
+          ? `You don't have any friends' Annies paired yet.\n\nShare your **Annie Peer Card** with your friend (or add theirs in **Autopilot**):\n- **Handle:** \`${profile.handle}\`\n- **Endpoint:** \`${origin}/a2a/peer/${profile.handle}\`\n- **Shared Secret:** \`${profile.peer_secret}\`\n\nOnce paired, ask me again to coordinate availability, hold 2 tickets, and update both calendars with dual consent.`
+          : `Your **Annie Peer Card**:\n- **Handle:** \`${profile.handle}\`\n- **Endpoint:** \`${origin}/a2a/peer/${profile.handle}\`\n- **Paired Friends (${contacts.length}):** ${contacts.map((c) => `**${c.friend_name}** (\`${c.peer_handle}\`)`).join(", ")}`;
+      return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A"] });
+    }
+
+    const lowerRaw = rawText.toLowerCase();
+    const matched = contacts.find((c) => lowerRaw.includes(c.friend_name.toLowerCase()) || lowerRaw.includes(c.peer_handle.toLowerCase())) ?? contacts[0];
+    const rangeStart = new Date(now.getTime() + 2 * 3600_000).toISOString();
+    const rangeEnd = new Date(now.getTime() + 72 * 3600_000).toISOString();
+
+    const hostBusy = await getUserBusyBlocks(db, userId, rangeStart, rangeEnd);
+    const hostFree = computeFreeWindows(hostBusy, rangeStart, rangeEnd, 120);
+
+    // Call friend's Annie A2A endpoint for privacy-preserving free/busy windows ONLY
+    const availBody = JSON.stringify({
+      jsonrpc: "2.0",
+      id: `req-${randomBytes(4).toString("hex")}`,
+      method: "tasks/send",
+      params: { skill: "check_availability", rangeStart, rangeEnd, durationMinutes: 120 },
+    });
+    let guestFree: TimeWindow[] = [];
+    try {
+      const sig = await signPeerRequest(matched.shared_secret, availBody);
+      const res = await fetch(matched.peer_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+        body: availBody,
+        signal: AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { result?: { freeWindows?: TimeWindow[] } };
+        guestFree = Array.isArray(json.result?.freeWindows) ? json.result.freeWindows : [];
+      }
+    } catch {
+      // handled below if empty
+    }
+
+    const mutual = findMutualSlot(hostFree, guestFree, 120);
+    if (!mutual) {
+      return finish(
+        parsed.intent,
+        "completed",
+        `Checked with **${matched.friend_name}'s Annie** (free/busy only, no private details shared), but couldn't find a mutual 2-hour free slot in the next 72 hours.`,
+        { usedTools: ["Peer A2A"] }
+      );
+    }
+
+    const proposalId = `prop-${randomBytes(4).toString("hex")}`;
+    const holdId = `hold-${randomBytes(3).toString("hex").toUpperCase()}`;
+    const ticketsMatch = rawText.match(/\b(\d+|two|three|four)\s+tickets?\b/i);
+    const ticketsCount = ticketsMatch ? ({ two: 2, three: 3, four: 4 }[ticketsMatch[1].toLowerCase()] ?? Number(ticketsMatch[1])) : 2;
+    const title = /\bmovie|cinema|tickets?\b/i.test(rawText) ? `Movie Outing with ${matched.friend_name}` : `Plans with ${matched.friend_name}`;
+
+    // Propose plan to Friend's Annie (enters waiting_for_authorization on BOTH sides)
+    const propBody = JSON.stringify({
+      jsonrpc: "2.0",
+      id: `prop-${randomBytes(4).toString("hex")}`,
+      method: "tasks/send",
+      params: {
+        skill: "propose_plan",
+        proposalId,
+        hostName: profile.handle,
+        title,
+        slotStart: mutual.start,
+        slotEnd: mutual.end,
+        venue: "Cinema A2A",
+        ticketsCount,
+        externalHoldId: holdId,
+      },
+    });
+    try {
+      const sig = await signPeerRequest(matched.shared_secret, propBody);
+      await fetch(matched.peer_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+        body: propBody,
+        signal: AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+    } catch {
+      // non-fatal; recorded locally for retry
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO peer_proposals (id, user_id, peer_contact_id, role, counterparty_name, title, slot_start, slot_end, venue, tickets_count, external_hold_id, host_status, guest_status, state, created_at)
+         VALUES (?, ?, ?, 'host', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'waiting_for_authorization', ?)`
+      )
+      .bind(proposalId, userId, matched.id, matched.friend_name, title, mutual.start, mutual.end, "Cinema A2A", ticketsCount, holdId, now.toISOString())
+      .run();
+
+    const slotHuman = formatHumanDate(mutual.start, now);
+    const reply = `Spoke with **${matched.friend_name}'s Annie** (free/busy only) and found a mutual slot: **${slotHuman}**.\n\n- **Ticket Hold:** \`${holdId}\` (${ticketsCount} tickets)\n- **Status:** \`waiting_for_authorization\` (dual consent required)\n\nApprove in **Autopilot** (both you and ${matched.friend_name} must confirm before tickets finalize and both calendars update).`;
+    return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"] });
+  }
+
   if (parsed.intent === "watch_url") {
     const watchAction = String(parsed.params.action || "start");
 
@@ -3913,7 +4036,7 @@ app.get("/api/autopilot", async (c) => {
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
 
-  const [autos, rems, watchers, subs, approvals] = await Promise.all([
+  const [autos, rems, watchers, subs, approvals, peerProps] = await Promise.all([
     db.prepare("SELECT * FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 40").bind(userId).all<AutomationRow>().catch(() => ({ results: [] as AutomationRow[] })),
     db
       .prepare(
@@ -3945,6 +4068,16 @@ app.get("/api/autopilot", async (c) => {
       .bind(userId)
       .all()
       .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        `SELECT id, role, counterparty_name as counterpartyName, title, slot_start as slotStart, slot_end as slotEnd,
+                venue, tickets_count as ticketsCount, external_hold_id as externalHoldId,
+                host_status as hostStatus, guest_status as guestStatus, state, calendar_committed as calendarCommitted
+         FROM peer_proposals WHERE user_id = ? ORDER BY created_at DESC LIMIT 15`
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
 
   return c.json({
@@ -3954,7 +4087,263 @@ app.get("/api/autopilot", async (c) => {
     watchers: watchers.results,
     subscriptions: subs.results,
     pendingApprovals: approvals.results,
+    peerProposals: peerProps.results,
   });
+});
+
+async function ensurePeerProfile(db: D1Database, userId: string): Promise<{ user_id: string; handle: string; peer_secret: string }> {
+  const existing = await db
+    .prepare("SELECT user_id, handle, peer_secret FROM peer_profiles WHERE user_id = ?")
+    .bind(userId)
+    .first<{ user_id: string; handle: string; peer_secret: string }>()
+    .catch(() => null);
+  if (existing) return existing;
+  const handle = generatePeerHandle(userId);
+  const secret = generatePeerSecret();
+  await db
+    .prepare("INSERT OR IGNORE INTO peer_profiles (user_id, handle, peer_secret, created_at) VALUES (?, ?, ?, ?)")
+    .bind(userId, handle, secret, new Date().toISOString())
+    .run();
+  return { user_id: userId, handle, peer_secret: secret };
+}
+
+async function getUserBusyBlocks(db: D1Database, userId: string, rangeStart: string, rangeEnd: string): Promise<TimeWindow[]> {
+  const { results: rems } = await db
+    .prepare("SELECT event_at FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? LIMIT 40")
+    .bind(userId, rangeStart, rangeEnd)
+    .all<{ event_at: string }>()
+    .catch(() => ({ results: [] }));
+  return rems
+    .map((r) => {
+      const s = Date.parse(r.event_at);
+      return Number.isFinite(s) ? { start: new Date(s).toISOString(), end: new Date(s + 60 * 60_000).toISOString() } : null;
+    })
+    .filter((w): w is TimeWindow => Boolean(w));
+}
+
+app.get("/api/peers", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const profile = await ensurePeerProfile(db, userId);
+  const [contacts, proposals] = await Promise.all([
+    db
+      .prepare("SELECT id, friend_name as friendName, peer_handle as peerHandle, peer_endpoint as peerEndpoint, created_at as createdAt FROM peer_contacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        `SELECT id, role, counterparty_name as counterpartyName, title, slot_start as slotStart, slot_end as slotEnd,
+                venue, tickets_count as ticketsCount, external_hold_id as externalHoldId,
+                host_status as hostStatus, guest_status as guestStatus, state, calendar_committed as calendarCommitted
+         FROM peer_proposals WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+  ]);
+  return c.json({
+    profile: { handle: profile.handle, secret: profile.peer_secret, endpoint: `${new URL(c.req.url).origin}/a2a/peer/${profile.handle}` },
+    contacts: contacts.results,
+    proposals: proposals.results,
+  });
+});
+
+app.post("/api/peers", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as {
+    friendName?: string;
+    peerHandle?: string;
+    peerEndpoint?: string;
+    sharedSecret?: string;
+  } | null;
+  if (!body?.friendName || !body?.peerHandle || !body?.peerEndpoint || !body?.sharedSecret) {
+    return c.json({ error: "friendName, peerHandle, peerEndpoint, and sharedSecret are required" }, 400);
+  }
+  const ep = validatePeerEndpoint(body.peerEndpoint);
+  if (!ep.ok) return c.json({ error: `Blocked peer endpoint: ${ep.reason}` }, 400);
+  const id = `peer-${randomBytes(4).toString("hex")}`;
+  await db
+    .prepare("INSERT INTO peer_contacts (id, user_id, friend_name, peer_handle, peer_endpoint, shared_secret, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, userId, body.friendName.trim().slice(0, 60), body.peerHandle.trim().slice(0, 40), ep.url, body.sharedSecret.trim(), new Date().toISOString())
+    .run();
+  return c.json({ ok: true, id });
+});
+
+app.delete("/api/peers/:id", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  await db.prepare("DELETE FROM peer_contacts WHERE id = ? AND user_id = ?").bind(c.req.param("id"), userId).run();
+  return c.json({ ok: true });
+});
+
+app.post("/api/peers/proposals/:id/respond", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => null)) as { decision?: "approved" | "declined" } | null;
+  const decision = body?.decision === "approved" ? "approved" : "declined";
+
+  const prop = await db
+    .prepare("SELECT * FROM peer_proposals WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<{
+      id: string;
+      peer_contact_id: string | null;
+      role: "host" | "guest";
+      title: string;
+      slot_start: string;
+      slot_end: string;
+      venue: string | null;
+      host_status: ConsentStatus;
+      guest_status: ConsentStatus;
+      state: ProposalState;
+    }>();
+  if (!prop) return c.json({ error: "Proposal not found" }, 404);
+
+  const next = transitionProposalConsent(
+    { hostStatus: prop.host_status, guestStatus: prop.guest_status, state: prop.state },
+    prop.role,
+    decision
+  );
+
+  let calendarCommitted = 0;
+  if (next.state === "confirmed") {
+    const remId = `rem-${randomBytes(5).toString("hex")}`;
+    const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
+      )
+      .bind(remId, userId, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, userId, new Date().toISOString())
+      .run()
+      .catch(() => {});
+    calendarCommitted = 1;
+
+    if (prop.role === "host" && prop.peer_contact_id) {
+      const peer = await db
+        .prepare("SELECT peer_endpoint, shared_secret FROM peer_contacts WHERE id = ? AND user_id = ?")
+        .bind(prop.peer_contact_id, userId)
+        .first<{ peer_endpoint: string; shared_secret: string }>();
+      if (peer) {
+        const commitBody = JSON.stringify({
+          jsonrpc: "2.0",
+          id: `commit-${randomBytes(4).toString("hex")}`,
+          method: "tasks/send",
+          params: { skill: "commit_calendar_event", proposalId: prop.id },
+        });
+        const sig = await signPeerRequest(peer.shared_secret, commitBody);
+        await fetch(peer.peer_endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+          body: commitBody,
+          signal: AbortSignal.timeout(8_000),
+          redirect: "manual",
+        }).catch(() => {});
+      }
+    }
+  }
+
+  await db
+    .prepare("UPDATE peer_proposals SET host_status = ?, guest_status = ?, state = ?, calendar_committed = MAX(calendar_committed, ?) WHERE id = ? AND user_id = ?")
+    .bind(next.hostStatus, next.guestStatus, next.state, calendarCommitted, id, userId)
+    .run();
+
+  return c.json({ ok: true, id, ...next, calendarCommitted: Boolean(calendarCommitted) });
+});
+
+app.post("/a2a/peer/:handle", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const handle = c.req.param("handle");
+  const profile = await db
+    .prepare("SELECT user_id, handle, peer_secret FROM peer_profiles WHERE handle = ?")
+    .bind(handle)
+    .first<{ user_id: string; handle: string; peer_secret: string }>();
+  if (!profile) return c.json({ jsonrpc: "2.0", error: { code: -32001, message: "Peer handle not found" } }, 404);
+
+  const rawBody = await c.req.text();
+  const sig = c.req.header("x-annie-peer-signature") || "";
+  const valid = await verifyPeerSignature(profile.peer_secret, rawBody, sig);
+  if (!valid) return c.json({ jsonrpc: "2.0", error: { code: -32002, message: "Invalid peer signature" } }, 401);
+
+  let rpc: { id?: string; params?: Record<string, unknown> };
+  try {
+    rpc = JSON.parse(rawBody) as { id?: string; params?: Record<string, unknown> };
+  } catch {
+    return c.json({ jsonrpc: "2.0", error: { code: -32700, message: "Invalid JSON payload" } }, 400);
+  }
+  const params = rpc.params || {};
+  const skill = String(params.skill || "");
+
+  if (skill === "check_availability") {
+    const rangeStart = String(params.rangeStart || new Date().toISOString());
+    const rangeEnd = String(params.rangeEnd || new Date(Date.now() + 72 * 3600_000).toISOString());
+    const dur = Number(params.durationMinutes) || 120;
+    const busy = await getUserBusyBlocks(db, profile.user_id, rangeStart, rangeEnd);
+    const freeWindows = computeFreeWindows(busy, rangeStart, rangeEnd, dur);
+    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { freeWindows } });
+  }
+
+  if (skill === "propose_plan") {
+    const proposalId = String(params.proposalId || `prop-${randomBytes(4).toString("hex")}`);
+    const hostName = String(params.hostName || "Friend").slice(0, 60);
+    const title = String(params.title || "Shared Outing").slice(0, 100);
+    const slotStart = String(params.slotStart || new Date().toISOString());
+    const slotEnd = String(params.slotEnd || new Date(Date.now() + 2 * 3600_000).toISOString());
+    const venue = params.venue ? String(params.venue).slice(0, 80) : null;
+    const ticketsCount = Math.max(1, Math.min(10, Number(params.ticketsCount) || 2));
+    const holdId = params.externalHoldId ? String(params.externalHoldId).slice(0, 40) : null;
+
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO peer_proposals (id, user_id, peer_contact_id, role, counterparty_name, title, slot_start, slot_end, venue, tickets_count, external_hold_id, host_status, guest_status, state, created_at)
+         VALUES (?, ?, NULL, 'guest', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'waiting_for_authorization', ?)`
+      )
+      .bind(proposalId, profile.user_id, hostName, title, slotStart, slotEnd, venue, ticketsCount, holdId, new Date().toISOString())
+      .run();
+
+    await deliverAutomationNotification(
+      c.env,
+      profile.user_id,
+      `Peer Proposal from ${hostName}`,
+      `${title} (${formatHumanDate(slotStart, new Date())}). Open Autopilot to approve or decline.`,
+      ["push", "telegram"]
+    );
+    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId, state: "waiting_for_authorization" } });
+  }
+
+  if (skill === "commit_calendar_event") {
+    const proposalId = String(params.proposalId || "");
+    const prop = await db
+      .prepare("SELECT * FROM peer_proposals WHERE id = ? AND user_id = ? AND role = 'guest'")
+      .bind(proposalId, profile.user_id)
+      .first<{ id: string; title: string; slot_start: string; venue: string | null; guest_status: ConsentStatus }>();
+    if (!prop) return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32004, message: "Proposal not found" } }, 404);
+    if (prop.guest_status !== "approved") {
+      return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32003, message: "Dual consent required: guest has not approved" } }, 403);
+    }
+    const remId = `rem-${randomBytes(5).toString("hex")}`;
+    const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
+      )
+      .bind(remId, profile.user_id, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, profile.user_id, new Date().toISOString())
+      .run();
+    await db.prepare("UPDATE peer_proposals SET host_status = 'approved', state = 'confirmed', calendar_committed = 1 WHERE id = ? AND user_id = ?").bind(prop.id, profile.user_id).run();
+    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { committed: true, reminderId: remId } });
+  }
+
+  return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown peer A2A skill" } }, 400);
 });
 
 app.post("/api/automations/:id/toggle", async (c) => {

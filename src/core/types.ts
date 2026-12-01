@@ -23,6 +23,7 @@ export const IntentSchema = z.enum([
   "book_venue",
   "watch_url",
   "manage_automation",
+  "peer_coordinate",
   "web_search",
   "plan_schedule",
   "currency_convert",
