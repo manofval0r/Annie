@@ -1,0 +1,574 @@
+import { Cron } from "croner";
+import { XMLParser } from "fast-xml-parser";
+import { validateBrowseUrl } from "./browser.js";
+import { sanitiseExternalData } from "../core/sanitise.js";
+
+export type AutomationKind =
+  | "commute"
+  | "cron_routine"
+  | "holiday_greeting"
+  | "scheduled_message"
+  | "condition_watch"
+  | "agent_task"
+  | "webhook_routine";
+
+export type AutomationTrigger =
+  | { type: "once"; runAt: string }
+  | { type: "interval"; everyMinutes: number; anchorAt: string; skipHolidaysCountry?: string }
+  | { type: "cron"; expr: string; skipHolidaysCountry?: string }
+  | { type: "holiday"; countryCode: string; majorOnly: boolean; sendHour: number }
+  | { type: "webhook" };
+
+export interface AutomationPreAlert {
+  offsetMinutes: number;
+  channels: Array<"push" | "telegram">;
+  message: string;
+}
+
+export type PredicateOp = ">" | "<" | ">=" | "<=" | "==" | "contains" | "changed";
+
+export interface AutomationCondition {
+  source: "open_meteo" | "frankfurter" | "http_json" | "rss";
+  url?: string;
+  lat?: number;
+  lon?: number;
+  base?: string;
+  symbol?: string;
+  jsonPath?: string;
+  op: PredicateOp;
+  value?: string | number;
+}
+
+export type AutomationAction =
+  | {
+      type: "launch_maps";
+      destination: string;
+      travelMode?: "driving" | "walking" | "transit" | "bicycling";
+      mapsUrl: string;
+      channels: Array<"push" | "telegram">;
+      message?: string;
+    }
+  | {
+      type: "send_message";
+      channel: "telegram" | "discord_webhook" | "email";
+      target: string;
+      subject?: string;
+      bodyTemplate: string;
+      tone?: string;
+    }
+  | {
+      type: "notify";
+      channels: Array<"push" | "telegram">;
+      message: string;
+      url?: string;
+    }
+  | {
+      type: "agent_task";
+      prompt: string;
+      allowedTools: string[];
+      deliverVia: Array<"push" | "telegram">;
+    };
+
+export interface AutomationSpec {
+  id: string;
+  userId: string;
+  kind: AutomationKind;
+  title: string;
+  timezone: string;
+  trigger: AutomationTrigger;
+  preAlerts: AutomationPreAlert[];
+  condition?: AutomationCondition | null;
+  action: AutomationAction;
+  status: "active" | "paused" | "completed";
+  approvalRequired: boolean;
+  webhookToken?: string | null;
+  nextRunAt: string | null;
+  preAlertSentFor?: string | null;
+  lastRunAt?: string | null;
+  lastValue?: string | null;
+  lastResult?: string | null;
+  runsToday?: number;
+  runsDay?: string | null;
+  createdAt: string;
+}
+
+export interface MajorHoliday {
+  date: string; // YYYY-MM-DD
+  name: string;
+  localName: string;
+  global: boolean;
+  types: string[];
+}
+
+const DISCORD_WEBHOOK_RE = /^https:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+$/;
+
+export function isValidDiscordWebhookUrl(url: string): boolean {
+  return DISCORD_WEBHOOK_RE.test(url.trim());
+}
+
+/**
+ * Builds a zero-key Google Maps universal directions URL that launches native
+ * Google Maps in turn-by-turn navigation mode on iOS/Android or falls back to web.
+ */
+export function buildMapsDirectionsUrl(
+  destination: string,
+  travelMode: "driving" | "walking" | "transit" | "bicycling" = "driving"
+): string {
+  const cleanDest = destination.trim().slice(0, 180);
+  const params = new URLSearchParams({
+    api: "1",
+    destination: cleanDest,
+    travelmode: travelMode,
+    dir_action: "navigate",
+  });
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+export function generateWebhookToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function normalizeTimezone(tz?: string): string {
+  const candidate = (tz || "").trim();
+  if (!candidate) return "UTC";
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone: candidate });
+    return candidate;
+  } catch {
+    return "UTC";
+  }
+}
+
+export async function fetchMajorHolidaysForYear(
+  countryCode: string,
+  year: number,
+  majorOnly = true
+): Promise<MajorHoliday[]> {
+  const cc = countryCode.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc) || !Number.isInteger(year) || year < 2020 || year > 2100) return [];
+  const url = `https://date.nager.at/api/v3/PublicHolidays/${year}/${cc}`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(6_000), redirect: "manual" });
+    if (!res.ok || res.status === 204) return [];
+    const rows = (await res.json()) as unknown;
+    if (!Array.isArray(rows)) return [];
+    const parsed: MajorHoliday[] = rows
+      .filter((r): r is Record<string, unknown> => Boolean(r) && typeof (r as { date?: unknown }).date === "string")
+      .map((r) => ({
+        date: String(r.date),
+        name: sanitiseExternalData(String(r.name || r.localName || "")).clean.slice(0, 80),
+        localName: sanitiseExternalData(String(r.localName || r.name || "")).clean.slice(0, 80),
+        global: r.global !== false,
+        types: Array.isArray(r.types) ? r.types.map(String) : ["Public"],
+      }))
+      .filter((h) => Boolean(h.name));
+    if (!majorOnly) return parsed;
+    const major = parsed.filter((h) => h.global && h.types.includes("Public"));
+    return major.length > 0 ? major : parsed;
+  } catch {
+    return [];
+  }
+}
+
+function toLocalDateStr(ms: number, timezone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(ms));
+    const y = parts.find((p) => p.type === "year")?.value ?? "2026";
+    const m = parts.find((p) => p.type === "month")?.value ?? "01";
+    const d = parts.find((p) => p.type === "day")?.value ?? "01";
+    return `${y}-${m}-${d}`;
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * Computes the next ISO execution timestamp for any AutomationTrigger.
+ * Enforces minimum interval bounds (5 min standard, 60 min for LLM agent_task)
+ * and optionally skips public holiday dates when skipHolidaysCountry is configured.
+ */
+export function computeNextRun(
+  trigger: AutomationTrigger,
+  timezone: string,
+  afterMs: number,
+  options?: {
+    isAgentTask?: boolean;
+    holidayDates?: Set<string>;
+    upcomingHolidays?: MajorHoliday[];
+  }
+): string | null {
+  const tz = normalizeTimezone(timezone);
+  const skipSet = options?.holidayDates;
+
+  if (trigger.type === "webhook") return null;
+
+  if (trigger.type === "once") {
+    const targetMs = Date.parse(trigger.runAt);
+    if (!Number.isFinite(targetMs) || targetMs <= afterMs) return null;
+    return new Date(targetMs).toISOString();
+  }
+
+  if (trigger.type === "interval") {
+    const minMinutes = options?.isAgentTask ? 60 : 5;
+    const stepMinutes = Math.max(minMinutes, Math.min(365 * 24 * 60, Math.round(trigger.everyMinutes)));
+    const stepMs = stepMinutes * 60_000;
+    const anchorMs = Date.parse(trigger.anchorAt);
+    let candidateMs = Number.isFinite(anchorMs) ? anchorMs : afterMs + stepMs;
+    if (candidateMs <= afterMs) {
+      const stepsBehind = Math.floor((afterMs - candidateMs) / stepMs) + 1;
+      candidateMs += stepsBehind * stepMs;
+    }
+    for (let i = 0; i < 30 && skipSet?.has(toLocalDateStr(candidateMs, tz)); i++) {
+      candidateMs += stepMs;
+    }
+    return new Date(candidateMs).toISOString();
+  }
+
+  if (trigger.type === "cron") {
+    try {
+      const job = new Cron(trigger.expr.trim(), { timezone: tz });
+      let cursor = new Date(afterMs);
+      for (let i = 0; i < 30; i++) {
+        const next = job.nextRun(cursor);
+        if (!next) return null;
+        if (options?.isAgentTask && next.getTime() - afterMs < 55 * 60_000) {
+          cursor = new Date(next.getTime() + 60_000);
+          continue;
+        }
+        if (!skipSet?.has(toLocalDateStr(next.getTime(), tz))) {
+          return next.toISOString();
+        }
+        cursor = new Date(next.getTime() + 60_000);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (trigger.type === "holiday") {
+    const holidays = options?.upcomingHolidays ?? [];
+    const sendHour = Math.max(0, Math.min(23, Math.round(trigger.sendHour ?? 8)));
+    const hh = String(sendHour).padStart(2, "0");
+    for (const h of holidays) {
+      const ms = Date.parse(`${h.date}T${hh}:00:00Z`);
+      if (Number.isFinite(ms) && ms > afterMs) {
+        return new Date(ms).toISOString();
+      }
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * Extracts a value from a plain JSON object using a dot-separated path (e.g. "rates.USD" or "hourly.precipitation_probability.0").
+ * Zero eval() / zero new Function() — 100% Cloudflare Workers safe.
+ */
+export function extractJsonPath(obj: unknown, path: string): unknown {
+  const parts = path.split(".").filter(Boolean);
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (part === "__proto__" || part === "constructor" || part === "prototype") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+export function evaluatePredicate(
+  actual: unknown,
+  op: PredicateOp,
+  expected?: string | number,
+  lastValue?: string | null
+): boolean {
+  if (op === "changed") {
+    const serialized = actual === undefined ? "" : String(actual);
+    return Boolean(serialized) && serialized !== (lastValue ?? "");
+  }
+  if (actual === undefined || actual === null) return false;
+  if (op === "contains") {
+    return String(actual).toLowerCase().includes(String(expected ?? "").toLowerCase());
+  }
+  if (op === "==") {
+    return String(actual).toLowerCase() === String(expected ?? "").toLowerCase();
+  }
+  const numA = Number(actual);
+  const numB = Number(expected);
+  if (!Number.isFinite(numA) || !Number.isFinite(numB)) return false;
+  if (op === ">") return numA > numB;
+  if (op === "<") return numA < numB;
+  if (op === ">=") return numA >= numB;
+  if (op === "<=") return numA <= numB;
+  return false;
+}
+
+/**
+ * Evaluates a declarative condition against Open-Meteo, Frankfurter FX, RSS/Atom, or any SSRF-validated public JSON URL.
+ */
+export async function evaluateCondition(
+  condition: AutomationCondition,
+  lastValue?: string | null
+): Promise<{ matched: boolean; currentValue: string; summary: string }> {
+  try {
+    if (condition.source === "open_meteo") {
+      const lat = Number.isFinite(condition.lat) ? Number(condition.lat) : 6.5244; // default Lagos
+      const lon = Number.isFinite(condition.lon) ? Number(condition.lon) : 3.3792;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation&hourly=precipitation_probability&forecast_days=1`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(6_000), redirect: "manual" });
+      if (!res.ok) return { matched: false, currentValue: "", summary: "Weather fetch failed" };
+      const data = (await res.json()) as Record<string, unknown>;
+      const path = condition.jsonPath || "hourly.precipitation_probability.0";
+      const val = extractJsonPath(data, path);
+      const matched = evaluatePredicate(val, condition.op, condition.value, lastValue);
+      return {
+        matched,
+        currentValue: val === undefined ? "" : String(val),
+        summary: `Open-Meteo ${path} = ${String(val ?? "n/a")}`,
+      };
+    }
+
+    if (condition.source === "frankfurter") {
+      const base = (condition.base || "USD").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+      const symbol = (condition.symbol || "EUR").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+      const url = `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${symbol}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(6_000), redirect: "manual" });
+      if (!res.ok) return { matched: false, currentValue: "", summary: "FX fetch failed" };
+      const data = (await res.json()) as { rates?: Record<string, number> };
+      const rate = data?.rates?.[symbol];
+      const matched = evaluatePredicate(rate, condition.op, condition.value, lastValue);
+      return {
+        matched,
+        currentValue: rate === undefined ? "" : String(rate),
+        summary: `${base}/${symbol} = ${String(rate ?? "n/a")}`,
+      };
+    }
+
+    if (!condition.url) return { matched: false, currentValue: "", summary: "Missing URL" };
+    const check = validateBrowseUrl(condition.url);
+    if (!check.ok) return { matched: false, currentValue: "", summary: `Blocked URL: ${check.reason}` };
+
+    const res = await fetch(check.url.toString(), {
+      signal: AbortSignal.timeout(7_000),
+      redirect: "manual",
+      headers: { "User-Agent": "Annie-Autopilot/1.0" },
+    });
+    if (!res.ok) return { matched: false, currentValue: "", summary: `HTTP ${res.status}` };
+
+    if (condition.source === "rss") {
+      const xml = (await res.text()).slice(0, 200_000);
+      const parser = new XMLParser({ ignoreAttributes: false });
+      const doc = parser.parse(xml) as Record<string, unknown>;
+      const rssChannel = (doc.rss as Record<string, unknown> | undefined)?.channel as Record<string, unknown> | undefined;
+      const items = (rssChannel?.item ?? (doc.feed as Record<string, unknown> | undefined)?.entry ?? []) as unknown;
+      const list = Array.isArray(items) ? items : items ? [items] : [];
+      const first = (list[0] ?? {}) as Record<string, unknown>;
+      const title = sanitiseExternalData(String(first.title ?? "")).clean.slice(0, 140);
+      const matched = evaluatePredicate(title, condition.op, condition.value, lastValue);
+      return { matched, currentValue: title, summary: `Latest feed item: ${title || "none"}` };
+    }
+
+    const json = (await res.json()) as unknown;
+    const val = condition.jsonPath ? extractJsonPath(json, condition.jsonPath) : JSON.stringify(json).slice(0, 200);
+    const matched = evaluatePredicate(val, condition.op, condition.value, lastValue);
+    return {
+      matched,
+      currentValue: val === undefined ? "" : String(val),
+      summary: `${condition.jsonPath || "value"} = ${String(val ?? "n/a")}`,
+    };
+  } catch {
+    return { matched: false, currentValue: "", summary: "Condition check error" };
+  }
+}
+
+export async function dispatchDiscordWebhook(webhookUrl: string, content: string): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidDiscordWebhookUrl(webhookUrl)) {
+    return { ok: false, error: "Invalid Discord webhook URL (must be https://discord.com/api/webhooks/...)" };
+  }
+  try {
+    const res = await fetch(webhookUrl.trim(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "Annie",
+        content: content.slice(0, 1900),
+      }),
+      signal: AbortSignal.timeout(6_000),
+      redirect: "manual",
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `Discord HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Discord request failed" };
+  }
+}
+
+export function buildHolidayGreeting(holidayName: string, tone = "simple"): string {
+  if (tone === "simple") {
+    return `Happy ${holidayName}, team. Wishing everyone a restful day.`;
+  }
+  return `Happy ${holidayName}! Hope everyone enjoys the holiday.`;
+}
+
+/**
+ * Deterministic compiler for high-signal elastic automation prompts so common
+ * multi-stage routines work reliably even without LLM tool-calling variance.
+ */
+export function compileAutomationFromText(
+  rawText: string,
+  now = new Date(),
+  timezone = "UTC"
+): Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null {
+  const text = rawText.trim();
+  const tz = normalizeTimezone(timezone);
+
+  // 1. Public holiday team greeting routine
+  if (/\b(?:every|each)\s+(?:major\s+)?public\s+holiday\b/i.test(text) && /\b(?:send|message|greet|greeting|post|text|email)\b/i.test(text)) {
+    const channel: "discord_webhook" | "telegram" | "email" = /\bdiscord\b/i.test(text)
+      ? "discord_webhook"
+      : /\bemail|mail\b/i.test(text)
+        ? "email"
+        : "telegram";
+    const ccMatch = text.match(/\b(NG|US|GB|UK|CA|GH|KE|ZA|IN|DE|FR)\b/);
+    const countryCode = ccMatch ? (ccMatch[1] === "UK" ? "GB" : ccMatch[1]) : /\blagos|nigeria|abuja\b/i.test(text) ? "NG" : "NG";
+    const majorOnly = !/\ball\s+holidays?\b/i.test(text);
+    const targetMatch = text.match(/https:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\/[^\s]+/i);
+    const emailMatch = text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    const target = targetMatch?.[0] || emailMatch?.[0] || "team";
+    const tone = /\bsimple|not\s+too?\s+glamorous|minimal|short\b/i.test(text) ? "simple" : "warm";
+    return {
+      kind: "holiday_greeting",
+      title: `Public holiday team greeting (${countryCode})`,
+      timezone: tz,
+      trigger: { type: "holiday", countryCode, majorOnly, sendHour: 8 },
+      preAlerts: [],
+      condition: null,
+      action: {
+        type: "send_message",
+        channel,
+        target,
+        subject: "Happy Public Holiday",
+        bodyTemplate: "Happy {{holiday}}, team. Wishing everyone a restful day.",
+        tone,
+      },
+      status: "active",
+      approvalRequired: !/\bauto(?:\s|-)?send|without\s+asking\b/i.test(text),
+      webhookToken: null,
+      nextRunAt: null,
+    };
+  }
+
+  // 2. Recurring interval commute / maps launch (e.g. "every 3 days go to NUTM, Lagos and launch maps + 5 min heads up")
+  const everyMatch = text.match(/\bevery\s+(\d+|two|three|four|five|six|seven|other)\s+(day|days|hour|hours|week|weeks|minute|minutes)\b/i);
+  if (everyMatch) {
+    const wordMap: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, other: 2 };
+    const n = wordMap[everyMatch[1].toLowerCase()] ?? Number(everyMatch[1]);
+    const unit = everyMatch[2].toLowerCase();
+    const mult = unit.startsWith("week") ? 7 * 1440 : unit.startsWith("day") ? 1440 : unit.startsWith("hour") ? 60 : 1;
+    const everyMinutes = Math.max(5, n * mult);
+
+    const preAlertMatch = text.match(/(\d+|five|ten|fifteen|thirty)\s*(?:min|mins|minute|minutes)\s*(?:heads?\s*up|before|early|prior)/i);
+    const preWordMap: Record<string, number> = { five: 5, ten: 10, fifteen: 15, thirty: 30 };
+    const preMins = preAlertMatch ? (preWordMap[preAlertMatch[1].toLowerCase()] ?? Number(preAlertMatch[1])) : 0;
+
+    const channels: Array<"push" | "telegram"> = [];
+    if (/\btelegram|text\s+me\b/i.test(text)) channels.push("telegram");
+    if (/\bnotif|push|alert|remind\b/i.test(text) || channels.length === 0) channels.push("push");
+
+    const skipHolidays = /\bskip\s+(?:public\s+)?holidays?\b/i.test(text) ? "NG" : undefined;
+    const hasMaps = /\bmaps?\b|directions?\b|navigate\b/i.test(text);
+    const destMatch = text.match(/\b(?:go\s+to|head\s+to|commute\s+to|directions?\s+to|visit)\s+([A-Za-z0-9 ,.&'-]{2,80}?)(?:\s+and\b|\s+also\b|\s+with\b|\s+using\b|$)/i);
+
+    const anchorAt = new Date(now.getTime() + Math.min(everyMinutes, 60) * 60_000).toISOString();
+    const trigger: AutomationTrigger = {
+      type: "interval",
+      everyMinutes,
+      anchorAt,
+      ...(skipHolidays ? { skipHolidaysCountry: skipHolidays } : {}),
+    };
+
+    if (hasMaps && destMatch?.[1]) {
+      const destination = destMatch[1].trim().replace(/[,.]+$/, "");
+      const mapsUrl = buildMapsDirectionsUrl(destination, "driving");
+      return {
+        kind: "commute",
+        title: `Go to ${destination} (every ${n} ${unit})`,
+        timezone: tz,
+        trigger,
+        preAlerts:
+          preMins > 0
+            ? [
+                {
+                  offsetMinutes: preMins,
+                  channels,
+                  message: `Heads up (${preMins}m): time to head to ${destination}. Directions ready.`,
+                },
+              ]
+            : [],
+        condition: null,
+        action: {
+          type: "launch_maps",
+          destination,
+          travelMode: "driving",
+          mapsUrl,
+          channels,
+          message: `Time to head to ${destination}. Tap to launch Maps directions.`,
+        },
+        status: "active",
+        approvalRequired: false,
+        webhookToken: null,
+        nextRunAt: computeNextRun(trigger, tz, now.getTime()),
+      };
+    }
+
+    // Generic recurring notification / cron routine
+    const title = text.slice(0, 80);
+    return {
+      kind: "cron_routine",
+      title,
+      timezone: tz,
+      trigger,
+      preAlerts:
+        preMins > 0
+          ? [{ offsetMinutes: preMins, channels, message: `Heads up (${preMins}m): ${title}` }]
+          : [],
+      condition: null,
+      action: { type: "notify", channels, message: title },
+      status: "active",
+      approvalRequired: false,
+      webhookToken: null,
+      nextRunAt: computeNextRun(trigger, tz, now.getTime()),
+    };
+  }
+
+  // 3. Inbound webhook trigger request
+  if (/\b(?:inbound\s+webhook|webhook\s+trigger|webhook\s+url|trigger\s+from\s+(?:zapier|shortcuts|github))\b/i.test(text)) {
+    const token = generateWebhookToken();
+    return {
+      kind: "webhook_routine",
+      title: text.slice(0, 72),
+      timezone: tz,
+      trigger: { type: "webhook" },
+      preAlerts: [],
+      condition: null,
+      action: {
+        type: "notify",
+        channels: ["push", "telegram"],
+        message: `Webhook triggered: ${text.slice(0, 120)}`,
+      },
+      status: "active",
+      approvalRequired: false,
+      webhookToken: token,
+      nextRunAt: null,
+    };
+  }
+
+  return null;
+}

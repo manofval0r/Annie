@@ -32,6 +32,25 @@ import {
 } from "./tools/a2a.js";
 import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { convertCurrency } from "./tools/currency.js";
+import {
+  buildHolidayGreeting,
+  buildMapsDirectionsUrl,
+  compileAutomationFromText,
+  computeNextRun,
+  dispatchDiscordWebhook,
+  evaluateCondition,
+  fetchMajorHolidaysForYear,
+  generateWebhookToken,
+  isValidDiscordWebhookUrl,
+  normalizeTimezone,
+  type AutomationAction,
+  type AutomationCondition,
+  type AutomationKind,
+  type AutomationPreAlert,
+  type AutomationSpec,
+  type AutomationTrigger,
+  type MajorHoliday,
+} from "./tools/automations.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
@@ -2546,6 +2565,168 @@ async function runD1Pipeline(
     }
   }
 
+  if (parsed.intent === "manage_automation") {
+    const act = String(parsed.params.action || "create").toLowerCase();
+
+    if (act === "list") {
+      const { results: rows } = await db
+        .prepare(
+          `SELECT id, kind, title, timezone, trigger_json, pre_alerts_json, condition_json, action_json, status, approval_required, webhook_token, next_run_at, last_run_at, last_result
+           FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`
+        )
+        .bind(userId)
+        .all<Record<string, unknown>>()
+        .catch(() => ({ results: [] }));
+      if (rows.length === 0) {
+        return finish(
+          parsed.intent,
+          "completed",
+          'No active automations yet. Try something like *"Remind me every 3 days to go to NUTM, Lagos and launch Maps with a 5-min heads-up on Telegram"* or *"Every public holiday send the team a simple greeting on Discord."*',
+          { usedTools: ["Autopilot"] }
+        );
+      }
+      const lines = rows.map(
+        (r) =>
+          `- **${String(r.title)}** (${String(r.kind)}, ${String(r.status)})${r.next_run_at ? ` · next: ${formatHumanDate(String(r.next_run_at), now)}` : ""}`
+      );
+      return finish(parsed.intent, "completed", `Your **Autopilot** automations (${rows.length}):\n${lines.join("\n")}`, {
+        usedTools: ["Autopilot"],
+      });
+    }
+
+    if (act === "pause" || act === "resume" || act === "delete") {
+      const q = String(parsed.params.query || sanitised.clean).toLowerCase();
+      const { results: rows } = await db
+        .prepare("SELECT id, title, status, trigger_json, timezone, action_json FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+        .bind(userId)
+        .all<{ id: string; title: string; status: string; trigger_json: string; timezone: string; action_json: string }>()
+        .catch(() => ({ results: [] }));
+      const match = rows.find((r) => q.includes(r.id.toLowerCase()) || q.includes(r.title.toLowerCase().slice(0, 14))) ?? rows[0];
+      if (!match) {
+        return finish(parsed.intent, "completed", "No matching automation found in Autopilot.", { usedTools: ["Autopilot"] });
+      }
+      if (act === "delete") {
+        await db.prepare("DELETE FROM automations WHERE id = ? AND user_id = ?").bind(match.id, userId).run();
+        return finish(parsed.intent, "completed", `Deleted automation **${match.title}**.`, { usedTools: ["Autopilot"] });
+      }
+      const nextStatus = act === "pause" ? "paused" : "active";
+      await db.prepare("UPDATE automations SET status = ? WHERE id = ? AND user_id = ?").bind(nextStatus, match.id, userId).run();
+      return finish(
+        parsed.intent,
+        "completed",
+        `${nextStatus === "paused" ? "Paused" : "Resumed"} automation **${match.title}**.`,
+        { usedTools: ["Autopilot"] }
+      );
+    }
+
+    // Create new elastic automation
+    const rawText = String(parsed.params.rawText || sanitised.clean);
+    const compiled = compileAutomationFromText(rawText, now, "Africa/Lagos");
+    let specBase: Omit<AutomationSpec, "id" | "userId" | "createdAt">;
+    if (compiled) {
+      specBase = compiled;
+    } else {
+      // Wildcard fallback: compile into a bounded policy-gated agent_task on a safe schedule
+      const cronExpr = typeof parsed.params.cron === "string" && parsed.params.cron.trim() ? parsed.params.cron.trim() : "0 8 * * 1-5";
+      const tz = normalizeTimezone(typeof parsed.params.timezone === "string" ? parsed.params.timezone : "Africa/Lagos");
+      const trigger: AutomationTrigger = { type: "cron", expr: cronExpr };
+      specBase = {
+        kind: "agent_task",
+        title: rawText.slice(0, 76),
+        timezone: tz,
+        trigger,
+        preAlerts: [],
+        condition: null,
+        action: {
+          type: "agent_task",
+          prompt: rawText,
+          allowedTools: ["calendar", "web_search", "subscriptions"],
+          deliverVia: ["push", "telegram"],
+        },
+        status: "active",
+        approvalRequired: false,
+        webhookToken: null,
+        nextRunAt: computeNextRun(trigger, tz, now.getTime(), { isAgentTask: true }),
+      };
+    }
+
+    // Resolve holiday nextRunAt from cached Nager.Date if trigger is holiday or skipHolidaysCountry is set
+    if (specBase.trigger.type === "holiday") {
+      const y = now.getUTCFullYear();
+      const [h1, h2] = await Promise.all([
+        getCachedYearHolidays(db, specBase.trigger.countryCode, y, specBase.trigger.majorOnly),
+        getCachedYearHolidays(db, specBase.trigger.countryCode, y + 1, specBase.trigger.majorOnly),
+      ]);
+      specBase.nextRunAt = computeNextRun(specBase.trigger, specBase.timezone, now.getTime(), {
+        upcomingHolidays: [...h1, ...h2],
+      });
+    } else if (
+      (specBase.trigger.type === "cron" || specBase.trigger.type === "interval") &&
+      specBase.trigger.skipHolidaysCountry
+    ) {
+      const y = now.getUTCFullYear();
+      const holidays = await getCachedYearHolidays(db, specBase.trigger.skipHolidaysCountry, y, true);
+      specBase.nextRunAt = computeNextRun(specBase.trigger, specBase.timezone, now.getTime(), {
+        isAgentTask: specBase.action.type === "agent_task",
+        holidayDates: new Set(holidays.map((h) => h.date)),
+      });
+    }
+
+    const autoId = `auto-${randomBytes(5).toString("hex")}`;
+    await db
+      .prepare(
+        `INSERT INTO automations (id, user_id, kind, title, timezone, trigger_json, pre_alerts_json, condition_json, action_json, status, approval_required, webhook_token, next_run_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        autoId,
+        userId,
+        specBase.kind,
+        specBase.title,
+        specBase.timezone,
+        JSON.stringify(specBase.trigger),
+        JSON.stringify(specBase.preAlerts),
+        specBase.condition ? JSON.stringify(specBase.condition) : null,
+        JSON.stringify(specBase.action),
+        specBase.status,
+        specBase.approvalRequired ? 1 : 0,
+        specBase.webhookToken ?? null,
+        specBase.nextRunAt,
+        now.toISOString()
+      )
+      .run();
+
+    // Arm AnnieUserHub exact-second alarm (earliest of T-preAlert or T-0)
+    if (specBase.nextRunAt) {
+      const maxPre = specBase.preAlerts.reduce((acc, p) => Math.max(acc, p.offsetMinutes), 0);
+      const alarmIso = new Date(Math.max(now.getTime() + 5_000, Date.parse(specBase.nextRunAt) - maxPre * 60_000)).toISOString();
+      await scheduleUserHubAlarm(extra.userHub, userId, alarmIso);
+    }
+
+    const mapsLine =
+      specBase.action.type === "launch_maps" ? `\n- **Maps Deep-Link:** [Open Directions to ${specBase.action.destination}](${specBase.action.mapsUrl})` : "";
+    const preLine =
+      specBase.preAlerts.length > 0 ? `\n- **Heads-Up:** ${specBase.preAlerts.map((p) => `${p.offsetMinutes}m before via ${p.channels.join(" + ")}`).join(", ")}` : "";
+    const webhookLine =
+      specBase.webhookToken && extra.origin ? `\n- **Inbound Webhook:** \`POST ${extra.origin}/api/hooks/${specBase.webhookToken}\`` : "";
+    const nextLine = specBase.nextRunAt ? `\n- **Next Run:** ${formatHumanDate(specBase.nextRunAt, now)}` : "";
+    const reply = `Added to **Autopilot**: **${specBase.title}** (\`${specBase.kind}\`).${nextLine}${preLine}${mapsLine}${webhookLine}`;
+
+    return finish(parsed.intent, "completed", reply, {
+      usedTools: ["Autopilot"],
+      uiCard: {
+        type: "automation",
+        id: autoId,
+        kind: specBase.kind,
+        title: specBase.title,
+        status: specBase.status,
+        nextRunAt: specBase.nextRunAt,
+        mapsUrl: specBase.action.type === "launch_maps" ? specBase.action.mapsUrl : undefined,
+        webhookPath: specBase.webhookToken ? `/api/hooks/${specBase.webhookToken}` : undefined,
+      },
+    });
+  }
+
   if (parsed.intent === "watch_url") {
     const watchAction = String(parsed.params.action || "start");
 
@@ -3061,6 +3242,343 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
   return { processed: alerts.length, alerts };
 }
 
+async function getCachedYearHolidays(
+  db: D1Database,
+  countryCode: string,
+  year: number,
+  majorOnly = true
+): Promise<MajorHoliday[]> {
+  const cc = countryCode.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return [];
+  const cached = await db
+    .prepare("SELECT holidays_json FROM holiday_cache WHERE country_code = ? AND year = ?")
+    .bind(cc, year)
+    .first<{ holidays_json: string }>()
+    .catch(() => null);
+  if (cached?.holidays_json) {
+    try {
+      const parsed = JSON.parse(cached.holidays_json) as MajorHoliday[];
+      return majorOnly ? parsed.filter((h) => h.global && h.types.includes("Public")) : parsed;
+    } catch {
+      // fall through to live fetch
+    }
+  }
+  const fresh = await fetchMajorHolidaysForYear(cc, year, false);
+  if (fresh.length > 0) {
+    await db
+      .prepare("INSERT OR REPLACE INTO holiday_cache (country_code, year, holidays_json, fetched_at) VALUES (?, ?, ?, ?)")
+      .bind(cc, year, JSON.stringify(fresh), new Date().toISOString())
+      .run()
+      .catch(() => {});
+  }
+  return majorOnly ? fresh.filter((h) => h.global && h.types.includes("Public")) : fresh;
+}
+
+interface AutomationRow {
+  id: string;
+  user_id: string;
+  kind: AutomationKind;
+  title: string;
+  timezone: string;
+  trigger_json: string;
+  pre_alerts_json: string;
+  condition_json: string | null;
+  action_json: string;
+  status: "active" | "paused" | "completed";
+  approval_required: number;
+  webhook_token: string | null;
+  next_run_at: string | null;
+  pre_alert_sent_for: string | null;
+  last_run_at: string | null;
+  last_value: string | null;
+  last_result: string | null;
+  runs_today: number;
+  runs_day: string | null;
+  created_at: string;
+}
+
+function parseAutomationRow(r: AutomationRow): AutomationSpec {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    kind: r.kind,
+    title: r.title,
+    timezone: r.timezone || "UTC",
+    trigger: JSON.parse(r.trigger_json) as AutomationTrigger,
+    preAlerts: JSON.parse(r.pre_alerts_json || "[]") as AutomationPreAlert[],
+    condition: r.condition_json ? (JSON.parse(r.condition_json) as AutomationCondition) : null,
+    action: JSON.parse(r.action_json) as AutomationAction,
+    status: r.status,
+    approvalRequired: Boolean(r.approval_required),
+    webhookToken: r.webhook_token,
+    nextRunAt: r.next_run_at,
+    preAlertSentFor: r.pre_alert_sent_for,
+    lastRunAt: r.last_run_at,
+    lastValue: r.last_value,
+    lastResult: r.last_result,
+    runsToday: r.runs_today ?? 0,
+    runsDay: r.runs_day,
+    createdAt: r.created_at,
+  };
+}
+
+async function resolveTelegramChatId(db: D1Database, userId: string): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT channel_sender_id FROM user_identities WHERE user_id = ? AND channel = 'telegram' LIMIT 1")
+    .bind(userId)
+    .first<{ channel_sender_id: string }>()
+    .catch(() => null);
+  return row?.channel_sender_id ?? null;
+}
+
+async function deliverAutomationNotification(
+  env: WorkerEnv,
+  userId: string,
+  title: string,
+  body: string,
+  channels: Array<"push" | "telegram">,
+  url?: string,
+  buttonLabel?: string
+): Promise<void> {
+  const buttons = url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined;
+  if (channels.includes("push")) {
+    await dispatchUserWebPush(env.DB, userId, {
+      title,
+      body,
+      url: url || "https://anny-bre.pages.dev",
+      tag: `auto-${userId}`,
+    }).catch(() => {});
+  }
+  if (channels.includes("telegram")) {
+    const chatId = await resolveTelegramChatId(env.DB, userId);
+    if (chatId) {
+      await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons).catch(() => {});
+    }
+  }
+  await notifyUserHub(env.USER_HUB, userId, {
+    type: "automation_alert",
+    title,
+    body,
+    url,
+    ts: new Date().toISOString(),
+  }).catch(() => {});
+}
+
+async function executeAutomation(
+  env: WorkerEnv,
+  spec: AutomationSpec,
+  now = new Date(),
+  overrideHolidayName?: string
+): Promise<{ ok: boolean; summary: string; newValue?: string }> {
+  const today = now.toISOString().slice(0, 10);
+  const runsToday = spec.runsDay === today ? (spec.runsToday ?? 0) : 0;
+  // Guard free-tier quota: max 6 agent_task runs per automation per day
+  if (spec.action.type === "agent_task" && runsToday >= 6) {
+    return { ok: false, summary: "Daily agent_task quota reached (6/day)." };
+  }
+
+  let condSummary = "";
+  let newValue: string | undefined;
+  if (spec.condition) {
+    const check = await evaluateCondition(spec.condition, spec.lastValue);
+    newValue = check.currentValue;
+    condSummary = check.summary;
+    if (!check.matched) {
+      return { ok: true, summary: `Condition not met (${check.summary})`, newValue };
+    }
+  }
+
+  let summary = "Executed";
+  const action = spec.action;
+
+  if (action.type === "launch_maps") {
+    const body = action.message || `Time to head to ${action.destination}. Tap to launch Maps directions.`;
+    await deliverAutomationNotification(
+      env,
+      spec.userId,
+      `Directions: ${action.destination}`,
+      body,
+      action.channels,
+      action.mapsUrl,
+      `Open Maps (${action.destination})`
+    );
+    summary = `Sent Maps deep-link for ${action.destination}`;
+  } else if (action.type === "notify") {
+    const body = condSummary ? `${action.message} (${condSummary})` : action.message;
+    await deliverAutomationNotification(env, spec.userId, `Annie: ${spec.title}`, body, action.channels, action.url);
+    summary = `Notified via ${action.channels.join(", ")}`;
+  } else if (action.type === "send_message") {
+    const msgBody = overrideHolidayName
+      ? action.bodyTemplate.replace(/\{\{\s*holiday\s*\}\}/gi, overrideHolidayName) || buildHolidayGreeting(overrideHolidayName, action.tone)
+      : action.bodyTemplate;
+
+    if (spec.approvalRequired) {
+      await deliverAutomationNotification(
+        env,
+        spec.userId,
+        `Approval needed: ${spec.title}`,
+        `Ready to send via ${action.channel} to ${action.target}: "${msgBody.slice(0, 180)}"`,
+        ["push", "telegram"]
+      );
+      summary = `Queued approval prompt for ${action.channel}`;
+    } else if (action.channel === "discord_webhook") {
+      let webhookUrl = action.target;
+      if (!isValidDiscordWebhookUrl(webhookUrl)) {
+        const saved = await env.DB.prepare(
+          "SELECT target FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook' ORDER BY created_at DESC LIMIT 1"
+        )
+          .bind(spec.userId)
+          .first<{ target: string }>()
+          .catch(() => null);
+        if (saved?.target) webhookUrl = saved.target;
+      }
+      const res = await dispatchDiscordWebhook(webhookUrl, msgBody);
+      summary = res.ok ? "Posted to Discord webhook" : `Discord failed: ${res.error}`;
+    } else if (action.channel === "telegram") {
+      const chatId = /^-?\d+$/.test(action.target) ? action.target : await resolveTelegramChatId(env.DB, spec.userId);
+      if (chatId) {
+        await telegramAdapter.sendReply(chatId, msgBody).catch(() => {});
+        summary = "Sent Telegram message";
+      } else {
+        summary = "No linked Telegram chat";
+      }
+    } else if (action.channel === "email") {
+      await deliverAutomationNotification(
+        env,
+        spec.userId,
+        `Scheduled Email Ready: ${action.subject || spec.title}`,
+        `To: ${action.target} — ${msgBody.slice(0, 180)}`,
+        ["push", "telegram"]
+      );
+      summary = `Notified for scheduled email to ${action.target}`;
+    }
+  } else if (action.type === "agent_task") {
+    const turn = await runD1Pipeline(
+      env.DB,
+      {
+        channel: "web",
+        senderId: spec.userId,
+        text: action.prompt,
+        messageId: `auto-${spec.id}-${now.getTime()}`,
+        timestamp: now.toISOString(),
+      },
+      spec.userId,
+      spec.timezone,
+      { browserBinding: env.MYBROWSER, aiBinding: env.AI, userHub: env.USER_HUB }
+    );
+    const snippet = turn.reply.slice(0, 320);
+    await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia);
+    summary = `Agent task ran (${snippet.slice(0, 80)})`;
+  }
+
+  return { ok: true, summary, newValue };
+}
+
+async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ processed: number }> {
+  const db = env.DB;
+  const { results: rows } = await db
+    .prepare("SELECT * FROM automations WHERE status = 'active' AND next_run_at IS NOT NULL ORDER BY next_run_at ASC LIMIT 30")
+    .all<AutomationRow>()
+    .catch(() => ({ results: [] }));
+
+  let processed = 0;
+  const nowMs = now.getTime();
+  const today = now.toISOString().slice(0, 10);
+
+  for (const row of rows) {
+    const spec = parseAutomationRow(row);
+    if (!spec.nextRunAt) continue;
+    const dueMs = Date.parse(spec.nextRunAt);
+    if (!Number.isFinite(dueMs)) continue;
+
+    // 1. Check multi-stage pre-alerts (e.g. T-5m heads-up)
+    if (dueMs > nowMs && spec.preAlerts.length > 0 && spec.preAlertSentFor !== spec.nextRunAt) {
+      const duePre = spec.preAlerts.find((p) => dueMs - p.offsetMinutes * 60_000 <= nowMs);
+      if (duePre) {
+        const mapsUrl = spec.action.type === "launch_maps" ? spec.action.mapsUrl : undefined;
+        await deliverAutomationNotification(
+          env,
+          spec.userId,
+          `Heads up: ${spec.title}`,
+          duePre.message,
+          duePre.channels,
+          mapsUrl,
+          mapsUrl ? "Open Maps" : undefined
+        );
+        await db
+          .prepare("UPDATE automations SET pre_alert_sent_for = ? WHERE id = ?")
+          .bind(spec.nextRunAt, spec.id)
+          .run()
+          .catch(() => {});
+        await scheduleUserHubAlarm(env.USER_HUB, spec.userId, spec.nextRunAt);
+        processed++;
+        continue;
+      }
+    }
+
+    // 2. Execute T-0 due automation (atomic claim prevents double-fire if DO alarm + 5-min cron overlap)
+    if (dueMs <= nowMs) {
+      const claim = await db
+        .prepare("UPDATE automations SET status = 'processing' WHERE id = ? AND status = 'active' AND next_run_at = ?")
+        .bind(spec.id, spec.nextRunAt)
+        .run()
+        .catch(() => ({ meta: { changes: 0 } }));
+      if (!claim.meta?.changes) continue;
+
+      let holidayName: string | undefined;
+      let upcomingHolidays: MajorHoliday[] | undefined;
+      let holidayDates: Set<string> | undefined;
+
+      if (spec.trigger.type === "holiday") {
+        const y = now.getUTCFullYear();
+        const [h1, h2] = await Promise.all([
+          getCachedYearHolidays(db, spec.trigger.countryCode, y, spec.trigger.majorOnly),
+          getCachedYearHolidays(db, spec.trigger.countryCode, y + 1, spec.trigger.majorOnly),
+        ]);
+        upcomingHolidays = [...h1, ...h2];
+        const dueDate = spec.nextRunAt.slice(0, 10);
+        holidayName = upcomingHolidays.find((h) => h.date === dueDate)?.name || "Public Holiday";
+      } else if (
+        (spec.trigger.type === "cron" || spec.trigger.type === "interval") &&
+        spec.trigger.skipHolidaysCountry
+      ) {
+        const y = now.getUTCFullYear();
+        const holidays = await getCachedYearHolidays(db, spec.trigger.skipHolidaysCountry, y, true);
+        holidayDates = new Set(holidays.map((h) => h.date));
+      }
+
+      const execRes = await executeAutomation(env, spec, now, holidayName);
+      const nextRunAt = computeNextRun(spec.trigger, spec.timezone, nowMs + 1_000, {
+        isAgentTask: spec.action.type === "agent_task",
+        holidayDates,
+        upcomingHolidays,
+      });
+      const nextStatus = nextRunAt || spec.trigger.type === "webhook" ? "active" : "completed";
+      const nextRunsToday = spec.runsDay === today ? (spec.runsToday ?? 0) + 1 : 1;
+
+      await db
+        .prepare(
+          `UPDATE automations
+           SET next_run_at = ?, status = ?, last_run_at = ?, last_value = COALESCE(?, last_value),
+               last_result = ?, runs_today = ?, runs_day = ?, pre_alert_sent_for = NULL
+           WHERE id = ?`
+        )
+        .bind(nextRunAt, nextStatus, now.toISOString(), execRes.newValue ?? null, execRes.summary, nextRunsToday, today, spec.id)
+        .run()
+        .catch(() => {});
+
+      if (nextRunAt && nextStatus === "active") {
+        const maxPre = spec.preAlerts.reduce((acc, p) => Math.max(acc, p.offsetMinutes), 0);
+        const alarmIso = new Date(Math.max(nowMs + 5_000, Date.parse(nextRunAt) - maxPre * 60_000)).toISOString();
+        await scheduleUserHubAlarm(env.USER_HUB, spec.userId, alarmIso);
+      }
+      processed++;
+    }
+  }
+
+  return { processed };
+}
+
 const app = new Hono<{ Bindings: WorkerEnv }>();
 
 app.use("*", async (c, next) => {
@@ -3388,6 +3906,121 @@ app.get("/api/reminders", async (c) => {
     tok = await db.prepare("SELECT token FROM calendar_tokens WHERE user_id = ?").bind(userId).first<{ token: string }>();
   }
   return c.json({ userId, reminders, calendarFeedPath: tok ? `/calendar/${tok.token}.ics` : null });
+});
+
+app.get("/api/autopilot", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+
+  const [autos, rems, watchers, subs, approvals] = await Promise.all([
+    db.prepare("SELECT * FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 40").bind(userId).all<AutomationRow>().catch(() => ({ results: [] as AutomationRow[] })),
+    db
+      .prepare(
+        `SELECT id, title, location_label as locationLabel, event_at as eventAt, notify_at as notifyAt,
+                ics_artifact_id as icsArtifactId, status
+         FROM reminders WHERE user_id = ? ORDER BY event_at ASC LIMIT 25`
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        "SELECT id, url, label, status, last_snippet as lastSnippet, last_checked_at as lastCheckedAt, change_count as changeCount FROM background_tasks WHERE user_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 15"
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        "SELECT id, vendor, amount, currency, cadence, next_renewal_at as nextRenewalAt FROM subscriptions WHERE user_id = ? ORDER BY next_renewal_at ASC LIMIT 25"
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        "SELECT id, summary, action_type as actionType, status, created_at as createdAt FROM approvals WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 15"
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+  ]);
+
+  return c.json({
+    userId,
+    automations: autos.results.map(parseAutomationRow),
+    reminders: rems.results,
+    watchers: watchers.results,
+    subscriptions: subs.results,
+    pendingApprovals: approvals.results,
+  });
+});
+
+app.post("/api/automations/:id/toggle", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  const row = await db.prepare("SELECT * FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).first<AutomationRow>();
+  if (!row) return c.json({ error: "Automation not found" }, 404);
+
+  const nextStatus = row.status === "paused" ? "active" : "paused";
+  const spec = parseAutomationRow(row);
+  let nextRunAt = spec.nextRunAt;
+  if (nextStatus === "active" && (!nextRunAt || Date.parse(nextRunAt) <= Date.now())) {
+    nextRunAt = computeNextRun(spec.trigger, spec.timezone, Date.now(), {
+      isAgentTask: spec.action.type === "agent_task",
+    });
+  }
+  await db.prepare("UPDATE automations SET status = ?, next_run_at = ? WHERE id = ? AND user_id = ?").bind(nextStatus, nextRunAt, id, userId).run();
+  if (nextStatus === "active" && nextRunAt) {
+    await scheduleUserHubAlarm(c.env.USER_HUB, userId, nextRunAt);
+  }
+  return c.json({ ok: true, id, status: nextStatus, nextRunAt });
+});
+
+app.post("/api/automations/:id/run", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  const row = await db.prepare("SELECT * FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).first<AutomationRow>();
+  if (!row) return c.json({ error: "Automation not found" }, 404);
+  const spec = parseAutomationRow(row);
+  const res = await executeAutomation(c.env, spec, new Date());
+  await db
+    .prepare("UPDATE automations SET last_run_at = ?, last_result = ?, last_value = COALESCE(?, last_value) WHERE id = ?")
+    .bind(new Date().toISOString(), res.summary, res.newValue ?? null, id)
+    .run();
+  return c.json({ ok: res.ok, summary: res.summary });
+});
+
+app.delete("/api/automations/:id", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  await db.prepare("DELETE FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).run();
+  return c.json({ ok: true });
+});
+
+app.post("/api/hooks/:token", async (c) => {
+  syncEnv(c.env);
+  const token = c.req.param("token");
+  if (!/^[a-f0-9]{24,64}$/.test(token)) return c.json({ error: "Invalid webhook token" }, 400);
+  const row = await c.env.DB.prepare("SELECT * FROM automations WHERE webhook_token = ? AND status = 'active' LIMIT 1")
+    .bind(token)
+    .first<AutomationRow>();
+  if (!row) return c.json({ error: "Webhook not found or paused" }, 404);
+  const spec = parseAutomationRow(row);
+  const res = await executeAutomation(c.env, spec, new Date());
+  await c.env.DB.prepare("UPDATE automations SET last_run_at = ?, last_result = ? WHERE id = ?")
+    .bind(new Date().toISOString(), res.summary, spec.id)
+    .run()
+    .catch(() => {});
+  return c.json({ ok: res.ok, automationId: spec.id, summary: res.summary });
 });
 
 app.get("/artifacts/:filename", async (c) => {
@@ -4093,9 +4726,13 @@ export class AnnieUserHub {
 
   async alarm(): Promise<void> {
     syncEnv(this.env);
-    const res = await runD1Heartbeat(this.env.DB, new Date()).catch(() => ({ processed: 0, alerts: [] }));
-    if (res.processed > 0) {
-      const payload = JSON.stringify({ type: "reminder_alert", processed: res.processed, ts: new Date().toISOString() });
+    const [res, autoRes] = await Promise.all([
+      runD1Heartbeat(this.env.DB, new Date()).catch(() => ({ processed: 0, alerts: [] })),
+      runD1Automations(this.env, new Date()).catch(() => ({ processed: 0 })),
+    ]);
+    const totalProcessed = res.processed + autoRes.processed;
+    if (totalProcessed > 0) {
+      const payload = JSON.stringify({ type: "reminder_alert", processed: totalProcessed, ts: new Date().toISOString() });
       for (const ws of this.ctx.getWebSockets()) {
         try {
           ws.send(payload);
@@ -4112,6 +4749,7 @@ export default {
   async scheduled(_controller: unknown, env: WorkerEnv, _ctx: unknown) {
     syncEnv(env);
     await runD1Heartbeat(env.DB, new Date());
+    await runD1Automations(env, new Date());
     await runD1BackgroundWatchers(env);
   },
 };
