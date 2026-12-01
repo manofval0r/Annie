@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { sanitiseExternalData } from "./sanitise.js";
+import { extractMemoryTopicKey } from "./semantic-memory.js";
 
 export interface MemoryItem {
   id: number;
@@ -21,9 +22,20 @@ export function rememberNote(
     return { saved: false, reason: "Nothing safe to save after sanitisation" };
   }
   const safeCat = category.replace(/[^a-z0-9_-]/gi, "").slice(0, 32) || "note";
+  const nowIso = new Date().toISOString();
+  const topicKey = extractMemoryTopicKey(content);
+  if (topicKey) {
+    try {
+      db.prepare(
+        "UPDATE memories SET superseded_at = ? WHERE user_id = ? AND topic_key = ? AND superseded_at IS NULL"
+      ).run(nowIso, userId, topicKey);
+    } catch {
+      // ignore if older SQLite DB lacks bi-temporal columns
+    }
+  }
   const info = db
-    .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, ?, ?, ?)")
-    .run(userId, safeCat, content, new Date().toISOString());
+    .prepare("INSERT INTO memories (user_id, category, content, topic_key, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(userId, safeCat, content, topicKey, nowIso);
   return { saved: true, id: Number(info.lastInsertRowid), content };
 }
 
@@ -45,7 +57,7 @@ export function recallMemories(
     return db
       .prepare(
         `SELECT id, category, content, created_at as createdAt
-         FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT ?`
+         FROM memories WHERE user_id = ? AND superseded_at IS NULL ORDER BY id DESC LIMIT ?`
       )
       .all(userId, safeLimit) as unknown as MemoryItem[];
   }
@@ -57,7 +69,7 @@ export function recallMemories(
         `SELECT m.id, m.category, m.content, m.created_at as createdAt
          FROM memories_fts
          JOIN memories m ON memories_fts.rowid = m.id
-         WHERE memories_fts MATCH ? AND m.user_id = ?
+         WHERE memories_fts MATCH ? AND m.user_id = ? AND m.superseded_at IS NULL
          ORDER BY bm25(memories_fts)
          LIMIT ?`
       )
