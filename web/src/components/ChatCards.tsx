@@ -130,8 +130,24 @@ export type UiCard =
 
 interface ChatCardProps {
   card: UiCard;
+  busy?: boolean;
   onAskDraft: (draft: string) => void;
   onSendPrompt: (prompt: string) => void;
+}
+
+function safeHref(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/auth/") || trimmed.startsWith("/api/")) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:") {
+      return u.toString();
+    }
+  } catch {
+    // reject malformed or unsafe URLs
+  }
+  return null;
 }
 
 function MonthlyCalendarWidget({
@@ -264,13 +280,14 @@ function MonthlyCalendarWidget({
   );
 }
 
-export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps) {
+export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }: ChatCardProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showAuthForm, setShowAuthForm] = useState(false);
   const [cookieDraft, setCookieDraft] = useState("");
   const [authStatus, setAuthStatus] = useState<string | null>(null);
 
   if (card.type === "connect") {
+    const href = safeHref(card.actionUrl);
     return (
       <div className="mt-3 rounded-xl border border-[#D6DCE2]/25 bg-[#0D0E11] p-4">
         <div className="flex items-start gap-3">
@@ -280,12 +297,14 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
           <div className="min-w-0 flex-1">
             <div className="text-[14.5px] font-extrabold text-[#F4F6F8]">{card.title}</div>
             <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{card.description}</p>
-            <a
-              href={card.actionUrl}
-              className="mt-3 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-            >
-              {card.ctaLabel}
-            </a>
+            {href && (
+              <a
+                href={href}
+                className="mt-3 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+              >
+                {card.ctaLabel}
+              </a>
+            )}
           </div>
         </div>
       </div>
@@ -391,8 +410,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
                         <div className="mt-2.5 flex flex-wrap gap-2">
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={() => onSendPrompt(`Read the full email about ${item.subject}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] disabled:opacity-40"
                           >
                             <Mail className="h-3 w-3" />
                             Read full email
@@ -406,15 +426,17 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
                           </button>
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={() => onSendPrompt(`Star the email about ${item.subject}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
                           >
                             Star
                           </button>
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={() => onSendPrompt(`Search the web for ${item.subject} ${item.from}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
                           >
                             <Search className="h-3 w-3" />
                             Search web
@@ -456,19 +478,24 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
   }
 
   if (card.type === "browser") {
+    const browserHref = safeHref(card.url);
     return (
       <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <Globe className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
-            <a
-              href={card.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="truncate text-[13px] font-bold text-[#F4F6F8] hover:underline"
-            >
-              {card.title || card.domain}
-            </a>
+            {browserHref ? (
+              <a
+                href={browserHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="truncate text-[13px] font-bold text-[#F4F6F8] hover:underline"
+              >
+                {card.title || card.domain}
+              </a>
+            ) : (
+              <span className="truncate text-[13px] font-bold text-[#F4F6F8]">{card.title || card.domain}</span>
+            )}
           </div>
           <span className="shrink-0 rounded-md border border-[#A8B0B8]/25 bg-[#0D0E11] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#D6DCE2]">
             {card.mode === "headless-chromium" ? "Headless Chromium" : "Safe Fetch"} · {card.latencyMs}ms
@@ -516,8 +543,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
             )}
             <button
               type="button"
+              disabled={busy}
               onClick={() => onSendPrompt(`Watch ${card.url} for changes`)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] disabled:opacity-40"
             >
               <Eye className="h-3.5 w-3.5" />
               Watch in background (5m Cron)
@@ -607,8 +635,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
           {card.approvalId && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               Confirm ({card.approvalId})
@@ -767,8 +796,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         </div>
         <button
           type="button"
+          disabled={busy}
           onClick={() => onSendPrompt(`Convert ${card.amount} ${card.to} to ${card.from}`)}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] disabled:opacity-40"
         >
           <ArrowLeftRight className="h-3.5 w-3.5" />
           Flip
@@ -788,30 +818,40 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
           <span className="font-mono text-[11px] text-[#A8B0B8]">{card.source}</span>
         </div>
         <div className="annie-scroll max-h-[300px] divide-y divide-[#A8B0B8]/10 overflow-y-auto">
-          {card.results.map((r) => (
-            <div key={r.url} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-[#1A1C20]/60">
-              <div className="min-w-0 flex-1">
-                <a
-                  href={r.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-[#F4F6F8] hover:underline"
-                >
-                  <span className="truncate">{r.title}</span>
-                  <ExternalLink className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
-                </a>
-                <div className="text-[11px] font-semibold text-[#A8B0B8]">{r.domain}</div>
-                {r.snippet && <p className="mt-1 text-[12.5px] leading-relaxed text-[#D6DCE2]">{r.snippet}</p>}
+          {card.results.map((r) => {
+            const href = safeHref(r.url);
+            return (
+              <div key={r.url} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-[#1A1C20]/60">
+                <div className="min-w-0 flex-1">
+                  {href ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-[#F4F6F8] hover:underline"
+                    >
+                      <span className="truncate">{r.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
+                    </a>
+                  ) : (
+                    <span className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{r.title}</span>
+                  )}
+                  <div className="text-[11px] font-semibold text-[#A8B0B8]">{r.domain}</div>
+                  {r.snippet && <p className="mt-1 text-[12.5px] leading-relaxed text-[#D6DCE2]">{r.snippet}</p>}
+                </div>
+                {href && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onSendPrompt(`Browse ${href}`)}
+                    className="shrink-0 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-1.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
+                  >
+                    Open
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => onSendPrompt(`Browse ${r.url}`)}
-                className="shrink-0 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-1.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-              >
-                Open
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
@@ -836,16 +876,18 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
         <div className="flex flex-wrap items-center gap-2 border-t border-[#A8B0B8]/15 bg-[#0D0E11]/60 px-4 py-2.5">
           {card.links &&
             card.links.slice(0, 2).map((u) => {
-              let host = u;
+              const href = safeHref(u);
+              if (!href) return null;
+              let host = href;
               try {
-                host = new URL(u).hostname.replace(/^www\./, "");
+                host = new URL(href).hostname.replace(/^www\./, "");
               } catch {
                 // ignore
               }
               return (
                 <a
-                  key={u}
-                  href={u}
+                  key={href}
+                  href={href}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#16181E] px-2.5 py-1 text-[11.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
@@ -858,8 +900,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
           {card.searchPrompt && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => onSendPrompt(card.searchPrompt!)}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 py-1 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
             >
               <Search className="h-3 w-3" />
               Search web for more
@@ -880,8 +923,9 @@ export function ChatInlineCard({ card, onAskDraft, onSendPrompt }: ChatCardProps
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={() => onSendPrompt(`YES ${card.approvalId}`)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             Approve &amp; Send ({card.approvalId})

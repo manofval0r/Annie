@@ -370,11 +370,19 @@ export default function App() {
   // Integrations interactive state
   const [integFilter, setIntegFilter] = useState<IntegrationFilter>("all");
   const [expandedInteg, setExpandedInteg] = useState<string | null>(null);
-  const [pulseInteg, setPulseInteg] = useState<string | null>(null);
   const [remFilter, setRemFilter] = useState<"upcoming" | "past" | "all">("upcoming");
   const [watchers, setWatchers] = useState<
     Array<{ id: string; url: string; label: string; status: string; lastHash?: string; changeCount?: number; lastCheckedAt?: string }>
   >([]);
+  const [busyWatcherId, setBusyWatcherId] = useState<string | null>(null);
+  const [uiNotice, setUiNotice] = useState<{ text: string; tone: "error" | "info" } | null>(null);
+
+  const showNotice = (text: string, tone: "error" | "info" = "info") => {
+    setUiNotice({ text, tone });
+    window.setTimeout(() => {
+      setUiNotice((cur) => (cur?.text === text ? null : cur));
+    }, 4500);
+  };
 
   // Monitor interactive state
   const [monitorFilter, setMonitorFilter] = useState<MonitorFilter>("all");
@@ -550,6 +558,7 @@ export default function App() {
   }, [messages.length, busy, tab]);
 
   const handleSend = async (text: string) => {
+    if (busy) return;
     pushMsg({ role: "user", text, channel: "web" });
     setBusy(true);
     const statusText = inferWorkingStatus(text);
@@ -581,7 +590,12 @@ export default function App() {
         usedTools: data.usedTools,
         followUps: data.followUps,
       });
-      if (data.reminderId) void refreshReminders();
+      if (
+        data.reminderId ||
+        data.usedTools?.some((t) => /reminder|calendar/i.test(t))
+      ) {
+        void refreshReminders();
+      }
       void refreshEvents();
     } catch (err) {
       pushMsg({
@@ -632,10 +646,13 @@ export default function App() {
       setReminders([]);
       setConnections([]);
       setTraces([]);
+      setDevices([]);
+      setConfirmDisconnectId(null);
+      setWatchers([]);
       setLinkCode(null);
       setVerifiedRuns({});
       await refreshMe();
-      await Promise.all([refreshReminders(), refreshConnections(), refreshEvents()]);
+      await Promise.all([refreshReminders(), refreshConnections(), refreshEvents(), refreshDevices()]);
     } catch {
       // ignore
     }
@@ -673,6 +690,7 @@ export default function App() {
   useEffect(() => {
     if (tab === "monitor") void refreshWatchers();
     if (tab === "devices") void refreshDevices();
+    if (tab === "reminders") void refreshReminders();
   }, [tab]);
 
   const handleGenerateLinkCode = async () => {
@@ -682,10 +700,7 @@ export default function App() {
       setLinkCode(data.linkCode);
       return data.linkCode;
     } catch (err) {
-      pushMsg({
-        role: "annie",
-        text: `Could not generate pairing code: ${err instanceof Error ? err.message : String(err)}`,
-      });
+      showNotice(`Could not generate pairing code: ${err instanceof Error ? err.message : String(err)}`, "error");
       return null;
     } finally {
       setGeneratingCode(false);
@@ -696,10 +711,16 @@ export default function App() {
     setDisconnectingId(deviceId);
     try {
       const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
-      if (res.ok) {
-        setDevices((prev) => prev.filter((d) => d.id !== deviceId));
-        setConfirmDisconnectId(null);
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        showNotice(errData.error || `Could not disconnect device (HTTP ${res.status}).`, "error");
+        return;
       }
+      setDevices((prev) => prev.filter((d) => d.id !== deviceId));
+      setConfirmDisconnectId(null);
+      showNotice("Device disconnected.", "info");
+    } catch (err) {
+      showNotice(`Could not disconnect device: ${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setDisconnectingId(null);
     }
@@ -773,7 +794,7 @@ export default function App() {
 
   const handleKill = async () => {
     if (!lastRunId) {
-      pushMsg({ role: "annie", text: "Nothing is running right now." });
+      showNotice("Nothing is running right now.", "info");
       return;
     }
     try {
@@ -781,12 +802,10 @@ export default function App() {
         channel: "web",
         senderId: "web-sandbox",
       });
+      showNotice("Stop signal sent to active run.", "info");
       void refreshEvents();
     } catch (err) {
-      pushMsg({
-        role: "annie",
-        text: `Could not stop run: ${err instanceof Error ? err.message : String(err)}`,
-      });
+      showNotice(`Could not stop run: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -1205,6 +1224,36 @@ export default function App() {
         </header>
 
         <main ref={mainRef} className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}>
+          <AnimatePresence>
+            {uiNotice && (
+              <motion.div
+                key={uiNotice.text}
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                role="status"
+                className="fixed left-1/2 top-4 z-40 -translate-x-1/2 md:left-[calc(50%+7.5rem)]"
+              >
+                <div
+                  className={`flex items-center gap-3 rounded-full border px-4 py-2 text-[12.5px] font-bold shadow-2xl backdrop-blur-md ${
+                    uiNotice.tone === "error"
+                      ? "border-red-400/50 bg-[#1A1416]/95 text-red-200"
+                      : "border-[#D6DCE2]/30 bg-[#14161B]/95 text-[#F4F6F8]"
+                  }`}
+                >
+                  <span>{uiNotice.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUiNotice(null)}
+                    className="text-[11px] opacity-75 hover:opacity-100"
+                    aria-label="Dismiss notice"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
           {/* Reactive rectangular top-right API / Integration badge (Chat view only) */}
           <AnimatePresence>
             {tab === "chat" && (busy || activeTools.length > 0) && (
@@ -1325,7 +1374,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleExportChatJson}
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] md:hidden"
                         >
                           <Download className="h-3.5 w-3.5" />
                           Export JSON
@@ -1405,6 +1454,7 @@ export default function App() {
                               {m.uiCard && (
                                 <ChatInlineCard
                                   card={m.uiCard}
+                                  busy={busy}
                                   onAskDraft={handleAskInChat}
                                   onSendPrompt={(p) => void handleSend(p)}
                                 />
@@ -1552,11 +1602,11 @@ export default function App() {
                     )}
                     <button
                       type="button"
-                      onClick={() => void handlePairPhone()}
+                      onClick={() => setTab("devices")}
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-5 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
                     >
-                      <Link2 className="h-4 w-4" />
-                      Pair Phone
+                      <Smartphone className="h-4 w-4" />
+                      Manage Devices
                     </button>
                   </div>
                 </div>
@@ -1619,49 +1669,6 @@ export default function App() {
                   </div>
                 </div>
 
-                <AnimatePresence initial={false}>
-                  {linkCode && (
-                    <motion.div
-                      key="link-code"
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={DROPDOWN_TRANSITION}
-                      className="overflow-hidden"
-                    >
-                      <SpotlightCard className="mb-5 flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                        <div>
-                          <div className="text-[12px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                            Cross-Channel Pairing Code
-                          </div>
-                          <div className="mt-1 text-[13.5px] text-[#D6DCE2]">
-                            Send this code to @nianniebot on Telegram, WhatsApp, or iMessage to link your vault.
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={`https://t.me/nianniebot?start=${encodeURIComponent(linkCode)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                            Open in Telegram
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => copyText("link", linkCode)}
-                            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full border border-[#D6DCE2]/30 bg-[#0D0E11] px-4 text-[14px] font-extrabold tracking-widest text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                          >
-                            <span>{linkCode}</span>
-                            {copiedKey === "link" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4 text-[#A8B0B8]" />}
-                          </button>
-                        </div>
-                      </SpotlightCard>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
                 {filteredIntegrations.length === 0 ? (
                   <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
                     No connected accounts yet. Click Connect Google above to link Gmail, Calendar, and Search Console.
@@ -1672,11 +1679,10 @@ export default function App() {
                       const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
                       const isLinked = connectedKeys.has(key);
                       const isExpanded = expandedInteg === key;
-                      const isPulsing = pulseInteg === key;
                       const canTry = Boolean(testPrompt && (isLinked || key === "github"));
                       return (
-                        <div key={key} id={`integ-${key}`} className={isPulsing ? "rounded-2xl pair-pulse-ring" : ""}>
-                          <SpotlightCard className={`p-0 ${isPulsing ? "!border-[#F4F6F8]/80" : ""}`}>
+                        <div key={key} id={`integ-${key}`}>
+                          <SpotlightCard className="p-0">
                           <div className="flex items-start gap-4 p-4">
                             <div
                               className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors ${
@@ -2099,7 +2105,7 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16 }}
-                className="mx-auto w-full max-w-4xl px-5 py-8 sm:px-8"
+                className="mx-auto w-full max-w-4xl px-5 pb-28 pt-8 sm:px-8"
               >
                 {/* Header */}
                 <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -2638,21 +2644,41 @@ export default function App() {
                             <>
                               <button
                                 type="button"
+                                disabled={busyWatcherId === w.id}
                                 onClick={async () => {
-                                  await fetch(`/api/watchers/${encodeURIComponent(w.id)}/check`, { method: "POST" });
-                                  await refreshWatchers();
+                                  setBusyWatcherId(w.id);
+                                  try {
+                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}/check`, { method: "POST" });
+                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                                    await refreshWatchers();
+                                    showNotice(`Checked ${w.label || w.id}.`, "info");
+                                  } catch (err) {
+                                    showNotice(`Watcher check failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+                                  } finally {
+                                    setBusyWatcherId(null);
+                                  }
                                 }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] disabled:opacity-40"
                               >
-                                Check Now
+                                {busyWatcherId === w.id ? "Checking..." : "Check Now"}
                               </button>
                               <button
                                 type="button"
+                                disabled={busyWatcherId === w.id}
                                 onClick={async () => {
-                                  await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
-                                  await refreshWatchers();
+                                  setBusyWatcherId(w.id);
+                                  try {
+                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
+                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                                    await refreshWatchers();
+                                    showNotice(`Stopped watcher ${w.id}.`, "info");
+                                  } catch (err) {
+                                    showNotice(`Could not stop watcher: ${err instanceof Error ? err.message : String(err)}`, "error");
+                                  } finally {
+                                    setBusyWatcherId(null);
+                                  }
                                 }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
                               >
                                 Stop
                               </button>
