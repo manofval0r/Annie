@@ -1,5 +1,6 @@
 import { isUrlAllowed } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
+import { validateBrowseUrl } from "./browser.js";
 
 export interface WebSearchItem {
   title: string;
@@ -70,12 +71,58 @@ export function parseDuckDuckGoHtml(html: string, limit = 6): WebSearchItem[] {
   return results;
 }
 
-export async function searchWebOpen(query: string, signal?: AbortSignal): Promise<WebSearchResponse> {
+export async function searchWebOpen(
+  query: string,
+  signal?: AbortSignal,
+  options?: { searxngUrl?: string }
+): Promise<WebSearchResponse> {
   const cleanQuery = query.trim().slice(0, 200);
   if (!cleanQuery) return { query: "", results: [], source: "duckduckgo" };
 
   let abstract: string | undefined;
   let results: WebSearchItem[] = [];
+
+  // 0. Optional Self-Hosted SearXNG JSON API (unthrottled multi-engine metasearch when SEARXNG_URL is configured)
+  const searxBase = (options?.searxngUrl || process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");
+  if (searxBase) {
+    const searxUrl = `${searxBase}/search?q=${encodeURIComponent(cleanQuery)}&format=json&safesearch=1`;
+    if (validateBrowseUrl(searxUrl).ok) {
+      try {
+        const res = await fetch(searxUrl, {
+          headers: { Accept: "application/json", "User-Agent": "AnnieLifeAdmin/1.0" },
+          signal: signal ?? AbortSignal.timeout(7_000),
+          redirect: "manual",
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            results?: Array<{ title?: string; url?: string; content?: string }>;
+          };
+          for (const item of data.results ?? []) {
+            if (results.length >= 6) break;
+            if (!item?.url || !/^https?:\/\//i.test(item.url) || !item.title) continue;
+            let domain = "";
+            try {
+              domain = new URL(item.url).hostname.replace(/^www\./, "");
+            } catch {
+              continue;
+            }
+            if (results.some((r) => r.url === item.url)) continue;
+            results.push({
+              title: sanitiseExternalData(decodeEntities(item.title)).clean.slice(0, 140),
+              url: item.url,
+              domain,
+              snippet: sanitiseExternalData(decodeEntities(item.content || "")).clean.slice(0, 260),
+            });
+          }
+          if (results.length > 0) {
+            return { query: cleanQuery, results, source: "SearXNG Open Metasearch" };
+          }
+        }
+      } catch {
+        // fall through cleanly to DuckDuckGo / HN / Wiki
+      }
+    }
+  }
 
   // 1. DuckDuckGo HTML endpoint (zero-key open web search)
   const htmlUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`;
