@@ -24,7 +24,7 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
-import { browseUrl, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
+import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { convertCurrency } from "./tools/currency.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
 import { createGoogleCalendarEvent } from "./tools/google.js";
@@ -2352,14 +2352,19 @@ async function runD1Pipeline(
       }
 
       try {
-        const fresh = await browseUrl(target.url, { browserBinding: extra.browserBinding, screenshot: false });
-        const changed = Boolean(target.lastHash && fresh.contentHash !== target.lastHash);
+        const fresh = await checkWatchedUrlSmart(target.url, {
+          browserBinding: extra.browserBinding,
+          lastHash: target.lastHash,
+        });
+        const changed = Boolean(target.lastHash && !fresh.unchanged && fresh.contentHash && fresh.contentHash !== target.lastHash);
         const newChangeCount = target.changeCount + (changed ? 1 : 0);
+        const nextHash = fresh.contentHash || target.lastHash || "";
+        const nextSummary = fresh.summary || target.lastSnippet || "";
         await db
           .prepare(
             "UPDATE background_tasks SET last_hash = ?, last_snippet = ?, last_checked_at = ?, change_count = ? WHERE id = ?"
           )
-          .bind(fresh.contentHash, fresh.summary.slice(0, 260), now.toISOString(), newChangeCount, target.id)
+          .bind(nextHash, nextSummary.slice(0, 260), now.toISOString(), newChangeCount, target.id)
           .run()
           .catch(() => {});
 
@@ -2367,31 +2372,34 @@ async function runD1Pipeline(
           runId,
           actor: "watcher",
           type: "watcher_checked",
-          summary: `Live-checked watcher ${target.id} (${fresh.domain}): ${changed ? "CHANGED" : "no change"}`,
+          summary: `Checked watcher ${target.id} (${fresh.domain}, ${fresh.mode}): ${changed ? "CHANGED" : "no change"}`,
         });
 
         const statusLine = changed
           ? `**Update detected** on watched site **[${fresh.title}](${fresh.url})** (\`${target.id}\`).`
           : `Checked watched site **[${fresh.title}](${fresh.url})** (\`${target.id}\`) — **no major structural change** since the last check.`;
 
-        const synth = await generateQuickReply(
-          `The user asked: "${sanitised.clean}".\nThis is a LIVE snapshot just fetched from their watched URL (${fresh.url}, watcher ${target.id}, ${changed ? "CHANGED since last check" : "unchanged since last check"}).\nSTRICT GROUNDING RULE: Summarize ONLY what is actually in the live page text below in 3-5 crisp bullets. Never invent stories, dates, or facts not present below.\nLive page text:\n${fresh.summary.slice(0, 2200)}`,
-          conversationCtx
-        );
+        const synth = nextSummary
+          ? await generateQuickReply(
+              `The user asked: "${sanitised.clean}".\nThis is a LIVE snapshot just fetched from their watched URL (${fresh.url}, watcher ${target.id}, ${changed ? "CHANGED since last check" : "unchanged since last check"}).\nSTRICT GROUNDING RULE: Summarize ONLY what is actually in the live page text below in 3-5 crisp bullets. Never invent stories, dates, or facts not present below.\nLive page text:\n${nextSummary.slice(0, 2200)}`,
+              conversationCtx,
+              extra.onDelta
+            )
+          : null;
 
         return finish(
           parsed.intent,
           "completed",
-          synth?.text ? `${statusLine}\n\n${synth.text}` : `${statusLine}\n\n${fresh.summary.slice(0, 420)}`,
+          synth?.text ? `${statusLine}\n\n${synth.text}` : `${statusLine}${nextSummary ? `\n\n${nextSummary.slice(0, 420)}` : ""}`,
           {
-            usedTools: ["Background Watcher", "Headless Chromium", fresh.domain],
+            usedTools: ["Background Watcher", fresh.mode === "headless-chromium" ? "Headless Chromium" : "HTTP Fast-Diff", fresh.domain],
             card: {
               type: "watcher",
               id: target.id,
               url: fresh.url,
               domain: fresh.domain,
               label: target.label,
-              lastHash: fresh.contentHash,
+              lastHash: nextHash,
               status: "active",
             },
           }
@@ -2467,7 +2475,7 @@ async function runD1Pipeline(
       });
     }
     try {
-      const initial = await browseUrl(rawUrl, { browserBinding: extra.browserBinding, screenshot: false });
+      const initial = await checkWatchedUrlSmart(rawUrl, { browserBinding: extra.browserBinding });
       const taskId = `wt-${randomBytes(4).toString("hex")}`;
       const label = String(parsed.params.label || `Watch ${initial.domain}`).slice(0, 80);
       await db
@@ -3355,8 +3363,15 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
   let changedCount = 0;
   for (const task of results) {
     try {
-      const res = await browseUrl(task.url, { browserBinding: env.MYBROWSER, screenshot: false });
-      const changed = Boolean(task.last_hash && task.last_hash !== res.contentHash);
+      const res = await checkWatchedUrlSmart(task.url, {
+        browserBinding: env.MYBROWSER,
+        lastHash: task.last_hash,
+      });
+      if (res.unchanged) {
+        await env.DB.prepare("UPDATE background_tasks SET last_checked_at = ? WHERE id = ?").bind(now, task.id).run();
+        continue;
+      }
+      const changed = Boolean(task.last_hash && res.contentHash && task.last_hash !== res.contentHash);
       await env.DB.prepare(
         "UPDATE background_tasks SET last_hash = ?, last_snippet = ?, last_checked_at = ?, change_count = change_count + ? WHERE id = ?"
       )

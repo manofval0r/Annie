@@ -135,8 +135,142 @@ function stripHtmlToText(html: string): { title: string; text: string; links: Ar
   return { title, text, links };
 }
 
+/**
+ * Strips volatile noise (relative timestamps, live clocks, point/view/comment counters)
+ * before hashing so background watchers only alert on real content changes.
+ */
+export function normalizeForSemanticDiff(input: string): string {
+  return input
+    .replace(/\b\d+\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\s+ago\b/gi, "")
+    .replace(/\bjust\s+now\b/gi, "")
+    .replace(/\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b/g, "")
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm|utc|gmt|est|pst|cet)?\b/gi, "")
+    .replace(/\b\d[\d.,]*[km]?\s+(?:points?|pts?|comments?|views?|upvotes?|likes?|replies|users?\s+online)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function computeSemanticHash(input: string): string {
+  const normalized = normalizeForSemanticDiff(input);
+  return createHash("sha256").update((normalized || input).slice(0, 8000)).digest("hex").slice(0, 16);
+}
+
 function hashText(input: string): string {
-  return createHash("sha256").update(input.slice(0, 8000)).digest("hex").slice(0, 16);
+  return computeSemanticHash(input);
+}
+
+export interface SmartWatchCheckResult {
+  unchanged: boolean;
+  mode: "http-304" | "http-fast" | "headless-chromium" | "fetch-fallback";
+  url: string;
+  domain: string;
+  title: string;
+  summary: string;
+  contentHash: string;
+  etag?: string;
+  lastModified?: string;
+  latencyMs: number;
+}
+
+const JS_WALL_RE = /\b(?:enable\s+javascript|javascript\s+is\s+required|just\s+a\s+moment|checking\s+your\s+browser|please\s+turn\s+javascript\s+on)\b/i;
+
+/**
+ * HTTP-first watcher check that protects Cloudflare's 10 min/day Browser Run free quota:
+ * 1. Sends conditional HTTP fetch (If-None-Match / If-Modified-Since) -> 304 exits in <50ms.
+ * 2. Uses fast HTTP HTML extraction + semantic hash if the page renders meaningful static content.
+ * 3. Escalates to Headless Chromium ONLY for JS-heavy SPAs, bot walls, or saved auth sessions.
+ */
+export async function checkWatchedUrlSmart(
+  rawUrl: string,
+  options: {
+    browserBinding?: unknown;
+    signal?: AbortSignal;
+    etag?: string;
+    lastModified?: string;
+    lastHash?: string | null;
+    cookies?: BrowserCookieInput[];
+  } = {}
+): Promise<SmartWatchCheckResult> {
+  const started = Date.now();
+  const check = validateBrowseUrl(rawUrl);
+  if (!check.ok) throw new Error(check.reason);
+
+  const targetUrl = check.url.toString();
+  const domain = check.url.hostname.toLowerCase();
+  const hasCookies = Boolean(options.cookies && options.cookies.length > 0);
+
+  if (!hasCookies) {
+    try {
+      const headers: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (compatible; AnnieLifeAdmin/1.0; +https://anny-bre.pages.dev)",
+        Accept: "text/html,application/xhtml+xml,text/plain",
+      };
+      if (options.etag) headers["If-None-Match"] = options.etag;
+      if (options.lastModified) headers["If-Modified-Since"] = options.lastModified;
+
+      const res = await fetch(targetUrl, {
+        headers,
+        signal: options.signal ?? AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+
+      if (res.status === 304) {
+        return {
+          unchanged: true,
+          mode: "http-304",
+          url: targetUrl,
+          domain,
+          title: domain,
+          summary: "",
+          contentHash: options.lastHash || "",
+          etag: res.headers.get("etag") ?? options.etag,
+          lastModified: res.headers.get("last-modified") ?? options.lastModified,
+          latencyMs: Date.now() - started,
+        };
+      }
+
+      if (res.ok) {
+        const rawBody = (await res.text()).slice(0, 120_000);
+        const parsed = stripHtmlToText(rawBody);
+        const san = sanitiseExternalData(parsed.text || parsed.title || "");
+        if (san.clean.length >= 180 && !JS_WALL_RE.test(san.clean)) {
+          const contentHash = computeSemanticHash(san.clean);
+          return {
+            unchanged: Boolean(options.lastHash && options.lastHash === contentHash),
+            mode: "http-fast",
+            url: targetUrl,
+            domain,
+            title: parsed.title || domain,
+            summary: san.clean.slice(0, 900),
+            contentHash,
+            etag: res.headers.get("etag") ?? undefined,
+            lastModified: res.headers.get("last-modified") ?? undefined,
+            latencyMs: Date.now() - started,
+          };
+        }
+      }
+    } catch {
+      if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
+      // Fall through to Headless Chromium escalation
+    }
+  }
+
+  const browsed = await browseUrl(targetUrl, {
+    browserBinding: options.browserBinding,
+    signal: options.signal,
+    screenshot: false,
+    cookies: options.cookies,
+  });
+  return {
+    unchanged: Boolean(options.lastHash && options.lastHash === browsed.contentHash),
+    mode: browsed.mode,
+    url: browsed.url,
+    domain: browsed.domain,
+    title: browsed.title,
+    summary: browsed.summary,
+    contentHash: browsed.contentHash,
+    latencyMs: browsed.latencyMs,
+  };
 }
 
 export async function browseUrl(
