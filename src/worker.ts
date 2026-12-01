@@ -9,6 +9,12 @@ import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import {
+  embedTextWorkersAi,
+  extractMemoryTopicKey,
+  hybridRankMemories,
+  type SemanticMemoryCandidate,
+} from "./core/semantic-memory.js";
+import {
   buildClearSessionCookie,
   buildSetSessionCookie,
   createGuestUserId,
@@ -51,6 +57,7 @@ interface WorkerEnv {
   DB: D1Database;
   ASSETS?: { fetch(req: Request): Promise<Response> };
   MYBROWSER?: unknown;
+  AI?: unknown;
   LLM_PROVIDER?: string;
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
@@ -565,7 +572,7 @@ async function runD1Pipeline(
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
   timeZone = "UTC",
-  extra: { browserBinding?: unknown; origin?: string; onDelta?: (chunk: string) => void } = {}
+  extra: { browserBinding?: unknown; aiBinding?: unknown; origin?: string; onDelta?: (chunk: string) => void } = {}
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -1219,42 +1226,84 @@ async function runD1Pipeline(
   if (parsed.intent === "remember_note") {
     const content = sanitiseExternalData(String(parsed.params.content || "")).clean.trim().slice(0, 1000);
     if (!content) return finish(parsed.intent, "completed", "Nothing safe to save.");
+    const topicKey = extractMemoryTopicKey(content);
+    const embedding = await embedTextWorkersAi(extra.aiBinding, content);
+    const embeddingJson = embedding ? JSON.stringify(embedding) : null;
+    let supersededCount = 0;
+
+    if (topicKey) {
+      const upd = await db
+        .prepare("UPDATE memories SET superseded_at = ? WHERE user_id = ? AND topic_key = ? AND superseded_at IS NULL")
+        .bind(now.toISOString(), userId, topicKey)
+        .run()
+        .catch(() => ({ meta: { changes: 0 } }));
+      supersededCount = Number(upd.meta?.changes ?? 0);
+    }
+
     await db
-      .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, 'note', ?, ?)")
-      .bind(userId, content, now.toISOString())
+      .prepare(
+        "INSERT INTO memories (user_id, category, content, topic_key, embedding_json, created_at) VALUES (?, 'note', ?, ?, ?, ?)"
+      )
+      .bind(userId, content, topicKey, embeddingJson, now.toISOString())
       .run();
-    return finish(parsed.intent, "completed", `Saved to your memory: "${content}". Run ${runId}.`);
+
+    const updateNote = supersededCount > 0 ? ` (updated your previous **${topicKey}** note)` : "";
+    return finish(parsed.intent, "completed", `Saved to your memory${updateNote}: "${content}". Run ${runId}.`, {
+      usedTools: embedding ? ["Memory", "Workers AI"] : ["Memory"],
+    });
   }
 
   if (parsed.intent === "recall_memory") {
-    const tokens = String(parsed.params.query || sanitised.clean)
+    const queryText = String(parsed.params.query || sanitised.clean).trim();
+    const tokens = queryText
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .split(/\s+/)
       .filter((w) => w.length >= 2)
       .slice(0, 8);
-    let hits: Array<{ content: string }> = [];
-    if (tokens.length > 0) {
-      const ftsQuery = tokens.map((t) => `"${t}"*`).join(" OR ");
-      try {
-        const res = await db
-          .prepare(
-            `SELECT m.content FROM memories_fts
-             JOIN memories m ON memories_fts.rowid = m.id
-             WHERE memories_fts MATCH ? AND m.user_id = ?
-             ORDER BY bm25(memories_fts) LIMIT 5`
-          )
-          .bind(ftsQuery, userId)
-          .all<{ content: string }>();
-        hits = res.results;
-      } catch {
-        hits = [];
-      }
-    }
+
+    const [ftsIdsRes, activeRowsRes, queryEmb] = await Promise.all([
+      (async () => {
+        if (tokens.length === 0) return new Set<number>();
+        const ftsQuery = tokens.map((t) => `"${t}"*`).join(" OR ");
+        try {
+          const res = await db
+            .prepare(
+              `SELECT m.id FROM memories_fts
+               JOIN memories m ON memories_fts.rowid = m.id
+               WHERE memories_fts MATCH ? AND m.user_id = ? AND m.superseded_at IS NULL
+               ORDER BY bm25(memories_fts) LIMIT 10`
+            )
+            .bind(ftsQuery, userId)
+            .all<{ id: number }>();
+          return new Set(res.results.map((r) => r.id));
+        } catch {
+          return new Set<number>();
+        }
+      })(),
+      db
+        .prepare(
+          `SELECT id, category, content, topic_key as topicKey, embedding_json as embeddingJson, created_at as createdAt
+           FROM memories WHERE user_id = ? AND superseded_at IS NULL ORDER BY id DESC LIMIT 60`
+        )
+        .bind(userId)
+        .all<SemanticMemoryCandidate>()
+        .catch(() => ({ results: [] as SemanticMemoryCandidate[] })),
+      embedTextWorkersAi(extra.aiBinding, queryText),
+    ]);
+
+    const candidates = activeRowsRes.results.map((r) => ({ ...r, ftsMatched: ftsIdsRes.has(r.id) }));
+    const hits =
+      tokens.length === 0
+        ? candidates.slice(0, 5)
+        : hybridRankMemories(candidates, queryText, queryEmb, 5);
+
     const reply = hits.length
       ? `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`
       : `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`;
-    return finish(parsed.intent, "completed", reply);
+    return finish(parsed.intent, "completed", reply, {
+      usedTools: queryEmb ? ["Memory", "Workers AI"] : ["Memory"],
+    });
   }
 
   if (parsed.intent === "triage_renewal") {
@@ -2851,6 +2900,7 @@ app.post("/message", async (c) => {
         try {
           const result = await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
             browserBinding: c.env.MYBROWSER,
+            aiBinding: c.env.AI,
             origin,
             onDelta: (chunk) => emit("delta", { text: chunk }),
           });
@@ -2870,7 +2920,13 @@ app.post("/message", async (c) => {
     });
   }
 
-  return c.json(await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, { browserBinding: c.env.MYBROWSER, origin }));
+  return c.json(
+    await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
+      browserBinding: c.env.MYBROWSER,
+      aiBinding: c.env.AI,
+      origin,
+    })
+  );
 });
 
 app.get("/api/messages", async (c) => {

@@ -66,6 +66,9 @@ export function createDb(dbPath = process.env.DATABASE_URL || "./data/annie.db")
       user_id TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'note',
       content TEXT NOT NULL,
+      topic_key TEXT,
+      superseded_at TEXT,
+      embedding_json TEXT,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id);
