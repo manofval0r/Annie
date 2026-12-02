@@ -1,5 +1,6 @@
 import { Cron } from "croner";
 import { XMLParser } from "fast-xml-parser";
+import { z } from "zod";
 import { validateBrowseUrl } from "./browser.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
@@ -548,7 +549,84 @@ export function compileAutomationFromText(
     };
   }
 
-  // 3. Inbound webhook trigger request
+  // 3. Weather rain alert ("text me on telegram if it's going to rain in Lagos before 7am")
+  if (/\b(?:if\s+it'?s?\s+(?:going\s+to\s+)?rain|rain\s+in\b|umbrella\s+alert|rain\s+forecast)\b/i.test(text) && /\b(?:text|notify|alert|ping|remind|telegram|push)\b/i.test(text)) {
+    const channels: Array<"push" | "telegram"> = [];
+    if (/\btelegram|text\s+me\b/i.test(text)) channels.push("telegram");
+    if (/\bpush|notif|alert\b/i.test(text) || channels.length === 0) channels.push("push");
+    const hourMatch = text.match(/\b(?:before|at|by)\s+(\d{1,2})\s*(am|pm)?\b/i);
+    let hour = 6;
+    if (hourMatch) {
+      let h = Number(hourMatch[1]);
+      if (hourMatch[2]?.toLowerCase() === "pm" && h < 12) h += 12;
+      if (hourMatch[2]?.toLowerCase() === "am" && h === 12) h = 0;
+      hour = Math.max(0, Math.min(23, h - 1));
+    }
+    const trigger: AutomationTrigger = { type: "cron", expr: `0 ${hour} * * *` };
+    return {
+      kind: "condition_watch",
+      title: text.slice(0, 76),
+      timezone: tz,
+      trigger,
+      preAlerts: [],
+      condition: {
+        source: "open_meteo",
+        lat: 6.5244,
+        lon: 3.3792,
+        jsonPath: "hourly.precipitation_probability.0",
+        op: ">=",
+        value: 50,
+      },
+      action: { type: "notify", channels, message: "Rain alert: >=50% chance of rain ahead. Grab an umbrella." },
+      status: "active",
+      approvalRequired: false,
+      webhookToken: null,
+      nextRunAt: computeNextRun(trigger, tz, now.getTime()),
+    };
+  }
+
+  // 4. FX threshold alert ("ping me on discord when EUR/USD drops below 1.05")
+  const fxMatch = text.match(/\b([A-Z]{3})\s*(?:\/|to)\s*([A-Z]{3})\b.*?\b(drops?\s+below|below|under|<|rises?\s+above|above|over|>)\s*(\d+(?:\.\d+)?)\b/i);
+  if (fxMatch) {
+    const base = fxMatch[1].toUpperCase();
+    const symbol = fxMatch[2].toUpperCase();
+    const isBelow = /below|under|</i.test(fxMatch[3]);
+    const threshold = Number(fxMatch[4]);
+    const trigger: AutomationTrigger = {
+      type: "interval",
+      everyMinutes: 60,
+      anchorAt: new Date(now.getTime() + 60 * 60_000).toISOString(),
+    };
+    const isDiscord = /\bdiscord\b/i.test(text);
+    const webhookMatch = text.match(/https:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\/[^\s]+/i);
+    const action: AutomationAction = isDiscord
+      ? {
+          type: "send_message",
+          channel: "discord_webhook",
+          target: webhookMatch?.[0] || "team",
+          bodyTemplate: `FX Alert: ${base}/${symbol} crossed ${isBelow ? "below" : "above"} ${threshold}.`,
+        }
+      : {
+          type: "notify",
+          channels: /\btelegram\b/i.test(text) ? ["telegram", "push"] : ["push"],
+          message: `FX Alert: ${base}/${symbol} crossed ${isBelow ? "below" : "above"} ${threshold}.`,
+        };
+    return {
+      kind: "condition_watch",
+      title: `Watch ${base}/${symbol} ${isBelow ? "<" : ">"} ${threshold}`,
+      timezone: tz,
+      trigger,
+      preAlerts: [],
+      condition: { source: "frankfurter", base, symbol, op: isBelow ? "<" : ">", value: threshold },
+      action,
+      status: "active",
+      approvalRequired: false,
+      webhookToken: null,
+      nextRunAt: computeNextRun(trigger, tz, now.getTime()),
+    };
+  }
+
+  // 5. Inbound webhook trigger request
   if (/\b(?:inbound\s+webhook|webhook\s+trigger|webhook\s+url|trigger\s+from\s+(?:zapier|shortcuts|github))\b/i.test(text)) {
     const token = generateWebhookToken();
     return {
@@ -571,4 +649,184 @@ export function compileAutomationFromText(
   }
 
   return null;
+}
+
+const CompiledTriggerSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("once"), runAt: z.string().min(10) }),
+  z.object({
+    type: z.literal("interval"),
+    everyMinutes: z.number().min(5).max(525600),
+    anchorAt: z.string().optional(),
+    skipHolidaysCountry: z.string().length(2).optional(),
+  }),
+  z.object({
+    type: z.literal("cron"),
+    expr: z.string().min(5).max(64),
+    skipHolidaysCountry: z.string().length(2).optional(),
+  }),
+  z.object({
+    type: z.literal("holiday"),
+    countryCode: z.string().length(2),
+    majorOnly: z.boolean().optional(),
+    sendHour: z.number().int().min(0).max(23).optional(),
+  }),
+  z.object({ type: z.literal("webhook") }),
+]);
+
+const CompiledConditionSchema = z.object({
+  source: z.enum(["open_meteo", "frankfurter", "http_json", "rss"]),
+  url: z.string().optional(),
+  lat: z.number().optional(),
+  lon: z.number().optional(),
+  base: z.string().optional(),
+  symbol: z.string().optional(),
+  jsonPath: z.string().optional(),
+  op: z.enum([">", "<", ">=", "<=", "==", "contains", "changed"]),
+  value: z.union([z.string(), z.number()]).optional(),
+});
+
+const CompiledActionSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("launch_maps"),
+    destination: z.string().min(2).max(180),
+    travelMode: z.enum(["driving", "walking", "transit", "bicycling"]).optional(),
+    channels: z.array(z.enum(["push", "telegram"])).min(1).optional(),
+    message: z.string().max(300).optional(),
+  }),
+  z.object({
+    type: z.literal("send_message"),
+    channel: z.enum(["telegram", "discord_webhook", "email"]),
+    target: z.string().min(1).max(240),
+    subject: z.string().max(140).optional(),
+    bodyTemplate: z.string().min(1).max(1200),
+    tone: z.string().max(40).optional(),
+  }),
+  z.object({
+    type: z.literal("notify"),
+    channels: z.array(z.enum(["push", "telegram"])).min(1).optional(),
+    message: z.string().min(1).max(400),
+    url: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("agent_task"),
+    prompt: z.string().min(3).max(500),
+    allowedTools: z.array(z.string()).max(6).optional(),
+    deliverVia: z.array(z.enum(["push", "telegram"])).min(1).optional(),
+  }),
+]);
+
+const CompiledAutomationSchema = z.object({
+  kind: z.enum(["commute", "cron_routine", "holiday_greeting", "scheduled_message", "condition_watch", "agent_task", "webhook_routine"]),
+  title: z.string().min(2).max(90),
+  timezone: z.string().optional(),
+  trigger: CompiledTriggerSchema,
+  preAlerts: z
+    .array(
+      z.object({
+        offsetMinutes: z.number().int().min(1).max(180),
+        channels: z.array(z.enum(["push", "telegram"])).min(1).optional(),
+        message: z.string().min(1).max(240),
+      })
+    )
+    .max(2)
+    .optional(),
+  condition: CompiledConditionSchema.nullable().optional(),
+  action: CompiledActionSchema,
+  approvalRequired: z.boolean().optional(),
+});
+
+/**
+ * Validates and normalizes an LLM-compiled JSON automation payload into a safe AutomationSpec.
+ * Rejects SSRF condition/action URLs, invalid cron expressions, and enforces safe defaults.
+ */
+export function validateCompiledAutomation(
+  raw: unknown,
+  now = new Date(),
+  defaultTimezone = "UTC"
+): Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null {
+  const parsed = CompiledAutomationSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const d = parsed.data;
+  const tz = normalizeTimezone(d.timezone || defaultTimezone);
+
+  // SSRF check on condition URLs
+  let condition: AutomationCondition | null = null;
+  if (d.condition) {
+    if ((d.condition.source === "http_json" || d.condition.source === "rss") && (!d.condition.url || !validateBrowseUrl(d.condition.url).ok)) {
+      return null;
+    }
+    condition = d.condition;
+  }
+
+  let trigger: AutomationTrigger;
+  if (d.trigger.type === "interval") {
+    trigger = {
+      type: "interval",
+      everyMinutes: d.trigger.everyMinutes,
+      anchorAt: d.trigger.anchorAt || new Date(now.getTime() + Math.min(d.trigger.everyMinutes, 60) * 60_000).toISOString(),
+      ...(d.trigger.skipHolidaysCountry ? { skipHolidaysCountry: d.trigger.skipHolidaysCountry.toUpperCase() } : {}),
+    };
+  } else if (d.trigger.type === "holiday") {
+    trigger = {
+      type: "holiday",
+      countryCode: d.trigger.countryCode.toUpperCase(),
+      majorOnly: d.trigger.majorOnly ?? true,
+      sendHour: d.trigger.sendHour ?? 8,
+    };
+  } else {
+    trigger = d.trigger;
+  }
+
+  let action: AutomationAction;
+  if (d.action.type === "launch_maps") {
+    action = {
+      type: "launch_maps",
+      destination: d.action.destination,
+      travelMode: d.action.travelMode ?? "driving",
+      mapsUrl: buildMapsDirectionsUrl(d.action.destination, d.action.travelMode ?? "driving"),
+      channels: d.action.channels ?? ["push", "telegram"],
+      message: d.action.message,
+    };
+  } else if (d.action.type === "notify") {
+    const safeUrl = d.action.url && validateBrowseUrl(d.action.url).ok ? d.action.url : undefined;
+    action = {
+      type: "notify",
+      channels: d.action.channels ?? ["push"],
+      message: d.action.message,
+      ...(safeUrl ? { url: safeUrl } : {}),
+    };
+  } else if (d.action.type === "agent_task") {
+    action = {
+      type: "agent_task",
+      prompt: d.action.prompt,
+      allowedTools: d.action.allowedTools ?? ["calendar", "web_search", "subscriptions"],
+      deliverVia: d.action.deliverVia ?? ["push", "telegram"],
+    };
+  } else {
+    action = d.action;
+  }
+
+  const nextRunAt =
+    trigger.type === "webhook" || trigger.type === "holiday"
+      ? null
+      : computeNextRun(trigger, tz, now.getTime(), { isAgentTask: action.type === "agent_task" });
+  if (trigger.type === "cron" && !nextRunAt) return null;
+
+  return {
+    kind: d.kind,
+    title: d.title.trim(),
+    timezone: tz,
+    trigger,
+    preAlerts: (d.preAlerts ?? []).map((p) => ({
+      offsetMinutes: p.offsetMinutes,
+      channels: p.channels ?? ["push"],
+      message: p.message,
+    })),
+    condition,
+    action,
+    status: "active",
+    approvalRequired: d.approvalRequired ?? action.type === "send_message",
+    webhookToken: trigger.type === "webhook" ? generateWebhookToken() : null,
+    nextRunAt,
+  };
 }

@@ -21,7 +21,7 @@ import {
   getSessionUserId,
 } from "./core/session.js";
 import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
-import { generateQuickReply, parseIntent } from "./llm/provider.js";
+import { compileAutomationWithLlm, generateQuickReply, parseIntent } from "./llm/provider.js";
 import {
   buildAnnieAgentCard,
   buildCinemaAgentCard,
@@ -2632,9 +2632,11 @@ async function runD1Pipeline(
       );
     }
 
-    // Create new elastic automation
+    // Create new elastic automation (deterministic fast-path -> LLM structured compiler -> bounded agent_task fallback)
     const rawText = String(parsed.params.rawText || sanitised.clean);
-    const compiled = compileAutomationFromText(rawText, now, "Africa/Lagos");
+    const compiled =
+      compileAutomationFromText(rawText, now, timeZone || "Africa/Lagos") ??
+      (await compileAutomationWithLlm(rawText, now, timeZone || "Africa/Lagos"));
     let specBase: Omit<AutomationSpec, "id" | "userId" | "createdAt">;
     if (compiled) {
       specBase = compiled;
