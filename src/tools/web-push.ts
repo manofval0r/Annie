@@ -13,6 +13,7 @@ export interface WebPushNotificationPayload {
   body: string;
   url?: string;
   tag?: string;
+  actions?: Array<{ action: string; title: string }>;
 }
 
 export function isValidPushEndpoint(endpoint: string): boolean {
@@ -41,6 +42,7 @@ export async function sendWebPushToSubscriptions(
       body: payload.body,
       url: payload.url || "https://anny-bre.pages.dev",
       tag: payload.tag || "annie-alert",
+      ...(payload.actions && payload.actions.length > 0 ? { actions: payload.actions.slice(0, 2) } : {}),
     }),
     options: { ttl: 3600 },
   };
