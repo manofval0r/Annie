@@ -1,5 +1,6 @@
 import * as chrono from "chrono-node";
 import { z } from "zod";
+import { validateCompiledAutomation, type AutomationSpec } from "../tools/automations.js";
 import { isUrlAllowed } from "../core/policy.js";
 import { IntentSchema, type ParsedIntent } from "../core/types.js";
 import { parseCurrencyQuery } from "../tools/currency.js";
@@ -154,6 +155,8 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     (/\b(?:every|each)\s+(?:major\s+)?public\s+holiday\b/i.test(lower) && /\b(?:send|message|greet|greeting|post|text|email)\b/i.test(lower)) ||
     (/\bevery\s+(?:\d+|two|three|four|five|six|seven|other)\s+(?:day|days|hour|hours|week|weeks|minute|minutes)\b/i.test(lower) &&
       /\b(?:remind|maps?|directions?|navigate|send|message|notify|text|alert|check|ping|skip\s+public\s+holidays?)\b/i.test(lower)) ||
+    (/\b(?:every\s+(?:morning|evening|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|if\s+it'?s?\s+(?:going\s+to\s+)?rain|when\s+[A-Z]{3}\s*\/\s*[A-Z]{3}\s+(?:drops|rises))\b/i.test(text) &&
+      /\b(?:remind|send|message|notify|text|alert|ping|email|discord|telegram|summarize|audit)\b/i.test(lower)) ||
     /\b(?:inbound\s+webhook|webhook\s+trigger|webhook\s+url|trigger\s+from\s+(?:zapier|shortcuts|github))\b/i.test(lower)
   ) {
     return {
@@ -1335,5 +1338,88 @@ export async function generateQuickReply(
       // ignore
     }
   }
+  return null;
+}
+
+const AUTOMATION_COMPILER_PROMPT =
+  'Compile the user request into ONE valid JSON AutomationSpec object matching: {"kind":"commute|cron_routine|holiday_greeting|scheduled_message|condition_watch|agent_task|webhook_routine","title":"short title","timezone":"IANA tz","trigger":{"type":"once|interval|cron|holiday|webhook",...},"preAlerts":[{"offsetMinutes":5,"channels":["push","telegram"],"message":"..."}],"condition":null|{"source":"open_meteo|frankfurter|http_json|rss","url?":"https://...","lat?":6.52,"lon?":3.38,"base?":"EUR","symbol?":"USD","jsonPath?":"...","op":">|<|>=|<=|==|contains|changed","value?":...},"action":{"type":"launch_maps|send_message|notify|agent_task",...},"approvalRequired":false}. Rules: Use cron for weekday/time schedules (5-field standard cron), interval (everyMinutes>=5) for "every N days/hours", holiday (countryCode ISO2) for public holidays, condition_watch for weather/FX/RSS/JSON predicates, and agent_task ONLY for open-ended reasoning across calendar/email/web. Return ONLY valid JSON.';
+
+/**
+ * Uses Gemini (JSON mode) or Groq (json_object) to compile arbitrary natural-language
+ * automation requests into a Zod-validated AutomationSpec when deterministic patterns don't match.
+ */
+export async function compileAutomationWithLlm(
+  rawText: string,
+  now = new Date(),
+  defaultTimezone = "Africa/Lagos"
+): Promise<Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null> {
+  const mode = (process.env.LLM_PROVIDER || "mock").toLowerCase();
+  if (mode === "mock") return null;
+
+  const userPrompt = `Current UTC: ${now.toISOString()}\nDefault Timezone: ${defaultTimezone}\nRequest: ${rawText}`;
+
+  // 1. Try Gemini REST JSON mode
+  const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (geminiKey && !isCoolingDown("gemini")) {
+    const model =
+      (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
+      "gemini-3.1-flash-lite";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    if (isUrlAllowed(url).allowed) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: AUTOMATION_COMPILER_PROMPT }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json" },
+          }),
+          signal: AbortSignal.timeout(10_000),
+          redirect: "manual",
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+          const rawJson = safeParseJsonObject(data.candidates?.[0]?.content?.parts?.[0]?.text || "");
+          const validated = rawJson ? validateCompiledAutomation(rawJson, now, defaultTimezone) : null;
+          if (validated) return validated;
+        }
+      } catch {
+        // fall through to Groq
+      }
+    }
+  }
+
+  // 2. Fallback to Groq JSON object mode
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  if (groqKey && !isCoolingDown("groq")) {
+    const model = (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim();
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: AUTOMATION_COMPILER_PROMPT },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(10_000),
+        redirect: "manual",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const rawJson = safeParseJsonObject(data.choices?.[0]?.message?.content || "");
+        const validated = rawJson ? validateCompiledAutomation(rawJson, now, defaultTimezone) : null;
+        if (validated) return validated;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   return null;
 }
