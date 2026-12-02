@@ -427,7 +427,11 @@ export default function App() {
 
   const refreshReminders = async () => {
     try {
-      const [remRes, autoRes] = await Promise.all([fetch("/api/reminders"), fetch("/api/autopilot")]);
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos";
+      const [remRes, autoRes] = await Promise.all([
+        fetch("/api/reminders"),
+        fetch(`/api/autopilot?tz=${encodeURIComponent(tz)}`),
+      ]);
       if (remRes.ok) {
         const data = (await remRes.json()) as { reminders?: ReminderItem[]; calendarFeedPath?: string };
         setReminders(data.reminders ?? []);
@@ -528,6 +532,26 @@ export default function App() {
         setTab("integrations");
       }
       window.history.replaceState({}, "", "/");
+    }
+
+    // Auto-connect when arriving from a scanned Peer Invite QR code / 1-tap link (?pair_h=...&pair_e=...&pair_s=...)
+    const pairH = params.get("pair_h");
+    const pairE = params.get("pair_e");
+    const pairS = params.get("pair_s");
+    const pairN = params.get("pair_n") || pairH || "Friend";
+    if (pairH && pairE && pairS) {
+      window.history.replaceState({}, "", "/");
+      void fetch("/api/peers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ friendName: pairN, peerHandle: pairH, peerEndpoint: pairE, sharedSecret: pairS }),
+      }).then((res) => {
+        if (res.ok) {
+          setTab("reminders");
+          setUiNotice({ text: `Connected to ${pairN}'s Annie (${pairH}).`, tone: "info" });
+          void refreshReminders();
+        }
+      });
     }
 
     const sse = new EventSource("/monitor");

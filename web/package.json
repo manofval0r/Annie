@@ -11,6 +11,7 @@
     "framer-motion": "^12.4.7",
     "lottie-web": "^5.12.2",
     "lucide-react": "^0.475.0",
+    "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

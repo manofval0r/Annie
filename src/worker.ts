@@ -48,6 +48,7 @@ import {
   evaluateCondition,
   fetchMajorHolidaysForYear,
   generateWebhookToken,
+  geocodePlaceNominatim,
   isValidDiscordWebhookUrl,
   isWithinQuietHours,
   normalizeTimezone,
@@ -64,6 +65,7 @@ import {
   findMutualSlot,
   generatePeerHandle,
   generatePeerSecret,
+  buildPeerInviteUrl,
   signPeerRequest,
   transitionProposalConsent,
   validatePeerEndpoint,
@@ -2715,6 +2717,17 @@ async function runD1Pipeline(
       };
     }
 
+    // Resolve city coordinates via D1-cached Nominatim if weather condition mentions a place
+    if (specBase.condition?.source === "open_meteo") {
+      const placeMatch = rawText.match(/\bin\s+([A-Za-z][A-Za-z ,'-]{1,40}?)(?:\s+(?:before|at|by|today|tomorrow|every)\b|$)/i);
+      if (placeMatch?.[1]) {
+        const coords = await resolvePlaceCoordsD1(db, placeMatch[1].trim());
+        if (coords) {
+          specBase.condition = { ...specBase.condition, lat: coords.lat, lon: coords.lon };
+        }
+      }
+    }
+
     // Resolve holiday nextRunAt from cached Nager.Date if trigger is holiday or skipHolidaysCountry is set
     if (specBase.trigger.type === "holiday") {
       const y = now.getUTCFullYear();
@@ -4174,6 +4187,21 @@ app.get("/api/autopilot", async (c) => {
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
 
+  // Auto-sync browser IANA timezone on session load without overwriting Quiet Hours
+  const tzParam = c.req.query("tz");
+  if (tzParam) {
+    const validTz = normalizeTimezone(tzParam);
+    await db
+      .prepare(
+        `INSERT INTO user_preferences (user_id, timezone, quiet_enabled, quiet_start, quiet_end, updated_at)
+         VALUES (?, ?, 0, 22, 7, ?)
+         ON CONFLICT(user_id) DO UPDATE SET timezone = excluded.timezone, updated_at = excluded.updated_at`
+      )
+      .bind(userId, validTz, new Date().toISOString())
+      .run()
+      .catch(() => {});
+  }
+
   const [autos, rems, watchers, subs, approvals, peerProps] = await Promise.all([
     db.prepare("SELECT * FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 40").bind(userId).all<AutomationRow>().catch(() => ({ results: [] as AutomationRow[] })),
     db
@@ -4351,12 +4379,61 @@ app.put("/api/preferences/quiet-hours", async (c) => {
   return c.json({ ok: true, timezone: tz, quietEnabled: Boolean(quietEnabled), quietStart, quietEnd });
 });
 
+async function resolvePlaceCoordsD1(
+  db: D1Database,
+  query: string
+): Promise<{ lat: number; lon: number; displayName: string } | null> {
+  const key = query.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 100);
+  if (key.length < 2) return null;
+  const cached = await db
+    .prepare("SELECT lat, lon, display_name as displayName FROM geocode_cache WHERE query_key = ?")
+    .bind(key)
+    .first<{ lat: number; lon: number; displayName: string }>()
+    .catch(() => null);
+  if (cached) return cached;
+  const fresh = await geocodePlaceNominatim(query);
+  if (fresh) {
+    await db
+      .prepare("INSERT OR REPLACE INTO geocode_cache (query_key, lat, lon, display_name, fetched_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(key, fresh.lat, fresh.lon, fresh.displayName, new Date().toISOString())
+      .run()
+      .catch(() => {});
+  }
+  return fresh;
+}
+
+async function recordPeerHistoryD1(
+  db: D1Database,
+  userId: string,
+  friendName: string,
+  peerHandle: string,
+  peerEndpoint: string,
+  status: "connected" | "revoked"
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const id = `hist-${userId}-${peerHandle}`.slice(0, 80);
+  await db
+    .prepare(
+      `INSERT INTO peer_agent_history (id, user_id, friend_name, peer_handle, peer_endpoint, status, interactions_count, first_connected_at, last_interacted_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         friend_name = excluded.friend_name,
+         peer_endpoint = excluded.peer_endpoint,
+         status = excluded.status,
+         interactions_count = peer_agent_history.interactions_count + 1,
+         last_interacted_at = excluded.last_interacted_at`
+    )
+    .bind(id, userId, friendName.slice(0, 60), peerHandle.slice(0, 40), peerEndpoint.slice(0, 240), status, nowIso, nowIso)
+    .run()
+    .catch(() => {});
+}
+
 app.get("/api/peers", async (c) => {
   const db = c.env.DB;
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
   const profile = await ensurePeerProfile(db, userId);
-  const [contacts, proposals] = await Promise.all([
+  const [contacts, proposals, history] = await Promise.all([
     db
       .prepare("SELECT id, friend_name as friendName, peer_handle as peerHandle, peer_endpoint as peerEndpoint, created_at as createdAt FROM peer_contacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
       .bind(userId)
@@ -4372,11 +4449,29 @@ app.get("/api/peers", async (c) => {
       .bind(userId)
       .all()
       .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        `SELECT id, friend_name as friendName, peer_handle as peerHandle, peer_endpoint as peerEndpoint,
+                status, interactions_count as interactionsCount, first_connected_at as firstConnectedAt, last_interacted_at as lastInteractedAt
+         FROM peer_agent_history WHERE user_id = ? ORDER BY last_interacted_at DESC LIMIT 30`
+      )
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
+  const apiOrigin = new URL(c.req.url).origin;
+  const endpoint = `${apiOrigin}/a2a/peer/${profile.handle}`;
+  const appOrigin = c.req.header("x-forwarded-host") ? `https://${c.req.header("x-forwarded-host")}` : "https://anny-bre.pages.dev";
   return c.json({
-    profile: { handle: profile.handle, secret: profile.peer_secret, endpoint: `${new URL(c.req.url).origin}/a2a/peer/${profile.handle}` },
+    profile: {
+      handle: profile.handle,
+      secret: profile.peer_secret,
+      endpoint,
+      inviteUrl: buildPeerInviteUrl(appOrigin, { handle: profile.handle, endpoint, secret: profile.peer_secret }),
+    },
     contacts: contacts.results,
     proposals: proposals.results,
+    history: history.results,
   });
 });
 
@@ -4395,11 +4490,14 @@ app.post("/api/peers", async (c) => {
   }
   const ep = validatePeerEndpoint(body.peerEndpoint);
   if (!ep.ok) return c.json({ error: `Blocked peer endpoint: ${ep.reason}` }, 400);
+  const cleanName = body.friendName.trim().slice(0, 60);
+  const cleanHandle = body.peerHandle.trim().slice(0, 40);
   const id = `peer-${randomBytes(4).toString("hex")}`;
   await db
     .prepare("INSERT INTO peer_contacts (id, user_id, friend_name, peer_handle, peer_endpoint, shared_secret, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, userId, body.friendName.trim().slice(0, 60), body.peerHandle.trim().slice(0, 40), ep.url, body.sharedSecret.trim(), new Date().toISOString())
+    .bind(id, userId, cleanName, cleanHandle, ep.url, body.sharedSecret.trim(), new Date().toISOString())
     .run();
+  await recordPeerHistoryD1(db, userId, cleanName, cleanHandle, ep.url, "connected");
   return c.json({ ok: true, id });
 });
 
@@ -4407,7 +4505,15 @@ app.delete("/api/peers/:id", async (c) => {
   const db = c.env.DB;
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const existing = await db
+    .prepare("SELECT friend_name, peer_handle, peer_endpoint FROM peer_contacts WHERE id = ? AND user_id = ?")
+    .bind(c.req.param("id"), userId)
+    .first<{ friend_name: string; peer_handle: string; peer_endpoint: string }>()
+    .catch(() => null);
   await db.prepare("DELETE FROM peer_contacts WHERE id = ? AND user_id = ?").bind(c.req.param("id"), userId).run();
+  if (existing) {
+    await recordPeerHistoryD1(db, userId, existing.friend_name, existing.peer_handle, existing.peer_endpoint, "revoked");
+  }
   return c.json({ ok: true });
 });
 

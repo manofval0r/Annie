@@ -942,3 +942,35 @@ export function applyAutomationPatch(
   });
   return { updated: next, summary: changes.join(", ") };
 }
+
+/**
+ * Respectful OpenStreetMap Nominatim geocoder (called only on D1 geocode_cache miss,
+ * compliant with Nominatim <= 1 req/s & descriptive User-Agent policy).
+ */
+export async function geocodePlaceNominatim(
+  query: string
+): Promise<{ lat: number; lon: number; displayName: string } | null> {
+  const clean = query.trim().slice(0, 100);
+  if (clean.length < 2) return null;
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(clean)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Annie-LifeAdmin/1.0 (https://anny-bre.pages.dev)" },
+      signal: AbortSignal.timeout(5_000),
+      redirect: "manual",
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+    const first = rows?.[0];
+    const lat = Number(first?.lat);
+    const lon = Number(first?.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return {
+      lat,
+      lon,
+      displayName: sanitiseExternalData(String(first?.display_name || clean)).clean.slice(0, 120),
+    };
+  } catch {
+    return null;
+  }
+}
