@@ -1,27 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { QRCodeSVG } from "qrcode.react";
 import {
   Activity,
   Bell,
   CalendarHeart,
   CalendarPlus,
+  Camera,
   Check,
   Copy,
   CreditCard,
   Download,
   ExternalLink,
+  History,
   Moon,
   Navigation,
   Pause,
   Play,
   Radar,
+  RefreshCw,
   Repeat,
   Send,
+  Share2,
   ShieldCheck,
   Sparkles,
   Trash2,
   Users,
   Webhook,
+  X,
   Zap,
 } from "lucide-react";
 import { SpotlightCard } from "../components/SpotlightCard";
@@ -215,13 +221,27 @@ export default function AutopilotView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [peerDrawerOpen, setPeerDrawerOpen] = useState(false);
-  const [peerProfile, setPeerProfile] = useState<{ handle: string; secret: string; endpoint: string } | null>(null);
+  const [peerProfile, setPeerProfile] = useState<{ handle: string; secret: string; endpoint: string; inviteUrl?: string } | null>(null);
   const [peerContacts, setPeerContacts] = useState<Array<{ id: string; friendName: string; peerHandle: string }>>([]);
+  const [peerHistory, setPeerHistory] = useState<
+    Array<{
+      id: string;
+      friendName: string;
+      peerHandle: string;
+      status: string;
+      interactionsCount: number;
+      lastInteractedAt: string;
+    }>
+  >([]);
   const [friendName, setFriendName] = useState("");
   const [peerHandle, setPeerHandle] = useState("");
   const [peerEndpoint, setPeerEndpoint] = useState("");
   const [sharedSecret, setSharedSecret] = useState("");
   const [peerMsg, setPeerMsg] = useState<string | null>(null);
+  const [scanningQr, setScanningQr] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
   const [quietEnabled, setQuietEnabled] = useState(false);
 
   useEffect(() => {
@@ -244,19 +264,141 @@ export default function AutopilotView({
     }).catch(() => {});
   };
 
+  const canNativeScan =
+    typeof window !== "undefined" &&
+    "BarcodeDetector" in window &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
+
+  const stopQrScanner = () => {
+    if (scanTimerRef.current !== null) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    setScanningQr(false);
+  };
+
+  useEffect(() => () => stopQrScanner(), []);
+
   const loadPeers = async () => {
     try {
       const res = await fetch("/api/peers");
       if (res.ok) {
         const data = (await res.json()) as {
-          profile?: { handle: string; secret: string; endpoint: string };
+          profile?: { handle: string; secret: string; endpoint: string; inviteUrl?: string };
           contacts?: Array<{ id: string; friendName: string; peerHandle: string }>;
+          history?: Array<{
+            id: string;
+            friendName: string;
+            peerHandle: string;
+            status: string;
+            interactionsCount: number;
+            lastInteractedAt: string;
+          }>;
         };
         if (data.profile) setPeerProfile(data.profile);
         setPeerContacts(data.contacts ?? []);
+        setPeerHistory(data.history ?? []);
       }
     } catch {
       // ignore offline
+    }
+  };
+
+  const pairFromInviteUrl = async (rawUrl: string) => {
+    try {
+      const u = new URL(rawUrl.trim());
+      const h = u.searchParams.get("pair_h") || "";
+      const e = u.searchParams.get("pair_e") || "";
+      const s = u.searchParams.get("pair_s") || "";
+      const n = u.searchParams.get("pair_n") || h || "Friend";
+      if (!h || !e || !s) return false;
+      const res = await fetch("/api/peers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ friendName: n, peerHandle: h, peerEndpoint: e, sharedSecret: s }),
+      });
+      if (res.ok) {
+        setPeerMsg(`Auto-connected to ${n}'s Annie (${h}).`);
+        await loadPeers();
+        return true;
+      }
+    } catch {
+      // ignore non-invite QR
+    }
+    return false;
+  };
+
+  const startQrScanner = async () => {
+    if (!canNativeScan) {
+      setPeerMsg("Camera QR scan is unsupported in this browser — scan with your phone camera instead.");
+      return;
+    }
+    setPeerMsg(null);
+    setScanningQr(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      const DetectorCtor = (window as unknown as {
+        BarcodeDetector: new (opts: { formats: string[] }) => { detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
+      }).BarcodeDetector;
+      const detector = new DetectorCtor({ formats: ["qr_code"] });
+      scanTimerRef.current = window.setInterval(() => {
+        if (!videoRef.current) return;
+        void detector
+          .detect(videoRef.current)
+          .then(async (codes) => {
+            const val = codes?.[0]?.rawValue;
+            if (val && val.includes("pair_h=")) {
+              stopQrScanner();
+              const ok = await pairFromInviteUrl(val);
+              if (!ok) setPeerMsg("Scanned QR was not a valid Annie Peer invite.");
+            }
+          })
+          .catch(() => {});
+      }, 450);
+    } catch {
+      stopQrScanner();
+      setPeerMsg("Camera permission denied.");
+    }
+  };
+
+  const handleShareInvite = async () => {
+    if (!peerProfile) return;
+    const url = peerProfile.inviteUrl || `${window.location.origin}/?pair_h=${encodeURIComponent(peerProfile.handle)}&pair_e=${encodeURIComponent(peerProfile.endpoint)}&pair_s=${encodeURIComponent(peerProfile.secret)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Pair with my Annie", text: "Tap to connect our Annies for dual-consent scheduling:", url });
+        return;
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+      }
+    }
+    void navigator.clipboard?.writeText(url);
+    setCopiedId("my-peer");
+    setTimeout(() => setCopiedId((c) => (c === "my-peer" ? null : c)), 1800);
+  };
+
+  const handleRotateSecret = async () => {
+    const res = await fetch("/api/peers/rotate", { method: "POST" });
+    if (res.ok) {
+      setPeerMsg("Rotated peer secret. Share your new QR/invite link.");
+      await loadPeers();
+    }
+  };
+
+  const handleDisconnectPeer = async (id: string) => {
+    const res = await fetch(`/api/peers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) {
+      setPeerMsg("Disconnected peer agent.");
+      await loadPeers();
     }
   };
 
@@ -430,37 +572,100 @@ export default function AutopilotView({
       {/* Natural-Language Quick-Add Bar */}
       {peerDrawerOpen && (
         <SpotlightCard className="mb-5 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Personal-to-Personal A2A v1.0</div>
               <h2 className="text-[15px] font-bold text-[#F4F6F8]">Pair a Friend&apos;s Annie</h2>
+              <p className="mt-0.5 text-[12.5px] text-[#A8B0B8]">
+                Have your friend scan this QR code (redirects &amp; auto-connects) or scan theirs directly.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {peerProfile && (
+                  <button
+                    type="button"
+                    onClick={() => void handleShareInvite()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+                  >
+                    {copiedId === "my-peer" ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                    {copiedId === "my-peer" ? "Invite Link Copied" : "Share 1-Tap Invite"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                >
+                  {scanningQr ? <X className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+                  {scanningQr ? "Close Scanner" : "Scan Friend's QR"}
+                </button>
+                {peerProfile && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRotateSecret()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Rotate Secret
+                  </button>
+                )}
+              </div>
             </div>
-            {peerProfile && (
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(
-                    `Handle: ${peerProfile.handle}\nEndpoint: ${peerProfile.endpoint}\nSecret: ${peerProfile.secret}`
-                  );
-                  setCopiedId("my-peer");
-                  setTimeout(() => setCopiedId((c) => (c === "my-peer" ? null : c)), 1800);
-                }}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
-              >
-                {copiedId === "my-peer" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedId === "my-peer" ? "Copied My Peer Card" : `Copy My Card (${peerProfile.handle})`}
-              </button>
+
+            {peerProfile?.inviteUrl && (
+              <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-sm" aria-label="Scannable Annie Peer Invite QR Code">
+                <QRCodeSVG value={peerProfile.inviteUrl} size={136} level="M" />
+              </div>
             )}
           </div>
+
+          {scanningQr && (
+            <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-black">
+              <video ref={videoRef} playsInline muted className="max-h-56 w-full object-cover" />
+              <div className="px-3 py-1.5 text-center text-[11.5px] text-[#D6DCE2]">
+                Point camera at your friend&apos;s Annie QR code — connects automatically on scan.
+              </div>
+            </div>
+          )}
+
           {peerContacts.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+            <div className="mt-3 flex flex-wrap gap-2 text-[11.5px] text-[#D6DCE2]">
               {peerContacts.map((c) => (
-                <span key={c.id} className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2.5 py-1 font-medium">
-                  {c.friendName} ({c.peerHandle})
+                <span key={c.id} className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2.5 py-1 font-medium">
+                  <span>{c.friendName} ({c.peerHandle})</span>
+                  <button
+                    type="button"
+                    aria-label={`Disconnect ${c.friendName}`}
+                    onClick={() => void handleDisconnectPeer(c.id)}
+                    className="text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 </span>
               ))}
             </div>
           )}
+
+          {peerHistory.length > 0 && (
+            <div className="mt-3 rounded-xl border border-[#A8B0B8]/15 bg-[#0D0E11]/80 p-3">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                <History className="h-3.5 w-3.5" />
+                Connected Agents History
+              </div>
+              <div className="space-y-1.5">
+                {peerHistory.slice(0, 6).map((h) => (
+                  <div key={h.id} className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="truncate text-[#F4F6F8]">
+                      <strong>{h.friendName}</strong> <span className="text-[#A8B0B8]">({h.peerHandle})</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[#A8B0B8]">
+                      {h.status} · {h.interactionsCount}x · {new Date(h.lastInteractedAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={(e) => void handlePairFriend(e)} className="mt-3 grid gap-2 sm:grid-cols-2">
             <input
               type="text"

@@ -164,3 +164,47 @@ export function transitionProposalConsent(
   }
   return { hostStatus: nextHost, guestStatus: nextGuest, state: "waiting_for_authorization" };
 }
+
+export interface PeerInvitePayload {
+  friendName: string;
+  peerHandle: string;
+  peerEndpoint: string;
+  sharedSecret: string;
+}
+
+/**
+ * Builds a 1-tap shareable / QR-scannable invite URL that redirects to Annie
+ * and auto-connects the friend's Annie.
+ */
+export function buildPeerInviteUrl(
+  appOrigin: string,
+  params: { handle: string; endpoint: string; secret: string; name?: string }
+): string {
+  const base = appOrigin.replace(/\/+$/, "");
+  const q = new URLSearchParams({
+    pair_h: params.handle,
+    pair_e: params.endpoint,
+    pair_s: params.secret,
+    ...(params.name ? { pair_n: params.name.slice(0, 40) } : {}),
+  });
+  return `${base}/?${q.toString()}`;
+}
+
+/**
+ * Parses and SSRF-validates a scanned QR or clicked Peer Invite URL.
+ */
+export function parsePeerInviteUrl(rawUrl: string): PeerInvitePayload | null {
+  try {
+    const u = new URL(rawUrl.trim());
+    const peerHandle = (u.searchParams.get("pair_h") || "").trim().slice(0, 40);
+    const rawEndpoint = (u.searchParams.get("pair_e") || "").trim();
+    const sharedSecret = (u.searchParams.get("pair_s") || "").trim().slice(0, 128);
+    const friendName = (u.searchParams.get("pair_n") || peerHandle || "Friend").trim().slice(0, 60);
+    if (!peerHandle || !rawEndpoint || !sharedSecret) return null;
+    const ep = validatePeerEndpoint(rawEndpoint);
+    if (!ep.ok) return null;
+    return { friendName, peerHandle, peerEndpoint: ep.url, sharedSecret };
+  } catch {
+    return null;
+  }
+}
