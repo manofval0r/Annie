@@ -830,3 +830,115 @@ export function validateCompiledAutomation(
     nextRunAt,
   };
 }
+
+/**
+ * Checks whether `now` falls inside a user's quiet-hours window [startHour, endHour)
+ * in their IANA timezone. Supports both overnight (22 -> 7) and daytime (13 -> 15) spans.
+ */
+export function isWithinQuietHours(
+  now: Date,
+  timezone: string,
+  quietStartHour: number,
+  quietEndHour: number
+): boolean {
+  const tz = normalizeTimezone(timezone);
+  const start = ((Math.floor(quietStartHour) % 24) + 24) % 24;
+  const end = ((Math.floor(quietEndHour) % 24) + 24) % 24;
+  if (start === end) return false;
+  let localHour = now.getUTCHours();
+  try {
+    const hourStr = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hour: "numeric",
+      hour12: false,
+    }).format(now);
+    const parsed = Number(hourStr);
+    if (Number.isFinite(parsed)) localHour = parsed % 24;
+  } catch {
+    // fallback to UTC hour
+  }
+  if (start > end) {
+    return localHour >= start || localHour < end;
+  }
+  return localHour >= start && localHour < end;
+}
+
+/**
+ * Applies a natural-language edit-in-place patch to an existing AutomationSpec
+ * (e.g. "make the heads-up 15 minutes", "change it to every 2 days", "move to 7am").
+ */
+export function applyAutomationPatch(
+  spec: AutomationSpec,
+  patchText: string,
+  now = new Date()
+): { updated: AutomationSpec; summary: string } | null {
+  const text = patchText.trim();
+  const next: AutomationSpec = {
+    ...spec,
+    trigger: { ...spec.trigger },
+    preAlerts: spec.preAlerts.map((p) => ({ ...p })),
+  };
+  const changes: string[] = [];
+
+  // 1. Update pre-alert / heads-up offset
+  const preMatch = text.match(/\b(\d+|five|ten|fifteen|twenty|thirty)\s*(?:min|mins|minute|minutes)\b/i);
+  if (preMatch && /\bheads?[\s-]*up|before|prior|early|pre-?alert\b/i.test(text)) {
+    const wordMap: Record<string, number> = { five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30 };
+    const mins = Math.max(1, Math.min(180, wordMap[preMatch[1].toLowerCase()] ?? Number(preMatch[1])));
+    if (next.preAlerts.length > 0) {
+      next.preAlerts[0] = {
+        ...next.preAlerts[0],
+        offsetMinutes: mins,
+        message: next.preAlerts[0].message.replace(/\(\d+m\)/, `(${mins}m)`),
+      };
+    } else {
+      next.preAlerts = [{ offsetMinutes: mins, channels: ["push", "telegram"], message: `Heads up (${mins}m): ${next.title}` }];
+    }
+    changes.push(`heads-up set to ${mins}m`);
+  }
+
+  // 2. Update interval cadence ("every 2 days", "every 4 hours")
+  const everyMatch = text.match(/\bevery\s+(\d+|two|three|four|five|six|seven)\s+(day|days|hour|hours|week|weeks|minute|minutes)\b/i);
+  if (everyMatch) {
+    const wordMap: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+    const n = wordMap[everyMatch[1].toLowerCase()] ?? Number(everyMatch[1]);
+    const unit = everyMatch[2].toLowerCase();
+    const mult = unit.startsWith("week") ? 7 * 1440 : unit.startsWith("day") ? 1440 : unit.startsWith("hour") ? 60 : 1;
+    const everyMinutes = Math.max(5, n * mult);
+    next.trigger = {
+      type: "interval",
+      everyMinutes,
+      anchorAt: new Date(now.getTime() + Math.min(everyMinutes, 60) * 60_000).toISOString(),
+    };
+    changes.push(`cadence set to every ${n} ${unit}`);
+  }
+
+  // 3. Update time-of-day ("to 7am", "at 9:30pm")
+  const timeMatch = text.match(/\b(?:to|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  if (timeMatch) {
+    let h = Number(timeMatch[1]);
+    const m = timeMatch[2] ? Number(timeMatch[2]) : 0;
+    const ap = timeMatch[3].toLowerCase();
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    if (next.trigger.type === "cron") {
+      const parts = next.trigger.expr.trim().split(/\s+/);
+      if (parts.length === 5) {
+        parts[0] = String(m);
+        parts[1] = String(h);
+        next.trigger = { ...next.trigger, expr: parts.join(" ") };
+      }
+    } else if (next.trigger.type === "holiday") {
+      next.trigger = { ...next.trigger, sendHour: h };
+    } else {
+      next.trigger = { type: "cron", expr: `${m} ${h} * * *` };
+    }
+    changes.push(`time set to ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+  }
+
+  if (changes.length === 0) return null;
+  next.nextRunAt = computeNextRun(next.trigger, next.timezone, now.getTime(), {
+    isAgentTask: next.action.type === "agent_task",
+  });
+  return { updated: next, summary: changes.join(", ") };
+}

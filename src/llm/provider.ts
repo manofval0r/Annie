@@ -138,6 +138,17 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
   if (
+    text.length <= 160 &&
+    /^(?:please\s+|actually\s+)?(?:change|update|edit|move|make)\b/i.test(lower) &&
+    /\b(?:automation|routine|commute|cron|heads?[\s-]*up|pre-?alert)\b/i.test(lower)
+  ) {
+    return {
+      intent: "manage_automation",
+      confidence: 0.95,
+      params: { action: "update", query: text, rawText: text },
+    };
+  }
+  if (
     /\b(?:pause|resume|delete|remove|stop)\s+(?:my\s+)?(?:automation|routine|cron\s+job)\b/i.test(lower)
   ) {
     const act = /\bpause\b/i.test(lower)
