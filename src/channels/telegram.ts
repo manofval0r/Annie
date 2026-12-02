@@ -34,6 +34,58 @@ function stripMarkdownPlain(md: string): string {
     .replace(/`([^`]+)`/g, "$1");
 }
 
+export type ParsedTelegramCallback =
+  | { kind: "peer_approve" | "peer_decline"; id: string }
+  | { kind: "apr_yes" | "apr_no"; id: string };
+
+export function parseTelegramCallbackData(data?: string): ParsedTelegramCallback | null {
+  if (!data) return null;
+  const m = data.trim().match(/^(peer_approve|peer_decline|apr_yes|apr_no):([A-Za-z0-9_-]{3,40})$/);
+  if (!m) return null;
+  return { kind: m[1] as ParsedTelegramCallback["kind"], id: m[2] };
+}
+
+export async function answerTelegramCallback(callbackQueryId: string, text: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token || !TELEGRAM_BOT_TOKEN_RE.test(token) || !callbackQueryId) return;
+  const url = `https://api.telegram.org/bot${token}/answerCallbackQuery`;
+  if (!isUrlAllowed(url).allowed) return;
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, text: text.slice(0, 180) }),
+      signal: AbortSignal.timeout(4_000),
+      redirect: "manual",
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function editTelegramMessage(chatId: string | number, messageId: number, text: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token || !TELEGRAM_BOT_TOKEN_RE.test(token) || !Number.isFinite(messageId)) return;
+  const url = `https://api.telegram.org/bot${token}/editMessageText`;
+  if (!isUrlAllowed(url).allowed) return;
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: String(chatId),
+        message_id: messageId,
+        text: markdownToTelegramHtml(text),
+        parse_mode: "HTML",
+      }),
+      signal: AbortSignal.timeout(4_000),
+      redirect: "manual",
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
 /**
  * Sets an emoji reaction on a Telegram message (e.g. 👀 while working, 👍 when done).
  * Best-effort: never throws if Telegram rejects a reaction in a chat.

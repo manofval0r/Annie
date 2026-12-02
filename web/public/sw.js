@@ -13,6 +13,7 @@ self.addEventListener("push", (event) => {
       body: data.body,
       tag: data.tag,
       data: { url: data.url || "/" },
+      actions: Array.isArray(data.actions) ? data.actions.slice(0, 2) : [],
     })
   );
 });
@@ -20,9 +21,11 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
-  const isExternal = /^https?:\/\//i.test(targetUrl) && !targetUrl.startsWith(self.location.origin);
+  const openDirect =
+    event.action === "open_maps" ||
+    (/^https?:\/\//i.test(targetUrl) && !targetUrl.startsWith(self.location.origin));
   event.waitUntil(
-    isExternal && self.clients.openWindow
+    openDirect && self.clients.openWindow
       ? self.clients.openWindow(targetUrl)
       : self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
           for (const client of clients) {

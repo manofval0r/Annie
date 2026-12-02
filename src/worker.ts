@@ -3,7 +3,13 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { normalizeDiscordInteraction, pickStatusEmoji, verifyDiscordSignature } from "./channels/discord.js";
-import { setTelegramReaction, telegramAdapter } from "./channels/telegram.js";
+import {
+  answerTelegramCallback,
+  editTelegramMessage,
+  parseTelegramCallbackData,
+  setTelegramReaction,
+  telegramAdapter,
+} from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
@@ -3311,7 +3317,7 @@ async function runD1Pipeline(
 async function dispatchUserWebPush(
   db: D1Database,
   userId: string,
-  payload: { title: string; body: string; url?: string; tag?: string }
+  payload: { title: string; body: string; url?: string; tag?: string; actions?: Array<{ action: string; title: string }> }
 ): Promise<number> {
   const publicKey = (process.env.VAPID_PUBLIC_KEY || "").trim();
   const privateKey = (process.env.VAPID_PRIVATE_KEY || "").trim();
@@ -3523,7 +3529,9 @@ async function deliverAutomationNotification(
   channels: Array<"push" | "telegram">,
   url?: string,
   buttonLabel?: string,
-  critical = false
+  critical = false,
+  customButtons?: Array<{ label: string; action: string; url?: string }>,
+  pushActions?: Array<{ action: string; title: string }>
 ): Promise<void> {
   // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
   let suppressedByQuiet = false;
@@ -3539,13 +3547,14 @@ async function deliverAutomationNotification(
     }
   }
 
-  const buttons = url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined;
+  const buttons = customButtons ?? (url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined);
   if (!suppressedByQuiet && channels.includes("push")) {
     await dispatchUserWebPush(env.DB, userId, {
       title,
       body,
       url: url || "https://anny-bre.pages.dev",
       tag: `auto-${userId}`,
+      actions: pushActions,
     }).catch(() => {});
   }
   if (!suppressedByQuiet && channels.includes("telegram")) {
@@ -3562,6 +3571,44 @@ async function deliverAutomationNotification(
     quietHeld: suppressedByQuiet,
     ts: new Date().toISOString(),
   }).catch(() => {});
+}
+
+async function sendGmailMessageD1(
+  db: D1Database,
+  userId: string,
+  to: string,
+  subject: string,
+  body: string
+): Promise<{ ok: boolean; error?: string }> {
+  let gToken = await getGoogleTokenD1(db, userId, "google_gmail").catch(() => null);
+  if (!gToken || gToken.startsWith("sandbox")) {
+    return { ok: false, error: "Gmail not connected" };
+  }
+  const cleanTo = to.replace(/[\r\n]/g, "").trim();
+  const cleanSubj = subject.replace(/[\r\n]/g, "").trim();
+  const rawMime = `To: ${cleanTo}\r\nSubject: ${cleanSubj}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`;
+  const rawB64 = Buffer.from(rawMime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${gToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: rawB64 }),
+    signal: AbortSignal.timeout(8_000),
+    redirect: "manual",
+  });
+  if (res.status === 401) {
+    const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail").catch(() => null);
+    if (refreshed) {
+      gToken = refreshed;
+      res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${gToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ raw: rawB64 }),
+        signal: AbortSignal.timeout(8_000),
+        redirect: "manual",
+      });
+    }
+  }
+  return res.ok ? { ok: true } : { ok: false, error: `Gmail HTTP ${res.status}` };
 }
 
 async function executeAutomation(
@@ -3601,7 +3648,9 @@ async function executeAutomation(
       action.channels,
       action.mapsUrl,
       `Open Maps (${action.destination})`,
-      true
+      true,
+      undefined,
+      [{ action: "open_maps", title: "Open Maps" }]
     );
     summary = `Sent Maps deep-link for ${action.destination}`;
   } else if (action.type === "notify") {
@@ -3644,14 +3693,25 @@ async function executeAutomation(
         summary = "No linked Telegram chat";
       }
     } else if (action.channel === "email") {
-      await deliverAutomationNotification(
-        env,
+      const sent = await sendGmailMessageD1(
+        env.DB,
         spec.userId,
-        `Scheduled Email Ready: ${action.subject || spec.title}`,
-        `To: ${action.target} — ${msgBody.slice(0, 180)}`,
-        ["push", "telegram"]
+        action.target,
+        action.subject || spec.title,
+        msgBody
       );
-      summary = `Notified for scheduled email to ${action.target}`;
+      if (sent.ok) {
+        summary = `Sent scheduled email to ${action.target}`;
+      } else {
+        await deliverAutomationNotification(
+          env,
+          spec.userId,
+          `Scheduled Email Ready: ${action.subject || spec.title}`,
+          `To: ${action.target} (${sent.error}) — ${msgBody.slice(0, 160)}`,
+          ["push", "telegram"]
+        );
+        summary = `Gmail unavailable (${sent.error}); notified user`;
+      }
     }
   } else if (action.type === "agent_task") {
     const turn = await runD1Pipeline(
@@ -4512,8 +4572,15 @@ app.post("/a2a/peer/:handle", async (c) => {
       c.env,
       profile.user_id,
       `Peer Proposal from ${hostName}`,
-      `${title} (${formatHumanDate(slotStart, new Date())}). Open Autopilot to approve or decline.`,
-      ["push", "telegram"]
+      `${title} (${formatHumanDate(slotStart, new Date())}). Tap below or open Autopilot to respond.`,
+      ["push", "telegram"],
+      undefined,
+      undefined,
+      false,
+      [
+        { label: "Approve", action: `peer_approve:${proposalId}` },
+        { label: "Decline", action: `peer_decline:${proposalId}` },
+      ]
     );
     return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId, state: "waiting_for_authorization" } });
   }
@@ -4891,13 +4958,109 @@ app.post("/api/voice-escalate", async (c) => {
 });
 
 app.post("/webhooks/telegram", async (c) => {
+  syncEnv(c.env);
   const rawBody = await c.req.text();
   if (!telegramAdapter.verifySignature || !(await telegramAdapter.verifySignature(c.req.raw.headers, rawBody))) {
     return c.json({ error: "Invalid Telegram secret token" }, 401);
   }
+  let parsedUpdate: Record<string, unknown>;
+  try {
+    parsedUpdate = JSON.parse(rawBody) as Record<string, unknown>;
+  } catch {
+    return c.json({ ok: true, ignored: true });
+  }
+
+  // 1-Tap inline button callback_query handler (Peer A2A + YES/NO approvals)
+  const cb = parsedUpdate.callback_query as
+    | { id?: string; data?: string; message?: { message_id?: number; chat?: { id?: number | string } } }
+    | undefined;
+  if (cb?.id && cb.data && cb.message?.chat?.id !== undefined) {
+    const action = parseTelegramCallbackData(cb.data);
+    if (action) {
+      const chatId = String(cb.message.chat.id);
+      const msgId = Number(cb.message.message_id || 0);
+      const userId = await resolveUserId(c.env.DB, "telegram", chatId);
+
+      if (action.kind === "peer_approve" || action.kind === "peer_decline") {
+        const decision: ConsentStatus = action.kind === "peer_approve" ? "approved" : "declined";
+        const prop = await c.env.DB.prepare("SELECT * FROM peer_proposals WHERE id = ? AND user_id = ?")
+          .bind(action.id, userId)
+          .first<{
+            id: string;
+            role: "host" | "guest";
+            title: string;
+            slot_start: string;
+            venue: string | null;
+            host_status: ConsentStatus;
+            guest_status: ConsentStatus;
+            state: ProposalState;
+            callback_url: string | null;
+            callback_secret: string | null;
+          }>();
+        if (prop) {
+          const next = transitionProposalConsent(
+            { hostStatus: prop.host_status, guestStatus: prop.guest_status, state: prop.state },
+            prop.role,
+            decision
+          );
+          if (prop.role === "guest" && prop.callback_url && prop.callback_secret) {
+            const ep = validatePeerEndpoint(prop.callback_url);
+            if (ep.ok) {
+              const decBody = JSON.stringify({
+                jsonrpc: "2.0",
+                id: `dec-${randomBytes(4).toString("hex")}`,
+                method: "tasks/send",
+                params: { skill: "peer_decision", proposalId: prop.id, decision },
+              });
+              const sig = await signPeerRequest(prop.callback_secret, decBody);
+              await fetch(ep.url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+                body: decBody,
+                signal: AbortSignal.timeout(8_000),
+                redirect: "manual",
+              }).catch(() => {});
+            }
+          }
+          let calCommitted = 0;
+          if (next.state === "confirmed") {
+            await syncPeerEventToCalendars(c.env.DB, userId, prop.id, prop.title, prop.slot_start, prop.venue);
+            calCommitted = 1;
+          }
+          await c.env.DB.prepare(
+            "UPDATE peer_proposals SET host_status = ?, guest_status = ?, state = ?, calendar_committed = MAX(calendar_committed, ?) WHERE id = ? AND user_id = ?"
+          )
+            .bind(next.hostStatus, next.guestStatus, next.state, calCommitted, prop.id, userId)
+            .run();
+          await answerTelegramCallback(cb.id, decision === "approved" ? "Approved!" : "Declined.");
+          await editTelegramMessage(chatId, msgId, `**${prop.title}** — ${decision.toUpperCase()} (${next.state}).`);
+          return c.json({ ok: true, callback: action.kind, state: next.state });
+        }
+        await answerTelegramCallback(cb.id, "Proposal not found.");
+        return c.json({ ok: true });
+      }
+
+      if (action.kind === "apr_yes" || action.kind === "apr_no") {
+        const textCmd = `${action.kind === "apr_yes" ? "YES" : "NO"} ${action.id}`;
+        const res = await runD1Pipeline(
+          c.env.DB,
+          { channel: "telegram", senderId: chatId, text: textCmd, messageId: `cb-${cb.id}`, timestamp: new Date().toISOString() },
+          userId,
+          "UTC",
+          { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" }
+        );
+        await answerTelegramCallback(cb.id, action.kind === "apr_yes" ? "Approved!" : "Declined.");
+        await editTelegramMessage(chatId, msgId, res.reply.slice(0, 600));
+        return c.json({ ok: true, callback: action.kind });
+      }
+    }
+    await answerTelegramCallback(cb.id, "Done.");
+    return c.json({ ok: true });
+  }
+
   let msg;
   try {
-    msg = await telegramAdapter.normalize(JSON.parse(rawBody));
+    msg = await telegramAdapter.normalize(parsedUpdate);
   } catch {
     return c.json({ ok: true, ignored: true });
   }
