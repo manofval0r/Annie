@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Activity,
@@ -10,6 +10,7 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  Moon,
   Navigation,
   Pause,
   Play,
@@ -221,6 +222,27 @@ export default function AutopilotView({
   const [peerEndpoint, setPeerEndpoint] = useState("");
   const [sharedSecret, setSharedSecret] = useState("");
   const [peerMsg, setPeerMsg] = useState<string | null>(null);
+  const [quietEnabled, setQuietEnabled] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/preferences/quiet-hours")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { quietEnabled?: boolean } | null) => {
+        if (d && typeof d.quietEnabled === "boolean") setQuietEnabled(d.quietEnabled);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleQuietHours = async () => {
+    const next = !quietEnabled;
+    setQuietEnabled(next);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Africa/Lagos";
+    await fetch("/api/preferences/quiet-hours", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timezone: tz, quietEnabled: next, quietStart: 22, quietEnd: 7 }),
+    }).catch(() => {});
+  };
 
   const loadPeers = async () => {
     try {
@@ -326,6 +348,19 @@ export default function AutopilotView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void toggleQuietHours()}
+            aria-pressed={quietEnabled}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-bold transition ${
+              quietEnabled
+                ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
+                : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]/50"
+            }`}
+          >
+            <Moon className="h-3.5 w-3.5" />
+            {quietEnabled ? "Quiet 22–07 On" : "Quiet Hours"}
+          </button>
           <button
             type="button"
             onClick={() => {

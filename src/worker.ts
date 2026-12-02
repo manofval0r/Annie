@@ -33,6 +33,7 @@ import {
 import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { convertCurrency } from "./tools/currency.js";
 import {
+  applyAutomationPatch,
   buildHolidayGreeting,
   buildMapsDirectionsUrl,
   compileAutomationFromText,
@@ -42,6 +43,7 @@ import {
   fetchMajorHolidaysForYear,
   generateWebhookToken,
   isValidDiscordWebhookUrl,
+  isWithinQuietHours,
   normalizeTimezone,
   type AutomationAction,
   type AutomationCondition,
@@ -2607,6 +2609,48 @@ async function runD1Pipeline(
       });
     }
 
+    if (act === "update") {
+      const q = String(parsed.params.query || sanitised.clean).toLowerCase();
+      const { results: rows } = await db
+        .prepare("SELECT * FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+        .bind(userId)
+        .all<AutomationRow>()
+        .catch(() => ({ results: [] }));
+      const match =
+        rows.find((r) => q.includes(r.id.toLowerCase()) || q.includes(r.title.toLowerCase().slice(0, 12))) ??
+        rows[0];
+      if (!match) {
+        return finish(parsed.intent, "completed", "No existing automation found to update.", { usedTools: ["Autopilot"] });
+      }
+      const patched = applyAutomationPatch(parseAutomationRow(match), String(parsed.params.rawText || sanitised.clean), now);
+      if (!patched) {
+        return finish(
+          parsed.intent,
+          "completed",
+          `Tell me what to change on **${match.title}** (e.g. *"make the heads-up 15 minutes"*, *"change it to every 2 days"*, or *"move to 7am"*).`,
+          { usedTools: ["Autopilot"] }
+        );
+      }
+      const u = patched.updated;
+      await db
+        .prepare(
+          "UPDATE automations SET trigger_json = ?, pre_alerts_json = ?, next_run_at = ?, pre_alert_sent_for = NULL WHERE id = ? AND user_id = ?"
+        )
+        .bind(JSON.stringify(u.trigger), JSON.stringify(u.preAlerts), u.nextRunAt, u.id, userId)
+        .run();
+      if (u.nextRunAt) {
+        const maxPre = u.preAlerts.reduce((acc, p) => Math.max(acc, p.offsetMinutes), 0);
+        const alarmIso = new Date(Math.max(now.getTime() + 5_000, Date.parse(u.nextRunAt) - maxPre * 60_000)).toISOString();
+        await scheduleUserHubAlarm(extra.userHub, userId, alarmIso);
+      }
+      return finish(
+        parsed.intent,
+        "completed",
+        `Updated **${u.title}** (${patched.summary}).${u.nextRunAt ? ` Next run: ${formatHumanDate(u.nextRunAt, now)}.` : ""}`,
+        { usedTools: ["Autopilot"] }
+      );
+    }
+
     if (act === "pause" || act === "resume" || act === "delete") {
       const q = String(parsed.params.query || sanitised.clean).toLowerCase();
       const { results: rows } = await db
@@ -3478,10 +3522,25 @@ async function deliverAutomationNotification(
   body: string,
   channels: Array<"push" | "telegram">,
   url?: string,
-  buttonLabel?: string
+  buttonLabel?: string,
+  critical = false
 ): Promise<void> {
+  // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
+  let suppressedByQuiet = false;
+  if (!critical) {
+    const prefs = await env.DB.prepare(
+      "SELECT timezone, quiet_enabled, quiet_start, quiet_end FROM user_preferences WHERE user_id = ?"
+    )
+      .bind(userId)
+      .first<{ timezone: string; quiet_enabled: number; quiet_start: number; quiet_end: number }>()
+      .catch(() => null);
+    if (prefs?.quiet_enabled && isWithinQuietHours(new Date(), prefs.timezone, prefs.quiet_start, prefs.quiet_end)) {
+      suppressedByQuiet = true;
+    }
+  }
+
   const buttons = url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined;
-  if (channels.includes("push")) {
+  if (!suppressedByQuiet && channels.includes("push")) {
     await dispatchUserWebPush(env.DB, userId, {
       title,
       body,
@@ -3489,7 +3548,7 @@ async function deliverAutomationNotification(
       tag: `auto-${userId}`,
     }).catch(() => {});
   }
-  if (channels.includes("telegram")) {
+  if (!suppressedByQuiet && channels.includes("telegram")) {
     const chatId = await resolveTelegramChatId(env.DB, userId);
     if (chatId) {
       await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons).catch(() => {});
@@ -3500,6 +3559,7 @@ async function deliverAutomationNotification(
     title,
     body,
     url,
+    quietHeld: suppressedByQuiet,
     ts: new Date().toISOString(),
   }).catch(() => {});
 }
@@ -3540,7 +3600,8 @@ async function executeAutomation(
       body,
       action.channels,
       action.mapsUrl,
-      `Open Maps (${action.destination})`
+      `Open Maps (${action.destination})`,
+      true
     );
     summary = `Sent Maps deep-link for ${action.destination}`;
   } else if (action.type === "notify") {
@@ -4187,6 +4248,48 @@ async function syncPeerEventToCalendars(
   }
   return { reminderId: remId, googleCalendarSynced: Boolean(gcal.created) };
 }
+
+app.get("/api/preferences/quiet-hours", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const row = await db
+    .prepare("SELECT timezone, quiet_enabled as quietEnabled, quiet_start as quietStart, quiet_end as quietEnd FROM user_preferences WHERE user_id = ?")
+    .bind(userId)
+    .first<{ timezone: string; quietEnabled: number; quietStart: number; quietEnd: number }>()
+    .catch(() => null);
+  return c.json({
+    timezone: row?.timezone || "Africa/Lagos",
+    quietEnabled: Boolean(row?.quietEnabled),
+    quietStart: row?.quietStart ?? 22,
+    quietEnd: row?.quietEnd ?? 7,
+  });
+});
+
+app.put("/api/preferences/quiet-hours", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as {
+    timezone?: string;
+    quietEnabled?: boolean;
+    quietStart?: number;
+    quietEnd?: number;
+  } | null;
+  const tz = normalizeTimezone(body?.timezone || "Africa/Lagos");
+  const quietEnabled = body?.quietEnabled ? 1 : 0;
+  const quietStart = Math.max(0, Math.min(23, Math.floor(Number(body?.quietStart ?? 22))));
+  const quietEnd = Math.max(0, Math.min(23, Math.floor(Number(body?.quietEnd ?? 7))));
+  await db
+    .prepare(
+      `INSERT INTO user_preferences (user_id, timezone, quiet_enabled, quiet_start, quiet_end, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET timezone = excluded.timezone, quiet_enabled = excluded.quiet_enabled, quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end, updated_at = excluded.updated_at`
+    )
+    .bind(userId, tz, quietEnabled, quietStart, quietEnd, new Date().toISOString())
+    .run();
+  return c.json({ ok: true, timezone: tz, quietEnabled: Boolean(quietEnabled), quietStart, quietEnd });
+});
 
 app.get("/api/peers", async (c) => {
   const db = c.env.DB;
@@ -5287,6 +5390,29 @@ export class AnnieUserHub {
           // ignore
         }
       }
+    }
+    // Alarm chaining: re-arm DO alarm for the next earliest future reminder or automation (>= 5s guard)
+    try {
+      const nowIso = new Date().toISOString();
+      const [nextAuto, nextRem] = await Promise.all([
+        this.env.DB.prepare("SELECT next_run_at as at FROM automations WHERE status = 'active' AND next_run_at > ? ORDER BY next_run_at ASC LIMIT 1")
+          .bind(nowIso)
+          .first<{ at: string }>()
+          .catch(() => null),
+        this.env.DB.prepare("SELECT notify_at as at FROM reminders WHERE status = 'scheduled' AND notify_at > ? ORDER BY notify_at ASC LIMIT 1")
+          .bind(nowIso)
+          .first<{ at: string }>()
+          .catch(() => null),
+      ]);
+      const candidates = [nextAuto?.at, nextRem?.at]
+        .map((iso) => (iso ? Date.parse(iso) : NaN))
+        .filter((ms) => Number.isFinite(ms));
+      if (candidates.length > 0) {
+        const nextMs = Math.max(Date.now() + 5_000, Math.min(...candidates));
+        await this.ctx.storage.setAlarm(nextMs);
+      }
+    } catch {
+      // 5-min Cron remains safety net
     }
   }
 }
