@@ -2686,6 +2686,18 @@ async function runD1Pipeline(
     }
 
     const autoId = `auto-${randomBytes(5).toString("hex")}`;
+    // Auto-save valid Discord webhook URLs to notification_channels for reuse by future team routines
+    if (
+      specBase.action.type === "send_message" &&
+      specBase.action.channel === "discord_webhook" &&
+      isValidDiscordWebhookUrl(specBase.action.target)
+    ) {
+      await db
+        .prepare("INSERT OR REPLACE INTO notification_channels (id, user_id, channel, label, target, created_at) VALUES (?, ?, 'discord_webhook', 'team', ?, ?)")
+        .bind(`ch-${userId}-discord`, userId, specBase.action.target.trim(), now.toISOString())
+        .run()
+        .catch(() => {});
+    }
     await db
       .prepare(
         `INSERT INTO automations (id, user_id, kind, title, timezone, trigger_json, pre_alerts_json, condition_json, action_json, status, approval_required, webhook_token, next_run_at, created_at)
@@ -2807,7 +2819,8 @@ async function runD1Pipeline(
     const ticketsCount = ticketsMatch ? ({ two: 2, three: 3, four: 4 }[ticketsMatch[1].toLowerCase()] ?? Number(ticketsMatch[1])) : 2;
     const title = /\bmovie|cinema|tickets?\b/i.test(rawText) ? `Movie Outing with ${matched.friend_name}` : `Plans with ${matched.friend_name}`;
 
-    // Propose plan to Friend's Annie (enters waiting_for_authorization on BOTH sides)
+    // Propose plan to Friend's Annie (enters waiting_for_authorization on BOTH sides, with bidirectional callback)
+    const hostOrigin = extra.origin || "https://annie-agent.drawr-edge.workers.dev";
     const propBody = JSON.stringify({
       jsonrpc: "2.0",
       id: `prop-${randomBytes(4).toString("hex")}`,
@@ -2822,6 +2835,8 @@ async function runD1Pipeline(
         venue: "Cinema A2A",
         ticketsCount,
         externalHoldId: holdId,
+        callbackUrl: `${hostOrigin}/a2a/peer/${profile.handle}`,
+        callbackSecret: profile.peer_secret,
       },
     });
     try {
@@ -4204,6 +4219,8 @@ app.post("/api/peers/proposals/:id/respond", async (c) => {
       host_status: ConsentStatus;
       guest_status: ConsentStatus;
       state: ProposalState;
+      callback_url: string | null;
+      callback_secret: string | null;
     }>();
   if (!prop) return c.json({ error: "Proposal not found" }, 404);
 
@@ -4212,6 +4229,27 @@ app.post("/api/peers/proposals/:id/respond", async (c) => {
     prop.role,
     decision
   );
+
+  // Bidirectional Guest -> Host callback so Host's Annie updates immediately
+  if (prop.role === "guest" && prop.callback_url && prop.callback_secret) {
+    const epCheck = validatePeerEndpoint(prop.callback_url);
+    if (epCheck.ok) {
+      const decBody = JSON.stringify({
+        jsonrpc: "2.0",
+        id: `dec-${randomBytes(4).toString("hex")}`,
+        method: "tasks/send",
+        params: { skill: "peer_decision", proposalId: prop.id, decision },
+      });
+      const sig = await signPeerRequest(prop.callback_secret, decBody);
+      await fetch(epCheck.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+        body: decBody,
+        signal: AbortSignal.timeout(8_000),
+        redirect: "manual",
+      }).catch(() => {});
+    }
+  }
 
   let calendarCommitted = 0;
   if (next.state === "confirmed") {
@@ -4301,13 +4339,17 @@ app.post("/a2a/peer/:handle", async (c) => {
     const venue = params.venue ? String(params.venue).slice(0, 80) : null;
     const ticketsCount = Math.max(1, Math.min(10, Number(params.ticketsCount) || 2));
     const holdId = params.externalHoldId ? String(params.externalHoldId).slice(0, 40) : null;
+    const rawCbUrl = typeof params.callbackUrl === "string" ? params.callbackUrl : "";
+    const cbCheck = rawCbUrl ? validatePeerEndpoint(rawCbUrl) : null;
+    const callbackUrl = cbCheck?.ok ? cbCheck.url : null;
+    const callbackSecret = callbackUrl && typeof params.callbackSecret === "string" ? params.callbackSecret.slice(0, 128) : null;
 
     await db
       .prepare(
-        `INSERT OR REPLACE INTO peer_proposals (id, user_id, peer_contact_id, role, counterparty_name, title, slot_start, slot_end, venue, tickets_count, external_hold_id, host_status, guest_status, state, created_at)
-         VALUES (?, ?, NULL, 'guest', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'waiting_for_authorization', ?)`
+        `INSERT OR REPLACE INTO peer_proposals (id, user_id, peer_contact_id, role, counterparty_name, title, slot_start, slot_end, venue, tickets_count, external_hold_id, host_status, guest_status, state, callback_url, callback_secret, created_at)
+         VALUES (?, ?, NULL, 'guest', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'waiting_for_authorization', ?, ?, ?)`
       )
-      .bind(proposalId, profile.user_id, hostName, title, slotStart, slotEnd, venue, ticketsCount, holdId, new Date().toISOString())
+      .bind(proposalId, profile.user_id, hostName, title, slotStart, slotEnd, venue, ticketsCount, holdId, callbackUrl, callbackSecret, new Date().toISOString())
       .run();
 
     await deliverAutomationNotification(
@@ -4318,6 +4360,86 @@ app.post("/a2a/peer/:handle", async (c) => {
       ["push", "telegram"]
     );
     return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId, state: "waiting_for_authorization" } });
+  }
+
+  if (skill === "peer_decision") {
+    const proposalId = String(params.proposalId || "");
+    const decision: ConsentStatus = params.decision === "approved" ? "approved" : "declined";
+    const prop = await db
+      .prepare("SELECT * FROM peer_proposals WHERE id = ? AND user_id = ? AND role = 'host'")
+      .bind(proposalId, profile.user_id)
+      .first<{
+        id: string;
+        peer_contact_id: string | null;
+        counterparty_name: string;
+        title: string;
+        slot_start: string;
+        venue: string | null;
+        host_status: ConsentStatus;
+        guest_status: ConsentStatus;
+        state: ProposalState;
+      }>();
+    if (!prop) return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32004, message: "Host proposal not found" } }, 404);
+
+    const next = transitionProposalConsent(
+      { hostStatus: prop.host_status, guestStatus: prop.guest_status, state: prop.state },
+      "guest",
+      decision
+    );
+    let calendarCommitted = 0;
+    if (next.state === "confirmed") {
+      const remId = `rem-${randomBytes(5).toString("hex")}`;
+      const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
+      await db
+        .prepare(
+          `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
+        )
+        .bind(remId, profile.user_id, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, profile.user_id, new Date().toISOString())
+        .run()
+        .catch(() => {});
+      calendarCommitted = 1;
+      if (prop.peer_contact_id) {
+        const peer = await db
+          .prepare("SELECT peer_endpoint, shared_secret FROM peer_contacts WHERE id = ? AND user_id = ?")
+          .bind(prop.peer_contact_id, profile.user_id)
+          .first<{ peer_endpoint: string; shared_secret: string }>();
+        if (peer) {
+          const commitBody = JSON.stringify({
+            jsonrpc: "2.0",
+            id: `commit-${randomBytes(4).toString("hex")}`,
+            method: "tasks/send",
+            params: { skill: "commit_calendar_event", proposalId: prop.id },
+          });
+          const sig = await signPeerRequest(peer.shared_secret, commitBody);
+          await fetch(peer.peer_endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Annie-Peer-Signature": sig },
+            body: commitBody,
+            signal: AbortSignal.timeout(8_000),
+            redirect: "manual",
+          }).catch(() => {});
+        }
+      }
+    }
+
+    await db
+      .prepare("UPDATE peer_proposals SET host_status = ?, guest_status = ?, state = ?, calendar_committed = MAX(calendar_committed, ?) WHERE id = ? AND user_id = ?")
+      .bind(next.hostStatus, next.guestStatus, next.state, calendarCommitted, prop.id, profile.user_id)
+      .run();
+
+    await deliverAutomationNotification(
+      c.env,
+      profile.user_id,
+      `${prop.counterparty_name} ${decision} ${prop.title}`,
+      next.state === "confirmed"
+        ? `Both confirmed! Added ${prop.title} to both calendars.`
+        : next.state === "declined"
+          ? `${prop.counterparty_name} declined the proposal.`
+          : `${prop.counterparty_name} approved — open Autopilot to give your final confirmation.`,
+      ["push", "telegram"]
+    );
+    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId: prop.id, ...next, calendarCommitted: Boolean(calendarCommitted) } });
   }
 
   if (skill === "commit_calendar_event") {
