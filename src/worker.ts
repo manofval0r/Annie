@@ -4128,12 +4128,62 @@ async function getUserBusyBlocks(db: D1Database, userId: string, rangeStart: str
     .bind(userId, rangeStart, rangeEnd)
     .all<{ event_at: string }>()
     .catch(() => ({ results: [] }));
-  return rems
+  const blocks: TimeWindow[] = rems
     .map((r) => {
       const s = Date.parse(r.event_at);
       return Number.isFinite(s) ? { start: new Date(s).toISOString(), end: new Date(s + 60 * 60_000).toISOString() } : null;
     })
     .filter((w): w is TimeWindow => Boolean(w));
+
+  // Include real Google Calendar busy intervals via FreeBusy API (zero titles fetched)
+  const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
+  if (gcalToken && !gcalToken.startsWith("sandbox")) {
+    try {
+      const res = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${gcalToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ timeMin: rangeStart, timeMax: rangeEnd, items: [{ id: "primary" }] }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { calendars?: { primary?: { busy?: Array<{ start?: string; end?: string }> } } };
+        for (const b of data.calendars?.primary?.busy ?? []) {
+          if (b.start && b.end) blocks.push({ start: b.start, end: b.end });
+        }
+      }
+    } catch {
+      // fall back to local reminders
+    }
+  }
+  return blocks;
+}
+
+async function syncPeerEventToCalendars(
+  db: D1Database,
+  userId: string,
+  proposalId: string,
+  title: string,
+  slotStart: string,
+  venue: string | null
+): Promise<{ reminderId: string; googleCalendarSynced: boolean }> {
+  const remId = `rem-${randomBytes(5).toString("hex")}`;
+  const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(slotStart) - 30 * 60_000)).toISOString();
+  await db
+    .prepare(
+      `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
+    )
+    .bind(remId, userId, `peer-${proposalId}`, title, venue || "Shared Plan", slotStart, notifyIso, userId, new Date().toISOString())
+    .run()
+    .catch(() => {});
+
+  const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
+  let gcal = gcalToken ? await createGoogleCalendarEvent(gcalToken, title, slotStart, venue || "Shared Plan") : { created: false };
+  if (!gcal.created && gcalToken && !gcalToken.startsWith("sandbox")) {
+    const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
+    if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, title, slotStart, venue || "Shared Plan");
+  }
+  return { reminderId: remId, googleCalendarSynced: Boolean(gcal.created) };
 }
 
 app.get("/api/peers", async (c) => {
@@ -4196,6 +4246,16 @@ app.delete("/api/peers/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+app.post("/api/peers/rotate", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const profile = await ensurePeerProfile(db, userId);
+  const newSecret = generatePeerSecret();
+  await db.prepare("UPDATE peer_profiles SET peer_secret = ? WHERE user_id = ?").bind(newSecret, userId).run();
+  return c.json({ ok: true, handle: profile.handle, secret: newSecret });
+});
+
 app.post("/api/peers/proposals/:id/respond", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
@@ -4253,16 +4313,7 @@ app.post("/api/peers/proposals/:id/respond", async (c) => {
 
   let calendarCommitted = 0;
   if (next.state === "confirmed") {
-    const remId = `rem-${randomBytes(5).toString("hex")}`;
-    const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
-    await db
-      .prepare(
-        `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
-      )
-      .bind(remId, userId, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, userId, new Date().toISOString())
-      .run()
-      .catch(() => {});
+    await syncPeerEventToCalendars(db, userId, prop.id, prop.title, prop.slot_start, prop.venue);
     calendarCommitted = 1;
 
     if (prop.role === "host" && prop.peer_contact_id) {
@@ -4388,16 +4439,7 @@ app.post("/a2a/peer/:handle", async (c) => {
     );
     let calendarCommitted = 0;
     if (next.state === "confirmed") {
-      const remId = `rem-${randomBytes(5).toString("hex")}`;
-      const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
-      await db
-        .prepare(
-          `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
-        )
-        .bind(remId, profile.user_id, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, profile.user_id, new Date().toISOString())
-        .run()
-        .catch(() => {});
+      await syncPeerEventToCalendars(db, profile.user_id, prop.id, prop.title, prop.slot_start, prop.venue);
       calendarCommitted = 1;
       if (prop.peer_contact_id) {
         const peer = await db
@@ -4452,17 +4494,9 @@ app.post("/a2a/peer/:handle", async (c) => {
     if (prop.guest_status !== "approved") {
       return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32003, message: "Dual consent required: guest has not approved" } }, 403);
     }
-    const remId = `rem-${randomBytes(5).toString("hex")}`;
-    const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(prop.slot_start) - 30 * 60_000)).toISOString();
-    await db
-      .prepare(
-        `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
-      )
-      .bind(remId, profile.user_id, `peer-${prop.id}`, prop.title, prop.venue || "Shared Plan", prop.slot_start, notifyIso, profile.user_id, new Date().toISOString())
-      .run();
+    const synced = await syncPeerEventToCalendars(db, profile.user_id, prop.id, prop.title, prop.slot_start, prop.venue);
     await db.prepare("UPDATE peer_proposals SET host_status = 'approved', state = 'confirmed', calendar_committed = 1 WHERE id = ? AND user_id = ?").bind(prop.id, profile.user_id).run();
-    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { committed: true, reminderId: remId } });
+    return c.json({ jsonrpc: "2.0", id: rpc.id, result: { committed: true, ...synced } });
   }
 
   return c.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown peer A2A skill" } }, 400);
