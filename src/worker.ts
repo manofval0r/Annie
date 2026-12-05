@@ -1639,6 +1639,15 @@ async function runD1Pipeline(
   if (parsed.intent === "daily_briefing") {
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
     const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
+    const holidayCountry = /Lagos|Nigeria/i.test(timeZone)
+      ? "NG"
+      : /London/i.test(timeZone)
+        ? "GB"
+        : /^America\//i.test(timeZone)
+          ? "US"
+          : /Lisbon/i.test(timeZone)
+            ? "PT"
+            : "NG";
     const [rems, gcalData, weather, holidays, gmailToken] = await Promise.all([
       db
         .prepare("SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
@@ -1646,7 +1655,7 @@ async function runD1Pipeline(
         .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
       fetchGoogleCalendarEventsD1(db, userId, dayStart.toISOString(), horizon, now),
       fetchOpenMeteoWeather(38.7223, -9.1393),
-      fetchUpcomingHolidays("PT", now),
+      fetchUpcomingHolidays(holidayCountry, now),
       getGoogleTokenD1(db, userId, "google_gmail"),
     ]);
 

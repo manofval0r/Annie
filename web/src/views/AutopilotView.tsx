@@ -478,15 +478,15 @@ export default function AutopilotView({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
-      className="mx-auto w-full max-w-5xl px-4 pb-28 pt-8"
+      className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-7 sm:px-6 lg:px-10"
     >
       {/* Header */}
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[#A8B0B8]/12 pb-5">
+        <div className="min-w-0">
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8B0B8]">Control Plane</p>
-          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#F4F6F8]">Autopilot</h1>
+          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#F4F6F8] sm:text-[26px]">Autopilot</h1>
           <p className="mt-1 text-[13.5px] text-[#A8B0B8]">
-            Every running routine, commute deep-link, watcher, approval, and renewal Annie manages for you.
+            Running routines, commute deep-links, site watchers, approvals, and renewals in one live grid.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -505,25 +505,8 @@ export default function AutopilotView({
           </button>
           <button
             type="button"
-            aria-expanded={peerDrawerOpen}
-            onClick={() => {
-              const next = !peerDrawerOpen;
-              setPeerDrawerOpen(next);
-              if (next) void loadPeers();
-            }}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-bold transition active:scale-[0.98] ${
-              peerDrawerOpen
-                ? "border-[#F4F6F8]/60 bg-[#1A1C20] text-[#F4F6F8]"
-                : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]/50"
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Pair Friend&apos;s Annie
-          </button>
-          <button
-            type="button"
             onClick={onOpenMonthlyPlanner}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#14161A] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
           >
             <CalendarPlus className="h-3.5 w-3.5" />
             Planner
@@ -531,7 +514,7 @@ export default function AutopilotView({
           <button
             type="button"
             onClick={onTick}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#14161A] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
           >
             <Zap className="h-3.5 w-3.5" />
             Run Check
@@ -539,7 +522,7 @@ export default function AutopilotView({
           {calendarFeedPath && (
             <a
               href={calendarFeedPath}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#14161A] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
             >
               <Download className="h-3.5 w-3.5" />
               .ics
@@ -548,581 +531,658 @@ export default function AutopilotView({
         </div>
       </div>
 
-      {/* Summary Strip */}
-      <div className="mb-5 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Active Systems</div>
-          <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{totalSystems}</div>
-          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
-            {activeAutoCount} routines · {upcomingRems.length} reminders · {watchers.length} watchers
-          </div>
-        </div>
-        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Next Trigger</div>
-          <div className="mt-1 truncate text-[15px] font-bold text-[#F4F6F8]">{nextUp ? nextUp.title : "All quiet"}</div>
-          <div className="mt-0.5 text-[12px] text-[#D6DCE2]">{nextUp ? formatRelative(nextUp.iso) : "Nothing scheduled yet"}</div>
-        </div>
-        <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Calendar Sync</div>
-          <div className="mt-1 flex items-center gap-1.5 text-[15px] font-bold text-[#F4F6F8]">
-            {googleCalendarConnected ? <Check className="h-4 w-4 text-[#D6DCE2]" /> : null}
-            {googleCalendarConnected ? "Google Calendar Live" : "Local + .ics Feed"}
-          </div>
-          <div className="mt-0.5 text-[12px] text-[#A8B0B8]">
-            {pendingApprovals.length > 0 ? `${pendingApprovals.length} awaiting approval` : "Zero blocked actions"}
-          </div>
-        </div>
-      </div>
+      {/* Asymmetric 12-Column Workspace */}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        {/* Left Main Canvas */}
+        <div className="min-w-0 space-y-6 xl:col-span-8 2xl:col-span-9">
+          {/* Integrated Natural-Language Quick-Add Bar */}
+          <form
+            onSubmit={handleQuickSubmit}
+            className="flex flex-col gap-2 rounded-2xl border border-[#A8B0B8]/22 bg-[#14161A] p-1.5 transition focus-within:border-[#F4F6F8]/50 sm:flex-row sm:items-center"
+          >
+            <input
+              type="text"
+              value={quickDraft}
+              onChange={(e) => setQuickDraft(e.target.value)}
+              placeholder='Automate anything (e.g. "Every 3 days go to NUTM + Maps + 5m heads-up")'
+              aria-label="Create a new automation in plain English"
+              className="min-h-[44px] min-w-0 flex-1 bg-transparent px-3.5 py-2 text-[13.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none"
+            />
+            <button
+              type="submit"
+              className="min-h-[44px] shrink-0 rounded-xl bg-[#F4F6F8] px-5 py-2 text-[13px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] active:scale-[0.98]"
+            >
+              Create in Chat
+            </button>
+          </form>
 
-      {/* Natural-Language Quick-Add Bar */}
-      {peerDrawerOpen && (
-        <SpotlightCard className="mb-5 p-4">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 flex-1">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Personal-to-Personal A2A v1.0</div>
-              <h2 className="text-[15px] font-bold text-[#F4F6F8]">Pair a Friend&apos;s Annie</h2>
-              <p className="mt-0.5 text-[12.5px] text-[#A8B0B8]">
-                Have your friend scan this QR code (redirects &amp; auto-connects) or scan theirs directly.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {peerProfile && (
-                  <button
-                    type="button"
-                    onClick={() => void handleShareInvite()}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
-                  >
-                    {copiedId === "my-peer" ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
-                    {copiedId === "my-peer" ? "Invite Link Copied" : "Share 1-Tap Invite"}
-                  </button>
-                )}
+          {/* Filter Ribbon */}
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter autopilot systems">
+            {tabs.map((t) => {
+              const active = filter === t.key;
+              return (
                 <button
+                  key={t.key}
                   type="button"
-                  onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(t.key)}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12.5px] font-bold transition ${
+                    active
+                      ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
+                      : "border-[#A8B0B8]/20 bg-[#14161A] text-[#D6DCE2] hover:border-[#D6DCE2]/45"
+                  }`}
                 >
-                  {scanningQr ? <X className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
-                  {scanningQr ? "Close Scanner" : "Scan Friend's QR"}
+                  <span>{t.label}</span>
+                  <span className={`tabular-nums text-[11px] ${active ? "text-[#0D0E11]/75" : "text-[#A8B0B8]"}`}>{t.count}</span>
                 </button>
-                {peerProfile && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRotateSecret()}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Rotate Secret
-                  </button>
-                )}
-              </div>
-            </div>
+              );
+            })}
+          </div>
 
-            {peerProfile?.inviteUrl && (
-              <div className="mx-auto shrink-0 rounded-xl bg-white p-2.5 shadow-sm sm:mx-0" aria-label="Scannable Annie Peer Invite QR Code">
-                <QRCodeSVG value={peerProfile.inviteUrl} size={136} level="M" />
+          {/* Empty Filter State */}
+          {(totalSystems > 0 || automations.length > 0) &&
+            filter !== "all" &&
+            (tabs.find((t) => t.key === filter)?.count ?? 0) === 0 && (
+              <div className="rounded-2xl border border-[#A8B0B8]/16 bg-[#14161A] px-5 py-8 text-center text-[13px] text-[#A8B0B8]">
+                No items in <strong className="text-[#F4F6F8]">{tabs.find((t) => t.key === filter)?.label}</strong> yet.
               </div>
             )}
-          </div>
 
-          {scanningQr && (
-            <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-black">
-              <video ref={videoRef} playsInline muted className="max-h-56 w-full object-cover" />
-              <div className="px-3 py-1.5 text-center text-[11.5px] text-[#D6DCE2]">
-                Point camera at your friend&apos;s Annie QR code — connects automatically on scan.
-              </div>
-            </div>
-          )}
-
-          {peerContacts.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2 text-[11.5px] text-[#D6DCE2]">
-              {peerContacts.map((c) => (
-                <span key={c.id} className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2.5 py-1 font-medium">
-                  <span>{c.friendName} ({c.peerHandle})</span>
+          {/* Empty State */}
+          {totalSystems === 0 && automations.length === 0 && (
+            <SpotlightCard className="p-8 text-center">
+              <Repeat className="mx-auto h-7 w-7 text-[#A8B0B8]" />
+              <h2 className="mt-3 text-[16px] font-bold text-[#F4F6F8]">No running systems yet</h2>
+              <p className="mx-auto mt-1 max-w-lg text-[13px] text-[#A8B0B8]">
+                Tell Annie to set up recurring commutes with Maps links, public holiday greetings, site watchers, or renewal alerts.
+              </p>
+              <div className="mt-5 grid gap-2.5 text-left sm:grid-cols-3">
+                {[
+                  "Remind me every 3 days to go to NUTM, Lagos and launch Maps with a 5-min heads-up on Telegram",
+                  "Send a simple greeting to the team every public holiday on Discord",
+                  "Create an inbound webhook trigger to notify me on Telegram",
+                ].map((sample) => (
                   <button
+                    key={sample}
                     type="button"
-                    aria-label={`Disconnect ${c.friendName}`}
-                    onClick={() => void handleDisconnectPeer(c.id)}
-                    className="text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                    onClick={() => onAskInChat(sample)}
+                    className="rounded-xl border border-[#A8B0B8]/22 bg-[#0D0E11] px-3.5 py-3 text-left text-[12px] font-medium leading-relaxed text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8]"
                   >
-                    <X className="h-3 w-3" />
+                    {sample}
                   </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {peerHistory.length > 0 && (
-            <div className="mt-3 rounded-xl border border-[#A8B0B8]/15 bg-[#0D0E11]/80 p-3">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                <History className="h-3.5 w-3.5" />
-                Connected Agents History
-              </div>
-              <div className="space-y-1.5">
-                {peerHistory.slice(0, 6).map((h) => (
-                  <div key={h.id} className="flex items-center justify-between gap-2 text-[12px]">
-                    <span className="truncate text-[#F4F6F8]">
-                      <strong>{h.friendName}</strong> <span className="text-[#A8B0B8]">({h.peerHandle})</span>
-                    </span>
-                    <span className="shrink-0 text-[11px] text-[#A8B0B8]">
-                      {h.status} · {h.interactionsCount}x · {new Date(h.lastInteractedAt).toLocaleDateString()}
-                    </span>
-                  </div>
                 ))}
               </div>
-            </div>
+            </SpotlightCard>
           )}
 
-          <form onSubmit={(e) => void handlePairFriend(e)} className="mt-3 grid gap-2 sm:grid-cols-2">
-            <input
-              type="text"
-              required
-              aria-label="Friend name"
-              value={friendName}
-              onChange={(e) => setFriendName(e.target.value)}
-              placeholder="Friend name (e.g. Tunde)"
-              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
-            />
-            <input
-              type="text"
-              required
-              aria-label="Friend peer handle"
-              value={peerHandle}
-              onChange={(e) => setPeerHandle(e.target.value)}
-              placeholder="Friend's peer handle"
-              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
-            />
-            <input
-              type="url"
-              required
-              aria-label="Friend peer endpoint URL"
-              value={peerEndpoint}
-              onChange={(e) => setPeerEndpoint(e.target.value)}
-              placeholder="https://.../a2a/peer/<handle>"
-              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
-            />
-            <input
-              type="password"
-              required
-              aria-label="Friend shared secret"
-              value={sharedSecret}
-              onChange={(e) => setSharedSecret(e.target.value)}
-              placeholder="Friend's shared secret"
-              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
-            />
-            <div className="flex items-center gap-3 sm:col-span-2">
-              <button
-                type="submit"
-                className="min-h-[44px] rounded-lg bg-[#F4F6F8] px-4 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] active:scale-[0.98]"
-              >
-                Pair Friend
-              </button>
-              {peerMsg && <span className="text-[12px] text-[#D6DCE2]" role="status">{peerMsg}</span>}
-            </div>
-          </form>
-        </SpotlightCard>
-      )}
+          {/* Polymorphic Systems Sections */}
+          <div className="space-y-7">
+            {/* 0. Personal-to-Personal A2A Proposals (Dual Consent) */}
+            {(filter === "all" || filter === "approvals") && peerProposals.length > 0 && (
+              <section aria-label="Peer A2A proposals">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Peer A2A Coordination</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{peerProposals.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {peerProposals.map((p) => {
+                    const myStatus = p.role === "host" ? p.hostStatus : p.guestStatus;
+                    const peerStatus = p.role === "host" ? p.guestStatus : p.hostStatus;
+                    const canRespond = p.state === "waiting_for_authorization" && myStatus === "pending";
+                    const isBusy = busyId === p.id;
+                    return (
+                      <SpotlightCard key={p.id} className="flex flex-col justify-between p-4">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                              <Users className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                              <span>{p.counterpartyName}&apos;s Annie</span>
+                            </div>
+                            <span className="shrink-0 rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
+                              {p.state === "confirmed" ? "Confirmed" : p.state === "declined" ? "Declined" : "Dual Consent"}
+                            </span>
+                          </div>
+                          <h3 className="mt-2 text-[15px] font-bold text-[#F4F6F8]">{p.title}</h3>
+                          <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
+                            {new Date(p.slotStart).toLocaleString()} · {p.ticketsCount} tickets{p.externalHoldId ? ` · Hold ${p.externalHoldId}` : ""}
+                          </p>
+                          <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+                            <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                              You: {myStatus}
+                            </span>
+                            <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                              {p.counterpartyName}: {peerStatus}
+                            </span>
+                          </div>
+                        </div>
+                        {canRespond && (
+                          <div className="mt-4 flex flex-wrap gap-2 border-t border-[#A8B0B8]/12 pt-3">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "approved"))}
+                              className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                            >
+                              Confirm &amp; Sync Calendar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "declined"))}
+                              className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        )}
+                      </SpotlightCard>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
-      <form onSubmit={handleQuickSubmit} className="mb-5 flex flex-col gap-2 sm:flex-row">
-        <input
-          type="text"
-          value={quickDraft}
-          onChange={(e) => setQuickDraft(e.target.value)}
-          placeholder='Automate anything (e.g. "Every 3 days go to NUTM + Maps + 5m heads-up")'
-          aria-label="Create a new automation in plain English"
-          className="min-h-[44px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#14161A] px-4 py-2.5 text-[13.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none transition focus:border-[#F4F6F8]/60"
-        />
-        <button
-          type="submit"
-          className="min-h-[44px] rounded-xl bg-[#F4F6F8] px-5 py-2.5 text-[13px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
-        >
-          Create in Chat
-        </button>
-      </form>
-
-      {/* Filter Ribbon */}
-      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Filter autopilot systems">
-        {tabs.map((t) => {
-          const active = filter === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilter(t.key)}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12.5px] font-bold transition ${
-                active
-                  ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
-                  : "border-[#A8B0B8]/20 bg-[#14161A] text-[#D6DCE2] hover:border-[#D6DCE2]/45"
-              }`}
-            >
-              <span>{t.label}</span>
-              <span className={`text-[11px] ${active ? "text-[#0D0E11]/75" : "text-[#A8B0B8]"}`}>{t.count}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Empty Filter State (prevents blank screen when switching to an empty category) */}
-      {(totalSystems > 0 || automations.length > 0) &&
-        filter !== "all" &&
-        (tabs.find((t) => t.key === filter)?.count ?? 0) === 0 && (
-          <div className="rounded-2xl border border-[#A8B0B8]/16 bg-[#14161A] px-5 py-6 text-center text-[13px] text-[#A8B0B8]">
-            No items in <strong className="text-[#F4F6F8]">{tabs.find((t) => t.key === filter)?.label}</strong> yet.
-          </div>
-        )}
-
-      {/* Empty State */}
-      {totalSystems === 0 && automations.length === 0 && (
-        <SpotlightCard className="p-8 text-center">
-          <Repeat className="mx-auto h-7 w-7 text-[#A8B0B8]" />
-          <h2 className="mt-3 text-[16px] font-bold text-[#F4F6F8]">No running systems yet</h2>
-          <p className="mx-auto mt-1 max-w-md text-[13px] text-[#A8B0B8]">
-            Tell Annie to set up recurring commutes with Maps links, public holiday greetings, site watchers, or renewal alerts.
-          </p>
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
-            {[
-              "Remind me every 3 days to go to NUTM, Lagos and launch Maps with a 5-min heads-up on Telegram",
-              "Send a simple greeting to the team every public holiday on Discord",
-              "Create an inbound webhook trigger to notify me on Telegram",
-            ].map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => onAskInChat(sample)}
-                className="rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-2 text-left text-[12px] font-medium text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
-              >
-                {sample}
-              </button>
-            ))}
-          </div>
-        </SpotlightCard>
-      )}
-
-      <div className="space-y-6">
-        {/* 0. Personal-to-Personal A2A Proposals (Dual Consent) */}
-        {(filter === "all" || filter === "approvals") && peerProposals.length > 0 && (
-          <section aria-label="Peer A2A proposals">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Peer A2A Coordination</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {peerProposals.map((p) => {
-                const myStatus = p.role === "host" ? p.hostStatus : p.guestStatus;
-                const peerStatus = p.role === "host" ? p.guestStatus : p.hostStatus;
-                const canRespond = p.state === "waiting_for_authorization" && myStatus === "pending";
-                const isBusy = busyId === p.id;
-                return (
-                  <SpotlightCard key={p.id} className="p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                        <Users className="h-3.5 w-3.5 text-[#F4F6F8]" />
-                        <span>{p.counterpartyName}&apos;s Annie</span>
+            {/* 1. Pending Approvals & A2A Holds */}
+            {(filter === "all" || filter === "approvals") && pendingApprovals.length > 0 && (
+              <section aria-label="Pending approvals">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Awaiting Approval</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{pendingApprovals.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {pendingApprovals.map((ap) => (
+                    <SpotlightCard key={ap.id} className="flex flex-col justify-between p-4">
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-2 text-[12px] font-bold text-[#F4F6F8]">
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
+                            <span>{ap.actionType || "Action Approval"}</span>
+                          </div>
+                          <span className="shrink-0 rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
+                            Pending
+                          </span>
+                        </div>
+                        <p className="mt-2 text-[13.5px] leading-snug text-[#D6DCE2]">{ap.summary}</p>
                       </div>
-                      <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
-                        {p.state === "confirmed" ? "Confirmed" : p.state === "declined" ? "Declined" : "Dual Consent"}
-                      </span>
-                    </div>
-                    <h3 className="mt-2 text-[15px] font-bold text-[#F4F6F8]">{p.title}</h3>
-                    <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
-                      {new Date(p.slotStart).toLocaleString()} · {p.ticketsCount} tickets{p.externalHoldId ? ` · Hold ${p.externalHoldId}` : ""}
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
-                      <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                        You: {myStatus}
-                      </span>
-                      <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                        {p.counterpartyName}: {peerStatus}
-                      </span>
-                    </div>
-                    {canRespond && (
-                      <div className="mt-3 flex gap-2">
+                      <div className="mt-4 flex gap-2 border-t border-[#A8B0B8]/12 pt-3">
                         <button
                           type="button"
-                          disabled={isBusy}
-                          onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "approved"))}
-                          className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                          onClick={() => onApproveAction(ap.id, true)}
+                          className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
                         >
-                          Confirm &amp; Sync Calendar
+                          Approve
                         </button>
                         <button
                           type="button"
-                          disabled={isBusy}
-                          onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "declined"))}
-                          className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                          onClick={() => onApproveAction(ap.id, false)}
+                          className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
                         >
                           Decline
                         </button>
                       </div>
-                    )}
-                  </SpotlightCard>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                    </SpotlightCard>
+                  ))}
+                </div>
+              </section>
+            )}
 
-        {/* 1. Pending Approvals & A2A Holds */}
-        {(filter === "all" || filter === "approvals") && pendingApprovals.length > 0 && (
-          <section aria-label="Pending approvals">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Awaiting Approval</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {pendingApprovals.map((ap) => (
-                <SpotlightCard key={ap.id} className="p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2 text-[12px] font-bold text-[#F4F6F8]">
-                      <ShieldCheck className="h-4 w-4 shrink-0 text-[#D6DCE2]" />
-                      <span>{ap.actionType || "Action Approval"}</span>
-                    </div>
-                    <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
-                      Pending
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[13.5px] leading-snug text-[#D6DCE2]">{ap.summary}</p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onApproveAction(ap.id, true)}
-                      className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onApproveAction(ap.id, false)}
-                      className="min-h-[38px] rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                </SpotlightCard>
-              ))}
-            </div>
-          </section>
-        )}
+            {/* 2. Elastic Automations (Commutes, Crons, Holidays, Conditions, Agent Tasks, Webhooks) */}
+            {(filter === "all" || filter === "automations") && automations.length > 0 && (
+              <section aria-label="Automations">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Automations &amp; Routines</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{automations.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {automations.map((auto) => {
+                    const { Icon, label } = automationMeta(auto.kind);
+                    const mapsHref = safeHref(auto.action.mapsUrl);
+                    const isPaused = auto.status === "paused";
+                    const isBusy = busyId === auto.id;
 
-        {/* 2. Elastic Automations (Commutes, Crons, Holidays, Conditions, Agent Tasks, Webhooks) */}
-        {(filter === "all" || filter === "automations") && automations.length > 0 && (
-          <section aria-label="Automations">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Automations &amp; Routines</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {automations.map((auto) => {
-                const { Icon, label } = automationMeta(auto.kind);
-                const mapsHref = safeHref(auto.action.mapsUrl);
-                const isPaused = auto.status === "paused";
-                const isBusy = busyId === auto.id;
+                    return (
+                      <SpotlightCard key={auto.id} className="flex flex-col justify-between p-4">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                              <Icon className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                              <span>{label}</span>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                                isPaused
+                                  ? "border-[#A8B0B8]/25 bg-[#0D0E11] text-[#A8B0B8]"
+                                  : "border-[#D6DCE2]/30 bg-[#1A1C20] text-[#F4F6F8]"
+                              }`}
+                            >
+                              {isPaused ? "Paused" : auto.status === "completed" ? "Done" : "Active"}
+                            </span>
+                          </div>
 
-                return (
-                  <SpotlightCard key={auto.id} className="flex flex-col justify-between p-4">
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          <Icon className="h-3.5 w-3.5 text-[#F4F6F8]" />
-                          <span>{label}</span>
+                          <h3 className="mt-2 text-[15px] font-bold leading-snug text-[#F4F6F8]">{auto.title}</h3>
+
+                          <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+                            <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                              {formatTriggerBadge(auto)}
+                            </span>
+                            <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                              Next: {formatRelative(auto.nextRunAt)}
+                            </span>
+                            {auto.preAlerts.length > 0 && (
+                              <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                                {auto.preAlerts[0].offsetMinutes}m heads-up → {auto.action.type === "launch_maps" ? "Maps" : "Fire"}
+                              </span>
+                            )}
+                            {auto.approvalRequired && (
+                              <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
+                                Approval gated
+                              </span>
+                            )}
+                          </div>
+
+                          {auto.lastResult && (
+                            <p className="mt-2 truncate text-[12px] text-[#A8B0B8]">Last run: {auto.lastResult}</p>
+                          )}
                         </div>
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                            isPaused
-                              ? "border-[#A8B0B8]/25 bg-[#0D0E11] text-[#A8B0B8]"
-                              : "border-[#D6DCE2]/30 bg-[#1A1C20] text-[#F4F6F8]"
-                          }`}
-                        >
-                          {isPaused ? "Paused" : auto.status === "completed" ? "Done" : "Active"}
-                        </span>
+
+                        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#A8B0B8]/12 pt-3">
+                          {mapsHref && (
+                            <a
+                              href={mapsHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+                            >
+                              <Navigation className="h-3.5 w-3.5" />
+                              Open Maps
+                            </a>
+                          )}
+                          {auto.webhookToken && (
+                            <button
+                              type="button"
+                              onClick={() => copyWebhook(auto.id, auto.webhookToken!)}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                            >
+                              {copiedId === auto.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                              {copiedId === auto.id ? "Copied URL" : "Copy Webhook"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void runAction(auto.id, () => onToggleAutomation(auto.id))}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                          >
+                            {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                            {isPaused ? "Resume" : "Pause"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void runAction(auto.id, () => onRunAutomation(auto.id))}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            Run Now
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label={`Delete ${auto.title}`}
+                            onClick={() => void runAction(auto.id, () => onDeleteAutomation(auto.id))}
+                            className="ml-auto inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#A8B0B8]/18 bg-[#0D0E11] text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8] disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </SpotlightCard>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 3. One-Off Reminders */}
+            {(filter === "all" || filter === "reminders") && upcomingRems.length > 0 && (
+              <section aria-label="Upcoming reminders">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Upcoming Reminders</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{upcomingRems.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {upcomingRems.map((rem) => (
+                    <SpotlightCard key={rem.id} className="flex flex-col justify-between p-4">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                            <Bell className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                            <span>Reminder</span>
+                          </div>
+                          <span className="shrink-0 text-[12px] font-semibold text-[#D6DCE2]">{formatRelative(rem.eventAt)}</span>
+                        </div>
+                        <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{rem.title}</h3>
+                        <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
+                          {new Date(rem.eventAt).toLocaleString()}
+                          {rem.locationLabel ? ` · ${rem.locationLabel}` : ""}
+                        </p>
                       </div>
-
-                      <h3 className="mt-2 text-[15px] font-bold leading-snug text-[#F4F6F8]">{auto.title}</h3>
-
-                      <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
-                        <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                          {formatTriggerBadge(auto)}
-                        </span>
-                        <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                          Next: {formatRelative(auto.nextRunAt)}
-                        </span>
-                        {auto.preAlerts.length > 0 && (
-                          <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                            {auto.preAlerts[0].offsetMinutes}m heads-up → {auto.action.type === "launch_maps" ? "Maps" : "Fire"}
-                          </span>
+                      <div className="mt-4 flex items-center gap-2 border-t border-[#A8B0B8]/12 pt-3">
+                        {rem.icsArtifactId && (
+                          <a
+                            href={`/artifacts/${rem.icsArtifactId}.ics`}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            .ics
+                          </a>
                         )}
-                        {auto.approvalRequired && (
-                          <span className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 font-medium">
-                            Approval gated
-                          </span>
-                        )}
-                      </div>
-
-                      {auto.lastResult && (
-                        <p className="mt-2 truncate text-[12px] text-[#A8B0B8]">Last run: {auto.lastResult}</p>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#A8B0B8]/12 pt-3">
-                      {mapsHref && (
-                        <a
-                          href={mapsHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
-                        >
-                          <Navigation className="h-3.5 w-3.5" />
-                          Open Maps
-                        </a>
-                      )}
-                      {auto.webhookToken && (
                         <button
                           type="button"
-                          onClick={() => copyWebhook(auto.id, auto.webhookToken!)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                          onClick={() => onCancelReminder(rem.title)}
+                          className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
                         >
-                          {copiedId === auto.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                          {copiedId === auto.id ? "Copied URL" : "Copy Webhook"}
+                          Cancel
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void runAction(auto.id, () => onToggleAutomation(auto.id))}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
-                      >
-                        {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                        {isPaused ? "Resume" : "Pause"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void runAction(auto.id, () => onRunAutomation(auto.id))}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50 disabled:opacity-50"
-                      >
-                        <Zap className="h-3.5 w-3.5" />
-                        Run Now
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        aria-label={`Delete ${auto.title}`}
-                        onClick={() => void runAction(auto.id, () => onDeleteAutomation(auto.id))}
-                        className="ml-auto inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#A8B0B8]/18 bg-[#0D0E11] text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8] disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </SpotlightCard>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                      </div>
+                    </SpotlightCard>
+                  ))}
+                </div>
+              </section>
+            )}
 
-        {/* 3. One-Off Reminders */}
-        {(filter === "all" || filter === "reminders") && upcomingRems.length > 0 && (
-          <section aria-label="Upcoming reminders">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Upcoming Reminders</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {upcomingRems.map((rem) => (
-                <SpotlightCard key={rem.id} className="p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                      <Bell className="h-3.5 w-3.5 text-[#F4F6F8]" />
-                      <span>Reminder</span>
+            {/* 4. Background URL Watchers */}
+            {(filter === "all" || filter === "watchers") && watchers.length > 0 && (
+              <section aria-label="Background URL watchers">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Background Watchers</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{watchers.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {watchers.map((w) => {
+                    const href = safeHref(w.url);
+                    return (
+                      <SpotlightCard key={w.id} className="flex flex-col justify-between p-4">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                              <Radar className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                              <span>Site Monitor</span>
+                            </div>
+                            <span className="shrink-0 tabular-nums text-[11.5px] font-semibold text-[#D6DCE2]">{w.changeCount ?? 0} diffs</span>
+                          </div>
+                          <h3 className="mt-1.5 truncate text-[14.5px] font-bold text-[#F4F6F8]">{w.label}</h3>
+                          <p className="mt-0.5 truncate text-[12px] text-[#A8B0B8]">{w.url}</p>
+                        </div>
+                        <div className="mt-4 flex items-center gap-2 border-t border-[#A8B0B8]/12 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => onAskInChat(`Check on ${w.url}`)}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                          >
+                            Check Now
+                          </button>
+                          {href && (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                            >
+                              Open <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                      </SpotlightCard>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 5. Subscription Renewals */}
+            {(filter === "all" || filter === "renewals") && subscriptions.length > 0 && (
+              <section aria-label="Subscription renewals">
+                <div className="mb-3.5 flex items-center justify-between border-b border-[#A8B0B8]/10 pb-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Subscription Radar</h2>
+                  <span className="tabular-nums text-[11px] font-semibold text-[#A8B0B8]">{subscriptions.length}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                  {subscriptions.map((s) => (
+                    <SpotlightCard key={s.id} className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                          <CreditCard className="h-3.5 w-3.5 text-[#F4F6F8]" />
+                          <span>Renewal</span>
+                        </div>
+                        <span className="tabular-nums text-[13px] font-extrabold text-[#F4F6F8]">
+                          {s.amount} {s.currency}/{s.cadence}
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{s.vendor}</h3>
+                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        {s.nextRenewalAt ? `Renews ${new Date(s.nextRenewalAt).toLocaleDateString()} · 3-day push alert armed` : "Renewal date pending"}
+                      </p>
+                    </SpotlightCard>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+
+        {/* Right Sticky Rail: System Vitals + Peer A2A Hub */}
+        <aside className="space-y-4 xl:sticky xl:top-6 xl:col-span-4 2xl:col-span-3" aria-label="Autopilot status and peer pairing">
+          {/* System Vitals Panel */}
+          <div className="rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">System Vitals</span>
+              <span className="text-[11px] font-semibold text-[#D6DCE2]">
+                {quietEnabled ? "Quiet 22–07" : "Live Dispatch"}
+              </span>
+            </div>
+
+            <div className="mt-3 flex items-baseline gap-2.5">
+              <span className="tabular-nums text-3xl font-extrabold tracking-tight text-[#F4F6F8]">{totalSystems}</span>
+              <span className="text-[12.5px] text-[#A8B0B8]">active systems</span>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+              <span className="rounded-md border border-[#A8B0B8]/16 bg-[#0D0E11] px-2 py-0.5 tabular-nums">{activeAutoCount} routines</span>
+              <span className="rounded-md border border-[#A8B0B8]/16 bg-[#0D0E11] px-2 py-0.5 tabular-nums">{upcomingRems.length} reminders</span>
+              <span className="rounded-md border border-[#A8B0B8]/16 bg-[#0D0E11] px-2 py-0.5 tabular-nums">{watchers.length} watchers</span>
+            </div>
+
+            <div className="mt-4 space-y-3 border-t border-[#A8B0B8]/12 pt-4">
+              <div>
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">Next Trigger</div>
+                <div className="mt-0.5 truncate text-[13.5px] font-bold text-[#F4F6F8]">{nextUp ? nextUp.title : "All quiet"}</div>
+                <div className="text-[12px] text-[#D6DCE2]">{nextUp ? formatRelative(nextUp.iso) : "Nothing scheduled yet"}</div>
+              </div>
+
+              <div className="border-t border-[#A8B0B8]/10 pt-3">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">Calendar &amp; Guardrails</div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[13px] font-bold text-[#F4F6F8]">
+                  {googleCalendarConnected ? <Check className="h-3.5 w-3.5 text-[#D6DCE2]" /> : null}
+                  {googleCalendarConnected ? "Google Calendar Live" : "Local + .ics Feed"}
+                </div>
+                <div className="text-[12px] text-[#A8B0B8]">
+                  {pendingApprovals.length > 0 ? `${pendingApprovals.length} awaiting approval` : "Zero blocked actions"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Peer A2A & QR Hub Card */}
+          <SpotlightCard className="p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Peer A2A v1.0</div>
+                <h2 className="mt-0.5 text-[15px] font-bold text-[#F4F6F8]">Pair a Friend&apos;s Annie</h2>
+              </div>
+              <button
+                type="button"
+                aria-expanded={peerDrawerOpen}
+                onClick={() => {
+                  const next = !peerDrawerOpen;
+                  setPeerDrawerOpen(next);
+                  if (next) void loadPeers();
+                }}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-bold transition active:scale-[0.98] ${
+                  peerDrawerOpen
+                    ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
+                    : "border-[#A8B0B8]/25 bg-[#0D0E11] text-[#F4F6F8] hover:border-[#F4F6F8]/50"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                {peerDrawerOpen ? "Hide" : "Open QR"}
+              </button>
+            </div>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#A8B0B8]">
+              Scan a QR or share a 1-tap invite so two Annies can check free/busy slots and coordinate plans with dual consent.
+            </p>
+
+            {peerDrawerOpen && (
+              <div className="mt-4 space-y-4 border-t border-[#A8B0B8]/12 pt-4">
+                {peerProfile?.inviteUrl && (
+                  <div className="flex justify-center">
+                    <div className="rounded-xl bg-white p-2.5 shadow-sm" aria-label="Scannable Annie Peer Invite QR Code">
+                      <QRCodeSVG value={peerProfile.inviteUrl} size={148} level="M" />
                     </div>
-                    <span className="text-[12px] font-semibold text-[#D6DCE2]">{formatRelative(rem.eventAt)}</span>
                   </div>
-                  <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{rem.title}</h3>
-                  <p className="mt-1 text-[12.5px] text-[#A8B0B8]">
-                    {new Date(rem.eventAt).toLocaleString()}
-                    {rem.locationLabel ? ` · ${rem.locationLabel}` : ""}
-                  </p>
-                  <div className="mt-3 flex items-center gap-2">
-                    {rem.icsArtifactId && (
-                      <a
-                        href={`/artifacts/${rem.icsArtifactId}.ics`}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        .ics
-                      </a>
-                    )}
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {peerProfile && (
                     <button
                       type="button"
-                      onClick={() => onCancelReminder(rem.title)}
-                      className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
+                      onClick={() => void handleShareInvite()}
+                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
                     >
-                      Cancel
+                      {copiedId === "my-peer" ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                      {copiedId === "my-peer" ? "Copied" : "Share Invite"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
+                    className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
+                  >
+                    {scanningQr ? <X className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+                    {scanningQr ? "Close" : "Scan QR"}
+                  </button>
+                  {peerProfile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRotateSecret()}
+                      aria-label="Rotate shared secret"
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Rotate
+                    </button>
+                  )}
+                </div>
+
+                {scanningQr && (
+                  <div className="overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-black">
+                    <video ref={videoRef} playsInline muted className="max-h-52 w-full object-cover" />
+                    <div className="px-3 py-1.5 text-center text-[11.5px] text-[#D6DCE2]">
+                      Point camera at your friend&apos;s Annie QR code.
+                    </div>
+                  </div>
+                )}
+
+                {peerContacts.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11.5px] text-[#D6DCE2]">
+                    {peerContacts.map((c) => (
+                      <span key={c.id} className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2.5 py-1 font-medium">
+                        <span>{c.friendName} ({c.peerHandle})</span>
+                        <button
+                          type="button"
+                          aria-label={`Disconnect ${c.friendName}`}
+                          onClick={() => void handleDisconnectPeer(c.id)}
+                          className="text-[#A8B0B8] transition hover:text-[#F4F6F8]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {peerHistory.length > 0 && (
+                  <div className="rounded-xl border border-[#A8B0B8]/15 bg-[#0D0E11]/80 p-3">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                      <History className="h-3.5 w-3.5" />
+                      Connected Agents History
+                    </div>
+                    <div className="space-y-1.5">
+                      {peerHistory.slice(0, 6).map((h) => (
+                        <div key={h.id} className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="truncate text-[#F4F6F8]">
+                            <strong>{h.friendName}</strong> <span className="text-[#A8B0B8]">({h.peerHandle})</span>
+                          </span>
+                          <span className="shrink-0 tabular-nums text-[10.5px] text-[#A8B0B8]">
+                            {h.interactionsCount}x · {new Date(h.lastInteractedAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <form onSubmit={(e) => void handlePairFriend(e)} className="space-y-2 border-t border-[#A8B0B8]/12 pt-3">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">Manual Pairing</div>
+                  <input
+                    type="text"
+                    required
+                    aria-label="Friend name"
+                    value={friendName}
+                    onChange={(e) => setFriendName(e.target.value)}
+                    placeholder="Friend name (e.g. Tunde)"
+                    className="min-h-[40px] w-full rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
+                  />
+                  <input
+                    type="text"
+                    required
+                    aria-label="Friend peer handle"
+                    value={peerHandle}
+                    onChange={(e) => setPeerHandle(e.target.value)}
+                    placeholder="Friend's peer handle"
+                    className="min-h-[40px] w-full rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
+                  />
+                  <input
+                    type="url"
+                    required
+                    aria-label="Friend peer endpoint URL"
+                    value={peerEndpoint}
+                    onChange={(e) => setPeerEndpoint(e.target.value)}
+                    placeholder="https://.../a2a/peer/<handle>"
+                    className="min-h-[40px] w-full rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
+                  />
+                  <input
+                    type="password"
+                    required
+                    aria-label="Friend shared secret"
+                    value={sharedSecret}
+                    onChange={(e) => setSharedSecret(e.target.value)}
+                    placeholder="Friend's shared secret"
+                    className="min-h-[40px] w-full rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
+                  />
+                  <div className="flex items-center gap-3 pt-1">
+                    <button
+                      type="submit"
+                      className="min-h-[40px] w-full rounded-lg bg-[#F4F6F8] px-4 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] active:scale-[0.98]"
+                    >
+                      Pair Friend
                     </button>
                   </div>
-                </SpotlightCard>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 4. Background URL Watchers */}
-        {(filter === "all" || filter === "watchers") && watchers.length > 0 && (
-          <section aria-label="Background URL watchers">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Background Watchers</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {watchers.map((w) => {
-                const href = safeHref(w.url);
-                return (
-                  <SpotlightCard key={w.id} className="p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                        <Radar className="h-3.5 w-3.5 text-[#F4F6F8]" />
-                        <span>Site Monitor</span>
-                      </div>
-                      <span className="text-[11.5px] font-semibold text-[#D6DCE2]">{w.changeCount ?? 0} diffs</span>
-                    </div>
-                    <h3 className="mt-1.5 truncate text-[14.5px] font-bold text-[#F4F6F8]">{w.label}</h3>
-                    <p className="mt-0.5 truncate text-[12px] text-[#A8B0B8]">{w.url}</p>
-                    <div className="mt-3 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onAskInChat(`Check on ${w.url}`)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8]/50"
-                      >
-                        Check Now
-                      </button>
-                      {href && (
-                        <a
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-1.5 text-[12px] font-semibold text-[#A8B0B8] transition hover:text-[#F4F6F8]"
-                        >
-                          Open <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  </SpotlightCard>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* 5. Subscription Renewals */}
-        {(filter === "all" || filter === "renewals") && subscriptions.length > 0 && (
-          <section aria-label="Subscription renewals">
-            <h2 className="mb-3 text-[12px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">Subscription Radar</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {subscriptions.map((s) => (
-                <SpotlightCard key={s.id} className="p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                      <CreditCard className="h-3.5 w-3.5 text-[#F4F6F8]" />
-                      <span>Renewal</span>
-                    </div>
-                    <span className="text-[13px] font-extrabold text-[#F4F6F8]">
-                      {s.amount} {s.currency}/{s.cadence}
-                    </span>
-                  </div>
-                  <h3 className="mt-1.5 text-[15px] font-bold text-[#F4F6F8]">{s.vendor}</h3>
-                  <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                    {s.nextRenewalAt ? `Renews ${new Date(s.nextRenewalAt).toLocaleDateString()} · 3-day push alert armed` : "Renewal date pending"}
-                  </p>
-                </SpotlightCard>
-              ))}
-            </div>
-          </section>
-        )}
+                  {peerMsg && <div className="text-[12px] text-[#D6DCE2]" role="status">{peerMsg}</div>}
+                </form>
+              </div>
+            )}
+          </SpotlightCard>
+        </aside>
       </div>
     </motion.div>
   );

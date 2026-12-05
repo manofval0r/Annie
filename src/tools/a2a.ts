@@ -352,7 +352,7 @@ export async function runA2ANegotiation(options: {
     const card = buildCinemaAgentCard(options.origin);
     const agentUrl = card.supportedInterfaces[0].url;
     const movieMatch = options.prompt.match(
-      /(?:for|to|watch|see)\s+["']?([A-Za-z0-9:'-]+(?:\s+[A-Za-z0-9:'-]+){0,3}?)["']?(?=\s+(?:at|tonight|tomorrow|on|and|hold|book|tickets?|seats?|what|near|theat)\b|$)/i
+      /(?:for|to|watch|see)\s+["']?([A-Za-z0-9:'-]+(?:\s+[A-Za-z0-9:'-]+){0,3}?)["']?(?=\s+(?:at|tonight|tomorrow|on|and|are|is|do|can|hold|book|tickets?|seats?|what|near|theat)\b|[?.!]|$)/i
     );
     const movieName = movieMatch?.[1]?.trim() || "Tonight's Feature";
 
@@ -415,7 +415,7 @@ export async function runA2ANegotiation(options: {
       agentUrl,
       venueName: `${data.venue} — ${movieName}`,
       slotLabel: chosenTime,
-      seatsOrParty: `Seats ${data.heldSeats.join(", ")}`,
+      seatsOrParty: data.heldSeats.length > 0 ? `Seats ${data.heldSeats.join(", ")}` : "Best available seats",
       slots: data.showtimes,
       seatGrid: data.seatGrid,
       conflictNote,
