@@ -1,5 +1,6 @@
 import * as chrono from "chrono-node";
 import { z } from "zod";
+import { parseSlashAndHash } from "../core/commands.js";
 import { validateCompiledAutomation, type AutomationSpec } from "../tools/automations.js";
 import { isUrlAllowed } from "../core/policy.js";
 import { IntentSchema, type ParsedIntent } from "../core/types.js";
@@ -36,6 +37,55 @@ function validateLlmBaseUrl(rawUrl: string, allowLoopback: boolean): string | nu
 export function parseIntentDeterministic(rawText: string, now = new Date()): ParsedIntent {
   const text = rawText.trim();
   const lower = text.toLowerCase();
+
+  // 0. Unified `/` Slash Command & `#` Tag Fast-Path (Web, Telegram, Discord parity)
+  const sh = parseSlashAndHash(text);
+  if (sh.command) {
+    const tagSuffix = sh.tags.length > 0 ? ` (${sh.tags.map((t) => `#${t}`).join(" ")})` : "";
+    const withChannels = sh.channels.length > 0 ? `${sh.args} via ${sh.channels.join(" and ")}`.trim() : sh.args;
+    switch (sh.command) {
+      case "brief":
+        return { intent: "daily_briefing", confidence: 0.99, params: { tags: sh.tags } };
+      case "remind":
+        return { intent: "schedule_reminder", confidence: 0.98, params: { rawText: withChannels || text, tags: sh.tags } };
+      case "automate":
+        return { intent: "manage_automation", confidence: 0.99, params: { action: "create", rawText: withChannels || text, tags: sh.tags } };
+      case "autopilot":
+        return { intent: "manage_automation", confidence: 0.99, params: { action: "list", query: sh.args, tags: sh.tags } };
+      case "mail":
+        return { intent: "gmail_check", confidence: 0.98, params: { query: sh.args || "unread", tags: sh.tags } };
+      case "cal": {
+        const range = /\bmonth\b/i.test(sh.args) ? "month" : /\bweek\b/i.test(sh.args) ? "week" : /\btomorrow\b/i.test(sh.args) ? "tomorrow" : "today";
+        return range === "month"
+          ? { intent: "plan_schedule", confidence: 0.98, params: { horizon: "month", rawText: `plan my month${tagSuffix}` } }
+          : { intent: "calendar_list", confidence: 0.98, params: { range, tags: sh.tags } };
+      }
+      case "ask-friend":
+        return { intent: "peer_coordinate", confidence: 0.99, params: { rawText: `${sh.args} ${sh.tags.join(" ")}`.trim(), tags: sh.tags } };
+      case "watch": {
+        const urlMatch = sh.args.match(/https?:\/\/[^\s]+/i);
+        return urlMatch
+          ? { intent: "watch_url", confidence: 0.99, params: { action: "start", url: urlMatch[0], label: sh.args.slice(0, 80) } }
+          : { intent: "watch_url", confidence: 0.98, params: { action: "list", query: sh.args } };
+      }
+      case "browse": {
+        const urlMatch = sh.args.match(/https?:\/\/[^\s]+/i) ?? sh.args.match(/\b([a-z0-9-]+\.(?:com|org|net|io|dev|co|app|ai)(?:\/[^\s]*)?)/i);
+        return urlMatch
+          ? { intent: "browse_web", confidence: 0.99, params: { url: urlMatch[0], prompt: sh.args } }
+          : { intent: "help", confidence: 0.9, params: { topic: "browse" } };
+      }
+      case "subs":
+        return { intent: "triage_renewal", confidence: 0.98, params: { query: "subscriptions", tags: sh.tags } };
+      case "remember":
+        return { intent: "remember_note", confidence: 0.99, params: { note: sh.args || text, tags: sh.tags } };
+      case "recall":
+        return { intent: "recall_memory", confidence: 0.99, params: { query: sh.args || text, tags: sh.tags } };
+      case "stop":
+        return { intent: "cancel_run", confidence: 0.99, params: {} };
+      default:
+        break;
+    }
+  }
 
   // 1. Channel linking: LINK-123456
   const linkMatch = text.match(/\bLINK-(\d{6})\b/i);

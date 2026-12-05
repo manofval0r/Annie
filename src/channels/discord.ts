@@ -42,12 +42,17 @@ export async function verifyDiscordSignature(
 }
 
 export function normalizeDiscordInteraction(rawPayload: any): NormalizedMessage | null {
-  // Type 2 = APPLICATION_COMMAND (e.g., /annie prompt:"...")
+  // Type 2 = APPLICATION_COMMAND (e.g., /brief, /remind input:"...", /annie prompt:"...")
   if (rawPayload?.type !== 2) return null;
   const userId = rawPayload?.member?.user?.id || rawPayload?.user?.id;
+  const cmdName = String(rawPayload?.data?.name || "").trim().toLowerCase();
   const options = Array.isArray(rawPayload?.data?.options) ? rawPayload.data.options : [];
   const promptOpt = options.find((o: any) => typeof o?.value === "string");
-  const text = String(promptOpt?.value || rawPayload?.data?.name || "").trim();
+  const optVal = String(promptOpt?.value || "").trim();
+  const text =
+    cmdName && cmdName !== "annie"
+      ? (optVal ? `/${cmdName} ${optVal}` : `/${cmdName}`)
+      : (optVal || cmdName);
   if (!userId || !text) return null;
 
   return {

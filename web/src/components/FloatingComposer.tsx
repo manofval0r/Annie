@@ -1,6 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Mic, MicOff, Paperclip } from "lucide-react";
+import {
+  ArrowRight,
+  Bell,
+  Bookmark,
+  Calendar,
+  Cat,
+  CreditCard,
+  Eraser,
+  Globe,
+  Hash,
+  Mail,
+  Mic,
+  MicOff,
+  Moon,
+  Paperclip,
+  Radar,
+  Repeat,
+  Search,
+  ShieldAlert,
+  Slash,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
 import { AnnieMascot } from "./AnnieMascot";
 
 type SpeechRecCtor = new () => {
@@ -14,6 +37,56 @@ type SpeechRecCtor = new () => {
   stop: () => void;
 };
 
+interface SlashItem {
+  command: string;
+  description: string;
+  category: "Life Admin" | "Integrations" | "Mascot" | "Safety";
+  argsHint?: string;
+  Icon: typeof Sparkles;
+  destructive?: boolean;
+}
+
+interface HashItem {
+  tag: string;
+  description: string;
+  category: "Channels" | "Urgency" | "Places" | "Friends" | "Scope";
+}
+
+const SLASH_ITEMS: SlashItem[] = [
+  { command: "brief", description: "Daily briefing: weather, calendar, inbox & holidays", category: "Life Admin", Icon: Sparkles },
+  { command: "remind", description: "Schedule a reminder + .ics + Google Calendar sync", category: "Life Admin", argsHint: "<what & when>", Icon: Bell },
+  { command: "automate", description: "Recurring commute, cron, holiday, or condition routine", category: "Life Admin", argsHint: "<routine>", Icon: Repeat },
+  { command: "autopilot", description: "List active routines, watchers & holds", category: "Life Admin", Icon: Radar },
+  { command: "quiet", description: "Toggle Quiet Hours (22:00–07:00) + Morning Digest", category: "Life Admin", argsHint: "[on|off]", Icon: Moon },
+  { command: "mail", description: "Unread inbox summary or search Gmail", category: "Integrations", argsHint: "[query]", Icon: Mail },
+  { command: "cal", description: "View Google Calendar or plan your month", category: "Integrations", argsHint: "[today|week|month]", Icon: Calendar },
+  { command: "ask-friend", description: "Coordinate availability & tickets with a friend's Annie", category: "Integrations", argsHint: "<friend & plan>", Icon: Users },
+  { command: "watch", description: "Monitor a URL for changes or check active watchers", category: "Integrations", argsHint: "<https://...>", Icon: Radar },
+  { command: "browse", description: "Visit a live webpage with headless Chromium", category: "Integrations", argsHint: "<https://...>", Icon: Globe },
+  { command: "subs", description: "Subscription Radar & monthly burn", category: "Integrations", Icon: CreditCard },
+  { command: "remember", description: "Save a fact or note to bi-temporal memory", category: "Integrations", argsHint: "<note>", Icon: Bookmark },
+  { command: "recall", description: "Search saved memories", category: "Integrations", argsHint: "<query>", Icon: Search },
+  { command: "cat", description: "Mascot skills: nap, zoomies, status, or toggle", category: "Mascot", argsHint: "[nap|zoomies|status]", Icon: Cat },
+  { command: "clean", description: "Return to the calm landing canvas", category: "Safety", Icon: Eraser },
+  { command: "stop", description: "Emergency kill switch — abort active run", category: "Safety", Icon: ShieldAlert, destructive: true },
+];
+
+const BASE_HASH_ITEMS: HashItem[] = [
+  { tag: "telegram", category: "Channels", description: "Deliver alert or reply via Telegram" },
+  { tag: "push", category: "Channels", description: "Deliver via browser Web Push" },
+  { tag: "discord", category: "Channels", description: "Deliver via saved Discord webhook" },
+  { tag: "email", category: "Channels", description: "Draft or send via Gmail" },
+  { tag: "quiet", category: "Urgency", description: "Hold for Morning Digest during Quiet Hours" },
+  { tag: "urgent", category: "Urgency", description: "Bypass Quiet Hours and notify immediately" },
+  { tag: "nutm", category: "Places", description: "NUTM, Lagos destination context" },
+  { tag: "lagos", category: "Places", description: "Lagos weather & location context" },
+  { tag: "home", category: "Places", description: "Your saved Home place" },
+  { tag: "school", category: "Places", description: "Your saved School place" },
+  { tag: "calendar", category: "Scope", description: "Scope task to Google Calendar" },
+  { tag: "gmail", category: "Scope", description: "Scope task to Gmail" },
+  { tag: "autopilot", category: "Scope", description: "Scope to Autopilot routines" },
+];
+
 interface FloatingComposerProps {
   onSend: (text: string) => Promise<void>;
   onAttachFile: (file: File) => Promise<void>;
@@ -21,8 +94,10 @@ interface FloatingComposerProps {
   draft?: string;
   onDraftConsumed?: () => void;
   showCat?: boolean;
+  mascotMood?: "rest" | "nap" | "purr" | "zoomies";
   statusLabel?: string;
   inputHistory?: string[];
+  dynamicHashTags?: Array<{ tag: string; description: string }>;
 }
 
 export function FloatingComposer({
@@ -32,13 +107,19 @@ export function FloatingComposer({
   draft,
   onDraftConsumed,
   showCat = false,
+  mascotMood,
   statusLabel,
   inputHistory = [],
+  dynamicHashTags = [],
 }: FloatingComposerProps) {
   const [text, setText] = useState("");
+  const [activeCmd, setActiveCmd] = useState<string | null>(null);
+  const [activeTags, setActiveTags] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [savedDraft, setSavedDraft] = useState("");
   const [listening, setListening] = useState(false);
+  const [menuDismissed, setMenuDismissed] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recRef = useRef<InstanceType<SpeechRecCtor> | null>(null);
@@ -59,6 +140,64 @@ export function FloatingComposer({
       }
     };
   }, []);
+
+  // Detect active `/` (at start when no command pill locked) or `#` (after whitespace or start) trigger
+  const trigger = useMemo<{ mode: "slash" | "hash"; query: string; tokenStart: number } | null>(() => {
+    if (menuDismissed || disabled) return null;
+    if (!activeCmd && text.startsWith("/")) {
+      const m = text.match(/^\/([a-z0-9_-]*)$/i);
+      if (m) return { mode: "slash", query: m[1].toLowerCase(), tokenStart: 0 };
+    }
+    const hashMatch = text.match(/(^|\s)#([a-z0-9_-]*)$/i);
+    if (hashMatch) {
+      const q = hashMatch[2].toLowerCase();
+      const tokenStart = text.length - q.length - 1;
+      return { mode: "hash", query: q, tokenStart };
+    }
+    return null;
+  }, [text, activeCmd, menuDismissed, disabled]);
+
+  const allHashItems = useMemo<HashItem[]>(() => {
+    const dynamic: HashItem[] = dynamicHashTags.map((d) => ({
+      tag: d.tag.toLowerCase(),
+      category: "Friends",
+      description: d.description,
+    }));
+    return [...dynamic, ...BASE_HASH_ITEMS];
+  }, [dynamicHashTags]);
+
+  const filteredItems = useMemo(() => {
+    if (!trigger) return [];
+    const q = trigger.query;
+    if (trigger.mode === "slash") {
+      return SLASH_ITEMS.filter(
+        (it) => !q || it.command.includes(q) || it.description.toLowerCase().includes(q) || it.category.toLowerCase().includes(q)
+      ).slice(0, 8);
+    }
+    return allHashItems
+      .filter((it) => !activeTags.includes(it.tag) && (!q || it.tag.includes(q) || it.description.toLowerCase().includes(q)))
+      .slice(0, 8);
+  }, [trigger, allHashItems, activeTags]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [trigger?.mode, trigger?.query]);
+
+  const selectSlash = (cmd: string) => {
+    setActiveCmd(cmd);
+    setText("");
+    setMenuDismissed(false);
+    inputRef.current?.focus();
+  };
+
+  const selectHash = (tag: string) => {
+    if (!trigger) return;
+    if (!activeTags.includes(tag)) setActiveTags((prev) => [...prev, tag]);
+    const before = text.slice(0, trigger.tokenStart).replace(/\s+$/, "");
+    setText(before ? `${before} ` : "");
+    setMenuDismissed(false);
+    inputRef.current?.focus();
+  };
 
   const toggleVoice = () => {
     if (!SpeechRec || disabled) return;
@@ -95,27 +234,83 @@ export function FloatingComposer({
 
   useEffect(() => {
     if (draft) {
+      setActiveCmd(null);
+      setActiveTags([]);
       setText(draft);
       setHistoryIdx(-1);
+      setMenuDismissed(false);
       onDraftConsumed?.();
       window.setTimeout(() => inputRef.current?.focus(), 60);
     }
   }, [draft, onDraftConsumed]);
 
+  const composeFinalText = () => {
+    const parts: string[] = [];
+    if (activeCmd) parts.push(`/${activeCmd}`);
+    if (activeTags.length > 0) parts.push(activeTags.map((t) => `#${t}`).join(" "));
+    if (text.trim()) parts.push(text.trim());
+    return parts.join(" ").trim();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = text.trim();
+    const clean = composeFinalText();
     if (!clean || disabled) return;
     setText("");
+    setActiveCmd(null);
+    setActiveTags([]);
     setHistoryIdx(-1);
     setSavedDraft("");
+    setMenuDismissed(false);
     await onSend(clean);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // 1. Floating `/` or `#` search modal keyboard navigation (Enter/Tab selects instead of submitting)
+    if (trigger && filteredItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSelectedIdx((i) => (i + 1) % filteredItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelectedIdx((i) => (i - 1 + filteredItems.length) % filteredItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const picked = filteredItems[selectedIdx] ?? filteredItems[0];
+        if (picked) {
+          if (trigger.mode === "slash") selectSlash((picked as SlashItem).command);
+          else selectHash((picked as HashItem).tag);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuDismissed(true);
+        return;
+      }
+    }
+
+    // 2. Single-backspace removal of locked `#` tag or `/` command pill when text is empty
+    if (e.key === "Backspace" && text.length === 0) {
+      if (activeTags.length > 0) {
+        e.preventDefault();
+        setActiveTags((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (activeCmd) {
+        e.preventDefault();
+        setActiveCmd(null);
+        return;
+      }
+    }
+
+    // 3. Input history navigation
     if (inputHistory.length === 0) return;
     if (e.key === "ArrowUp") {
-      // Only step into history if input is empty or already browsing history
       if (historyIdx === -1 && text.trim().length > 0) return;
       e.preventDefault();
       if (historyIdx === -1) setSavedDraft(text);
@@ -130,9 +325,91 @@ export function FloatingComposer({
     }
   };
 
+  const canSend = Boolean(composeFinalText()) && !disabled;
+  const activeOptionId = trigger && filteredItems[selectedIdx] ? `composer-opt-${selectedIdx}` : undefined;
+
   return (
     <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#0D0E11] via-[#0D0E11]/95 to-transparent px-4 pb-3 pt-8 sm:px-6 sm:pr-14 md:bottom-0 md:left-60 md:pb-6">
-      <div className="w-full max-w-5xl">
+      <div className="relative w-full max-w-5xl">
+        {/* Instant `/` or `#` Command Search Modal (zero open/close animation per Emil Kowalski keyboard-frequency rule) */}
+        {trigger && (
+          <div
+            role="listbox"
+            aria-label={trigger.mode === "slash" ? "Slash commands" : "Context hashtags"}
+            className="pointer-events-auto mb-2.5 overflow-hidden rounded-2xl border border-[#A8B0B8]/25 bg-[#14161A]/98 shadow-2xl backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between border-b border-[#A8B0B8]/12 px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">
+              <span>
+                {trigger.mode === "slash" ? "Commands (/)" : "Context & Routing (#)"}
+                {trigger.query ? ` · filtering "${trigger.query}"` : ""}
+              </span>
+              <span className="hidden text-[10.5px] font-medium normal-case tracking-normal sm:inline">
+                ↑↓ navigate · Enter/Tab insert · Esc close
+              </span>
+            </div>
+            {filteredItems.length === 0 ? (
+              <div className="px-4 py-3 text-[12.5px] text-[#A8B0B8]">
+                No matching {trigger.mode === "slash" ? "commands" : "tags"} for &ldquo;{trigger.query}&rdquo;.
+              </div>
+            ) : (
+              <div className="max-h-64 overflow-y-auto py-1">
+                {filteredItems.map((item, idx) => {
+                  const isSel = idx === selectedIdx;
+                  if (trigger.mode === "slash") {
+                    const s = item as SlashItem;
+                    const Icon = s.Icon;
+                    return (
+                      <button
+                        key={s.command}
+                        id={`composer-opt-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSel}
+                        onMouseEnter={() => setSelectedIdx(idx)}
+                        onClick={() => selectSlash(s.command)}
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-100 ${
+                          isSel ? "bg-[#F4F6F8]/12 text-[#F4F6F8]" : "text-[#D6DCE2] hover:bg-[#F4F6F8]/6"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Icon className={`h-4 w-4 shrink-0 ${s.destructive ? "text-amber-300" : "text-[#A8B0B8]"}`} />
+                          <span className="font-mono text-[13px] font-bold text-[#F4F6F8]">/{s.command}</span>
+                          {s.argsHint && <span className="hidden text-[12px] text-[#A8B0B8] sm:inline">{s.argsHint}</span>}
+                        </div>
+                        <span className="truncate text-[12px] text-[#A8B0B8]">{s.description}</span>
+                      </button>
+                    );
+                  }
+                  const h = item as HashItem;
+                  return (
+                    <button
+                      key={h.tag}
+                      id={`composer-opt-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isSel}
+                      onMouseEnter={() => setSelectedIdx(idx)}
+                      onClick={() => selectHash(h.tag)}
+                      className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-100 ${
+                        isSel ? "bg-[#F4F6F8]/12 text-[#F4F6F8]" : "text-[#D6DCE2] hover:bg-[#F4F6F8]/6"
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Hash className="h-3.5 w-3.5 shrink-0 text-[#A8B0B8]" />
+                        <span className="font-mono text-[13px] font-bold text-[#F4F6F8]">#{h.tag}</span>
+                        <span className="rounded border border-[#A8B0B8]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#A8B0B8]">
+                          {h.category}
+                        </span>
+                      </div>
+                      <span className="truncate text-[12px] text-[#A8B0B8]">{h.description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Dynamic live progress status right above the composer when Annie is working */}
         <AnimatePresence>
           {disabled && statusLabel && (
@@ -171,37 +448,112 @@ export function FloatingComposer({
             disabled={disabled}
             aria-label="Attach file or notice"
             title="Attach notice or file"
-            className="pointer-events-auto grid h-12 w-12 shrink-0 place-items-center rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] text-[#D6DCE2] shadow-xl transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] active:scale-95 disabled:opacity-50"
+            className="pointer-events-auto grid h-12 w-12 shrink-0 place-items-center rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] text-[#D6DCE2] shadow-xl transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#F4F6F8] hover:text-[#F4F6F8] active:scale-95 disabled:opacity-50"
           >
             <Paperclip className="h-[19px] w-[19px]" />
           </button>
 
           <form
             onSubmit={handleSubmit}
-            className="pointer-events-auto flex flex-1 items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2.5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
+            className="pointer-events-auto flex flex-1 flex-wrap items-center gap-1.5 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2.5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
           >
-            {/* Annie pixel cat jumps smoothly into the input bar when chat is active & thinks right here! */}
             {showCat && (
               <motion.div layoutId="annie-mascot-hero" className="shrink-0 pl-1">
-                <AnnieMascot size={34} state={disabled ? "thinking" : "idle"} />
+                <AnnieMascot size={34} state={disabled ? "thinking" : "idle"} moodOverride={mascotMood} />
               </motion.div>
             )}
+
+            {/* Inline locked `/` command pill */}
+            {activeCmd && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F6F8] px-2.5 py-1 font-mono text-[12px] font-extrabold text-[#0D0E11]">
+                /{activeCmd}
+                <button
+                  type="button"
+                  aria-label={`Remove /${activeCmd} command`}
+                  onClick={() => setActiveCmd(null)}
+                  className="rounded-full p-0.5 hover:bg-[#0D0E11]/15"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )}
+
+            {/* Inline locked `#` context pills */}
+            {activeTags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded-full border border-[#A8B0B8]/35 bg-[#0D0E11] px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F4F6F8]"
+              >
+                #{tag}
+                <button
+                  type="button"
+                  aria-label={`Remove #${tag} tag`}
+                  onClick={() => setActiveTags((prev) => prev.filter((t) => t !== tag))}
+                  className="rounded-full p-0.5 text-[#A8B0B8] hover:text-[#F4F6F8]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+
             <input
               ref={inputRef}
               type="text"
+              role="combobox"
+              aria-haspopup="listbox"
+              aria-expanded={Boolean(trigger)}
+              aria-activedescendant={activeOptionId}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
+                setMenuDismissed(false);
                 if (historyIdx !== -1) setHistoryIdx(-1);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Annie to handle something... (↑/↓ for history)"
+              placeholder={
+                activeCmd
+                  ? `Add details for /${activeCmd} or type # to route...`
+                  : "Ask Annie... (/ for commands, # for context)"
+              }
               aria-label="Message Annie"
               disabled={disabled}
-              className={`min-w-0 flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${
-                showCat ? "pl-1" : "pl-2.5"
+              className={`min-w-[140px] flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${
+                showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2.5"
               }`}
             />
+
+            {/* Mobile/quick `/` and `#` triggers */}
+            {!activeCmd && (
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label="Open slash commands"
+                title="Commands (/)"
+                onClick={() => {
+                  setMenuDismissed(false);
+                  setText((cur) => (cur.startsWith("/") ? cur : `/${cur}`));
+                  inputRef.current?.focus();
+                }}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40"
+              >
+                <Slash className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="Add context hashtag"
+              title="Context & routing (#)"
+              onClick={() => {
+                setMenuDismissed(false);
+                setText((cur) => (cur.endsWith("#") ? cur : cur ? `${cur.trimEnd()} #` : "#"));
+                inputRef.current?.focus();
+              }}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40"
+            >
+              <Hash className="h-4 w-4" />
+            </button>
+
             {SpeechRec && (
               <button
                 type="button"
@@ -209,7 +561,7 @@ export function FloatingComposer({
                 disabled={disabled}
                 aria-label={listening ? "Stop voice input" : "Voice input"}
                 title={listening ? "Stop voice input" : "Dictate message"}
-                className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] disabled:opacity-40 ${
+                className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition disabled:opacity-40 ${
                   listening
                     ? "animate-pulse border-red-400/70 bg-red-500/20 text-red-300"
                     : "border-transparent text-[#A8B0B8] hover:border-[#A8B0B8]/25 hover:text-[#F4F6F8]"
@@ -220,9 +572,9 @@ export function FloatingComposer({
             )}
             <button
               type="submit"
-              disabled={disabled || !text.trim()}
+              disabled={!canSend}
               aria-label="Send message"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#F4F6F8] text-[#0D0E11] transition-transform duration-150 hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] active:scale-95 disabled:opacity-40"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#F4F6F8] text-[#0D0E11] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40"
             >
               <ArrowRight className="h-[18px] w-[18px]" />
             </button>
