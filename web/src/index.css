@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 
 @layer base {
   html, body, #root {
@@ -64,6 +65,24 @@
 .annie-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
+}
+
+/* Gemini-inspired dark-mode syntax & KaTeX formula tokens (WCAG AA on #13151A) */
+.tok-kw { color: #8ab4f8; font-weight: 600; }
+.tok-str { color: #81c995; }
+.tok-num { color: #fdd663; }
+.tok-cmt { color: #7d8590; font-style: italic; }
+.tok-fn { color: #a8c7fa; }
+.tok-key { color: #d6dce2; font-weight: 600; }
+
+.annie-math-block .katex-display {
+  margin: 0;
+  padding: 0.25rem 0;
+  color: #f4f6f8;
+}
+.annie-math-inline .katex {
+  font-size: 1.03em;
+  color: #f4f6f8;
 }
 .annie-scroll::-webkit-scrollbar-track {
   background: transparent;
