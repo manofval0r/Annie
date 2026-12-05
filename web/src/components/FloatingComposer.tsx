@@ -254,6 +254,15 @@ export function FloatingComposer({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Never submit while the `/` or `#` search modal is open — lock the highlighted pill instead
+    if (trigger && filteredItems.length > 0) {
+      const picked = filteredItems[selectedIdx] ?? filteredItems[0];
+      if (picked) {
+        if (trigger.mode === "slash") selectSlash((picked as SlashItem).command);
+        else selectHash((picked as HashItem).tag);
+      }
+      return;
+    }
     const clean = composeFinalText();
     if (!clean || disabled) return;
     setText("");
@@ -455,7 +464,7 @@ export function FloatingComposer({
 
           <form
             onSubmit={handleSubmit}
-            className="pointer-events-auto flex flex-1 flex-wrap items-center gap-1.5 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2.5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
+            className="pointer-events-auto flex flex-1 items-center gap-1.5 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2.5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
           >
             {showCat && (
               <motion.div layoutId="annie-mascot-hero" className="shrink-0 pl-1">
@@ -463,66 +472,68 @@ export function FloatingComposer({
               </motion.div>
             )}
 
-            {/* Inline locked `/` command pill */}
-            {activeCmd && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F6F8] px-2.5 py-1 font-mono text-[12px] font-extrabold text-[#0D0E11]">
-                /{activeCmd}
-                <button
-                  type="button"
-                  aria-label={`Remove /${activeCmd} command`}
-                  onClick={() => setActiveCmd(null)}
-                  className="rounded-full p-0.5 hover:bg-[#0D0E11]/15"
+            {/* Pills + Input stay in one flexible container so right-side action buttons NEVER wrap to row 2 */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {activeCmd && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F4F6F8] px-2.5 py-1 font-mono text-[12px] font-extrabold text-[#0D0E11]">
+                  /{activeCmd}
+                  <button
+                    type="button"
+                    aria-label={`Remove /${activeCmd} command`}
+                    onClick={() => setActiveCmd(null)}
+                    className="rounded-full p-0.5 hover:bg-[#0D0E11]/15"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+
+              {activeTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#A8B0B8]/35 bg-[#0D0E11] px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F4F6F8]"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )}
+                  #{tag}
+                  <button
+                    type="button"
+                    aria-label={`Remove #${tag} tag`}
+                    onClick={() => setActiveTags((prev) => prev.filter((t) => t !== tag))}
+                    className="rounded-full p-0.5 text-[#A8B0B8] hover:text-[#F4F6F8]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
 
-            {/* Inline locked `#` context pills */}
-            {activeTags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center gap-1 rounded-full border border-[#A8B0B8]/35 bg-[#0D0E11] px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F4F6F8]"
-              >
-                #{tag}
-                <button
-                  type="button"
-                  aria-label={`Remove #${tag} tag`}
-                  onClick={() => setActiveTags((prev) => prev.filter((t) => t !== tag))}
-                  className="rounded-full p-0.5 text-[#A8B0B8] hover:text-[#F4F6F8]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
+              <input
+                ref={inputRef}
+                type="text"
+                role="combobox"
+                aria-haspopup="listbox"
+                aria-expanded={Boolean(trigger)}
+                aria-activedescendant={activeOptionId}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setMenuDismissed(false);
+                  if (historyIdx !== -1) setHistoryIdx(-1);
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  activeCmd
+                    ? `Details for /${activeCmd} (# to route)...`
+                    : "Ask Annie... (/ commands · # tags)"
+                }
+                aria-label="Message Annie"
+                disabled={disabled}
+                className={`min-w-[110px] flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${
+                  showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2.5"
+                }`}
+              />
+            </div>
 
-            <input
-              ref={inputRef}
-              type="text"
-              role="combobox"
-              aria-haspopup="listbox"
-              aria-expanded={Boolean(trigger)}
-              aria-activedescendant={activeOptionId}
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setMenuDismissed(false);
-                if (historyIdx !== -1) setHistoryIdx(-1);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                activeCmd
-                  ? `Add details for /${activeCmd} or type # to route...`
-                  : "Ask Annie... (/ for commands, # for context)"
-              }
-              aria-label="Message Annie"
-              disabled={disabled}
-              className={`min-w-[140px] flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${
-                showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2.5"
-              }`}
-            />
-
-            {/* Mobile/quick `/` and `#` triggers */}
+            {/* Right-anchored action buttons (never wrap away from right edge) */}
+            <div className="flex shrink-0 items-center gap-1">
             {!activeCmd && (
               <button
                 type="button"
@@ -578,6 +589,7 @@ export function FloatingComposer({
             >
               <ArrowRight className="h-[18px] w-[18px]" />
             </button>
+            </div>
           </form>
         </div>
       </div>
