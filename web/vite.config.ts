@@ -18,6 +18,13 @@ export default defineConfig({
   build: {
     outDir: "../public",
     emptyOutDir: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          motion: ["framer-motion"],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

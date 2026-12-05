@@ -5,6 +5,7 @@ interface AnnieMascotProps {
   className?: string;
   state?: "idle" | "thinking" | "alert";
   interactive?: boolean;
+  moodOverride?: "rest" | "nap" | "purr" | "zoomies";
 }
 
 type IdleMode = "rest" | "groom" | "nap" | "purr";
@@ -158,6 +159,7 @@ export function AnnieMascot({
   className = "",
   state = "idle",
   interactive = true,
+  moodOverride,
 }: AnnieMascotProps) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const purrTimerRef = useRef<number | null>(null);
@@ -175,12 +177,20 @@ export function AnnieMascot({
     };
   }, []);
 
-  // Wake up immediately when Annie starts thinking
+  // Wake up immediately when Annie starts thinking, or apply explicit /cat mood override
   useEffect(() => {
+    if (moodOverride === "nap") {
+      setMode("nap");
+      return;
+    }
+    if (moodOverride === "purr" || moodOverride === "zoomies") {
+      setMode("purr");
+      return;
+    }
     if (state === "thinking" && (mode === "nap" || mode === "groom")) {
       setMode("rest");
     }
-  }, [state, mode]);
+  }, [state, mode, moodOverride]);
 
   // Cursor-tracking pupils
   useEffect(() => {

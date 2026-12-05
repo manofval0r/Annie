@@ -340,6 +340,8 @@ export default function App() {
   const [autopilotSubs, setAutopilotSubs] = useState<AutopilotSubscription[]>([]);
   const [autopilotApprovals, setAutopilotApprovals] = useState<AutopilotApproval[]>([]);
   const [peerProposals, setPeerProposals] = useState<AutopilotPeerProposal[]>([]);
+  const [mascotMood, setMascotMood] = useState<"rest" | "nap" | "purr" | "zoomies">("rest");
+  const [dynamicPeerTags, setDynamicPeerTags] = useState<Array<{ tag: string; description: string }>>([]);
   const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [mcpConfigured, setMcpConfigured] = useState(false);
@@ -451,6 +453,19 @@ export default function App() {
         setAutopilotApprovals(data.pendingApprovals ?? []);
         setPeerProposals(data.peerProposals ?? []);
       }
+      fetch("/api/peers")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { contacts?: Array<{ friendName: string; peerHandle: string }> } | null) => {
+          if (d?.contacts) {
+            setDynamicPeerTags(
+              d.contacts.map((c) => ({
+                tag: c.friendName.toLowerCase().replace(/[^a-z0-9_-]/g, "") || c.peerHandle,
+                description: `Target ${c.friendName}'s Annie (${c.peerHandle})`,
+              }))
+            );
+          }
+        })
+        .catch(() => {});
     } catch {
       // ignore offline
     }
@@ -664,6 +679,27 @@ export default function App() {
 
   const handleSend = async (text: string) => {
     if (busy) return;
+    const trimmedCmd = text.trim().toLowerCase();
+    // Instant client-side UI & mascot slash commands
+    if (trimmedCmd === "/clean") {
+      setHistoryRevealed(false);
+      setTab("chat");
+      return;
+    }
+    if (trimmedCmd === "/stop") {
+      void handleKill();
+      return;
+    }
+    if (trimmedCmd.startsWith("/cat")) {
+      const sub = trimmedCmd.replace(/^\/cat\s*/, "").trim();
+      if (sub === "nap") setMascotMood("nap");
+      else if (sub === "zoomies" || sub === "purr") {
+        setMascotMood("zoomies");
+        window.setTimeout(() => setMascotMood("rest"), 3200);
+      } else if (!sub) {
+        setMascotMood((cur) => (cur === "nap" ? "rest" : "nap"));
+      }
+    }
     setHistoryRevealed(true);
     pushMsg({ role: "user", text, channel: "web" });
     setBusy(true);
@@ -1629,7 +1665,7 @@ export default function App() {
                       </button>
                     )}
                     <motion.div layoutId="annie-mascot-hero" className="mb-4">
-                      <AnnieMascot size={84} state={busy ? "thinking" : "idle"} />
+                      <AnnieMascot size={84} state={busy ? "thinking" : "idle"} moodOverride={mascotMood} />
                     </motion.div>
                     <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
                       What should I handle?
@@ -2515,8 +2551,10 @@ export default function App() {
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}
               showCat={historyRevealed && messages.length > 0}
+              mascotMood={mascotMood}
               statusLabel={workingStatus}
               inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
+              dynamicHashTags={dynamicPeerTags}
             />
           </>
         )}

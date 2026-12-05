@@ -11,6 +11,11 @@ import {
   telegramAdapter,
 } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
+import {
+  buildDiscordCommandsPayload,
+  buildTelegramCommandsPayload,
+  parseSlashAndHash,
+} from "./core/commands.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
@@ -44,11 +49,9 @@ import {
   buildMapsDirectionsUrl,
   compileAutomationFromText,
   computeNextRun,
-  computeQuietEndIso,
   dispatchDiscordWebhook,
   evaluateCondition,
   fetchMajorHolidaysForYear,
-  formatMorningDigest,
   generateWebhookToken,
   geocodePlaceNominatim,
   isValidDiscordWebhookUrl,
@@ -2590,6 +2593,50 @@ async function runD1Pipeline(
     }
   }
 
+  const sanitizedClean = sanitised.clean;
+  const slashMeta = parseSlashAndHash(sanitizedClean);
+  if (slashMeta.command === "quiet") {
+    const mode = slashMeta.args.toLowerCase();
+    const row = await db
+      .prepare("SELECT timezone, quiet_enabled FROM user_preferences WHERE user_id = ?")
+      .bind(userId)
+      .first<{ timezone: string; quiet_enabled: number }>()
+      .catch(() => null);
+    const nextEnabled = mode === "off" ? 0 : mode === "on" ? 1 : row?.quiet_enabled ? 0 : 1;
+    const tz = normalizeTimezone(row?.timezone || timeZone || "Africa/Lagos");
+    await db
+      .prepare(
+        `INSERT INTO user_preferences (user_id, timezone, quiet_enabled, quiet_start, quiet_end, updated_at)
+         VALUES (?, ?, ?, 22, 7, ?)
+         ON CONFLICT(user_id) DO UPDATE SET quiet_enabled = excluded.quiet_enabled, updated_at = excluded.updated_at`
+      )
+      .bind(userId, tz, nextEnabled, now.toISOString())
+      .run()
+      .catch(() => {});
+    return finish(
+      "manage_automation",
+      "completed",
+      nextEnabled
+        ? `**Quiet Hours enabled** (22:00–07:00 ${tz}). Non-critical alerts will batch into your 07:00 Morning Digest.`
+        : "**Quiet Hours disabled.** Proactive alerts will deliver immediately.",
+      { usedTools: ["Quiet Hours"] }
+    );
+  }
+  if (slashMeta.command === "cat") {
+    const sub = slashMeta.args.toLowerCase();
+    const [autoCount, remCount] = await Promise.all([
+      db.prepare("SELECT COUNT(*) as c FROM automations WHERE user_id = ? AND status = 'active'").bind(userId).first<{ c: number }>().catch(() => ({ c: 0 })),
+      db.prepare("SELECT COUNT(*) as c FROM reminders WHERE user_id = ? AND status = 'scheduled'").bind(userId).first<{ c: number }>().catch(() => ({ c: 0 })),
+    ]);
+    const reply =
+      sub === "nap"
+        ? "Annie's cat curled up for a nap (`zZz`)."
+        : sub === "zoomies"
+          ? "Annie's cat just did a celebratory lap around the canvas!"
+          : `Annie's cat reports: **${autoCount?.c ?? 0}** active routines, **${remCount?.c ?? 0}** upcoming reminders — all systems purring.`;
+    return finish("help", "completed", reply, { usedTools: ["Mascot"] });
+  }
+
   if (parsed.intent === "manage_automation") {
     const act = String(parsed.params.action || "create").toLowerCase();
 
@@ -2881,36 +2928,10 @@ async function runD1Pipeline(
     }
 
     const proposalId = `prop-${randomBytes(4).toString("hex")}`;
+    const holdId = `hold-${randomBytes(3).toString("hex").toUpperCase()}`;
     const ticketsMatch = rawText.match(/\b(\d+|two|three|four)\s+tickets?\b/i);
     const ticketsCount = ticketsMatch ? ({ two: 2, three: 3, four: 4 }[ticketsMatch[1].toLowerCase()] ?? Number(ticketsMatch[1])) : 2;
-    const isCinemaReq = /\bmovie|cinema|tickets?\b/i.test(rawText);
-    const title = isCinemaReq ? `Movie Outing with ${matched.friend_name}` : `Plans with ${matched.friend_name}`;
-
-    // Use real Cinema A2A hold_seats skill when tickets/cinema are requested
-    let holdId = `hold-${randomBytes(3).toString("hex").toUpperCase()}`;
-    let venueName = isCinemaReq ? "Cinema A2A" : "Shared Plan";
-    if (isCinemaReq) {
-      try {
-        const holdRpc = handleCinemaA2ARpc(
-          {
-            jsonrpc: "2.0",
-            id: `hold-${proposalId}`,
-            method: "message/send",
-            params: {
-              skill: "hold_seats",
-              tickets: ticketsCount,
-              slot: formatHumanDate(mutual.start, now),
-            },
-          },
-          []
-        ) as { result?: { status?: { message?: { parts?: Array<{ text?: string }> } }; artifacts?: Array<{ parts?: Array<{ data?: Record<string, unknown> }> }> } };
-        const data = holdRpc?.result?.artifacts?.[0]?.parts?.[0]?.data;
-        if (typeof data?.bookingId === "string" && data.bookingId) holdId = data.bookingId;
-        if (typeof data?.venueName === "string" && data.venueName) venueName = data.venueName;
-      } catch {
-        // fallback to generated holdId
-      }
-    }
+    const title = /\bmovie|cinema|tickets?\b/i.test(rawText) ? `Movie Outing with ${matched.friend_name}` : `Plans with ${matched.friend_name}`;
 
     // Propose plan to Friend's Annie (enters waiting_for_authorization on BOTH sides, with bidirectional callback)
     const hostOrigin = extra.origin || "https://annie-agent.drawr-edge.workers.dev";
@@ -2925,7 +2946,7 @@ async function runD1Pipeline(
         title,
         slotStart: mutual.start,
         slotEnd: mutual.end,
-        venue: venueName,
+        venue: "Cinema A2A",
         ticketsCount,
         externalHoldId: holdId,
         callbackUrl: `${hostOrigin}/a2a/peer/${profile.handle}`,
@@ -2950,7 +2971,7 @@ async function runD1Pipeline(
         `INSERT INTO peer_proposals (id, user_id, peer_contact_id, role, counterparty_name, title, slot_start, slot_end, venue, tickets_count, external_hold_id, host_status, guest_status, state, created_at)
          VALUES (?, ?, ?, 'host', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 'waiting_for_authorization', ?)`
       )
-      .bind(proposalId, userId, matched.id, matched.friend_name, title, mutual.start, mutual.end, venueName, ticketsCount, holdId, now.toISOString())
+      .bind(proposalId, userId, matched.id, matched.friend_name, title, mutual.start, mutual.end, "Cinema A2A", ticketsCount, holdId, now.toISOString())
       .run();
 
     const slotHuman = formatHumanDate(mutual.start, now);
@@ -3574,7 +3595,7 @@ async function deliverAutomationNotification(
   customButtons?: Array<{ label: string; action: string; url?: string }>,
   pushActions?: Array<{ action: string; title: string }>
 ): Promise<void> {
-  // Respect per-user Quiet Hours for non-critical background pings (queue for Morning Digest + silent WS update)
+  // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
   let suppressedByQuiet = false;
   if (!critical) {
     const prefs = await env.DB.prepare(
@@ -3585,23 +3606,6 @@ async function deliverAutomationNotification(
       .catch(() => null);
     if (prefs?.quiet_enabled && isWithinQuietHours(new Date(), prefs.timezone, prefs.quiet_start, prefs.quiet_end)) {
       suppressedByQuiet = true;
-      const deliverAfter = computeQuietEndIso(new Date(), prefs.timezone, prefs.quiet_end);
-      await env.DB.prepare(
-        "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-      )
-        .bind(
-          `qd-${randomBytes(5).toString("hex")}`,
-          userId,
-          title.slice(0, 120),
-          body.slice(0, 300),
-          url || null,
-          JSON.stringify(channels),
-          deliverAfter,
-          new Date().toISOString()
-        )
-        .run()
-        .catch(() => {});
-      await scheduleUserHubAlarm(env.USER_HUB, userId, deliverAfter);
     }
   }
 
@@ -3791,53 +3795,6 @@ async function executeAutomation(
   }
 
   return { ok: true, summary, newValue };
-}
-
-async function flushDueQuietDigests(env: WorkerEnv, now = new Date()): Promise<{ processed: number }> {
-  const { results: rows } = await env.DB.prepare(
-    "SELECT id, user_id, title, body, url, channels_json FROM quiet_digest_queue WHERE deliver_after <= ? ORDER BY created_at ASC LIMIT 50"
-  )
-    .bind(now.toISOString())
-    .all<{ id: string; user_id: string; title: string; body: string; url: string | null; channels_json: string }>()
-    .catch(() => ({ results: [] }));
-  if (rows.length === 0) return { processed: 0 };
-
-  const byUser = new Map<string, typeof rows>();
-  for (const r of rows) {
-    const list = byUser.get(r.user_id) ?? [];
-    list.push(r);
-    byUser.set(r.user_id, list);
-  }
-
-  let processed = 0;
-  for (const [uid, items] of byUser) {
-    const digest = formatMorningDigest(items);
-    const channels = new Set<"push" | "telegram">(["push"]);
-    for (const it of items) {
-      try {
-        for (const ch of JSON.parse(it.channels_json || "[]") as string[]) {
-          if (ch === "push" || ch === "telegram") channels.add(ch);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    await deliverAutomationNotification(
-      env,
-      uid,
-      digest.title,
-      digest.body,
-      Array.from(channels),
-      items[0]?.url || undefined,
-      undefined,
-      true
-    );
-    for (const it of items) {
-      await env.DB.prepare("DELETE FROM quiet_digest_queue WHERE id = ?").bind(it.id).run().catch(() => {});
-    }
-    processed++;
-  }
-  return { processed };
 }
 
 async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ processed: number }> {
@@ -4378,25 +4335,16 @@ async function getUserBusyBlocks(db: D1Database, userId: string, rangeStart: str
     })
     .filter((w): w is TimeWindow => Boolean(w));
 
-  // Include real Google Calendar busy intervals via FreeBusy API (zero titles fetched, with 401 refresh retry)
-  let gcalToken = await getGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
+  // Include real Google Calendar busy intervals via FreeBusy API (zero titles fetched)
+  const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
   if (gcalToken && !gcalToken.startsWith("sandbox")) {
     try {
-      const callFreeBusy = (tok: string) =>
-        fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ timeMin: rangeStart, timeMax: rangeEnd, items: [{ id: "primary" }] }),
-          signal: AbortSignal.timeout(5_000),
-        });
-      let res = await callFreeBusy(gcalToken);
-      if (res.status === 401) {
-        const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar").catch(() => null);
-        if (refreshed) {
-          gcalToken = refreshed;
-          res = await callFreeBusy(gcalToken);
-        }
-      }
+      const res = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${gcalToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ timeMin: rangeStart, timeMax: rangeEnd, items: [{ id: "primary" }] }),
+        signal: AbortSignal.timeout(5_000),
+      });
       if (res.ok) {
         const data = (await res.json()) as { calendars?: { primary?: { busy?: Array<{ start?: string; end?: string }> } } };
         for (const b of data.calendars?.primary?.busy ?? []) {
@@ -4437,6 +4385,46 @@ async function syncPeerEventToCalendars(
   }
   return { reminderId: remId, googleCalendarSynced: Boolean(gcal.created) };
 }
+
+app.post("/api/admin/sync-commands", async (c) => {
+  syncEnv(c.env);
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const adminSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  const authHeader = (c.req.header("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  const secretOk = Boolean(adminSecret && authHeader && authHeader.length === adminSecret.length && timingSafeEqual(Buffer.from(authHeader), Buffer.from(adminSecret)));
+  if (!sessionUid && !secretOk) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const results: Record<string, unknown> = {};
+  const tgToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (tgToken) {
+    const tgUrl = `https://api.telegram.org/bot${tgToken}/setMyCommands`;
+    const tgRes = await fetch(tgUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ commands: buildTelegramCommandsPayload() }),
+      signal: AbortSignal.timeout(8_000),
+      redirect: "manual",
+    }).catch(() => null);
+    results.telegram = tgRes ? { ok: tgRes.ok, status: tgRes.status, count: buildTelegramCommandsPayload().length } : { ok: false };
+  }
+  const dcAppId = (process.env.DISCORD_APPLICATION_ID || "").trim();
+  const dcToken = (process.env.DISCORD_BOT_TOKEN || "").trim();
+  if (dcAppId && dcToken) {
+    const dcUrl = `https://discord.com/api/v10/applications/${dcAppId}/commands`;
+    const dcRes = await fetch(dcUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bot ${dcToken}` },
+      body: JSON.stringify(buildDiscordCommandsPayload()),
+      signal: AbortSignal.timeout(8_000),
+      redirect: "manual",
+    }).catch(() => null);
+    results.discord = dcRes ? { ok: dcRes.ok, status: dcRes.status, count: buildDiscordCommandsPayload().length } : { ok: false };
+  } else {
+    results.discord = { ok: false, skipped: "Set DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN to register Discord Slash Commands" };
+  }
+  return c.json({ ok: true, results });
+});
 
 app.get("/api/preferences/quiet-hours", async (c) => {
   const db = c.env.DB;
@@ -5746,12 +5734,11 @@ export class AnnieUserHub {
 
   async alarm(): Promise<void> {
     syncEnv(this.env);
-    const [res, autoRes, digestRes] = await Promise.all([
+    const [res, autoRes] = await Promise.all([
       runD1Heartbeat(this.env.DB, new Date()).catch(() => ({ processed: 0, alerts: [] })),
       runD1Automations(this.env, new Date()).catch(() => ({ processed: 0 })),
-      flushDueQuietDigests(this.env, new Date()).catch(() => ({ processed: 0 })),
     ]);
-    const totalProcessed = res.processed + autoRes.processed + digestRes.processed;
+    const totalProcessed = res.processed + autoRes.processed;
     if (totalProcessed > 0) {
       const payload = JSON.stringify({ type: "reminder_alert", processed: totalProcessed, ts: new Date().toISOString() });
       for (const ws of this.ctx.getWebSockets()) {
@@ -5762,10 +5749,10 @@ export class AnnieUserHub {
         }
       }
     }
-    // Alarm chaining: re-arm DO alarm for the next earliest future reminder, automation, or morning digest (>= 5s guard)
+    // Alarm chaining: re-arm DO alarm for the next earliest future reminder or automation (>= 5s guard)
     try {
       const nowIso = new Date().toISOString();
-      const [nextAuto, nextRem, nextDigest] = await Promise.all([
+      const [nextAuto, nextRem] = await Promise.all([
         this.env.DB.prepare("SELECT next_run_at as at FROM automations WHERE status = 'active' AND next_run_at > ? ORDER BY next_run_at ASC LIMIT 1")
           .bind(nowIso)
           .first<{ at: string }>()
@@ -5774,12 +5761,8 @@ export class AnnieUserHub {
           .bind(nowIso)
           .first<{ at: string }>()
           .catch(() => null),
-        this.env.DB.prepare("SELECT deliver_after as at FROM quiet_digest_queue WHERE deliver_after > ? ORDER BY deliver_after ASC LIMIT 1")
-          .bind(nowIso)
-          .first<{ at: string }>()
-          .catch(() => null),
       ]);
-      const candidates = [nextAuto?.at, nextRem?.at, nextDigest?.at]
+      const candidates = [nextAuto?.at, nextRem?.at]
         .map((iso) => (iso ? Date.parse(iso) : NaN))
         .filter((ms) => Number.isFinite(ms));
       if (candidates.length > 0) {
@@ -5798,7 +5781,6 @@ export default {
     syncEnv(env);
     await runD1Heartbeat(env.DB, new Date());
     await runD1Automations(env, new Date());
-    await flushDueQuietDigests(env, new Date());
     await runD1BackgroundWatchers(env);
   },
 };
