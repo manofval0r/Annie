@@ -371,8 +371,8 @@ export default function AutopilotView({
   };
 
   const handleShareInvite = async () => {
-    if (!peerProfile) return;
-    const url = peerProfile.inviteUrl || `${window.location.origin}/?pair_h=${encodeURIComponent(peerProfile.handle)}&pair_e=${encodeURIComponent(peerProfile.endpoint)}&pair_s=${encodeURIComponent(peerProfile.secret)}`;
+    const url = peerProfile?.inviteUrl;
+    if (!url) return;
     if (navigator.share) {
       try {
         await navigator.share({ title: "Pair with my Annie", text: "Tap to connect our Annies for dual-consent scheduling:", url });
@@ -494,7 +494,7 @@ export default function AutopilotView({
             type="button"
             onClick={() => void toggleQuietHours()}
             aria-pressed={quietEnabled}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-bold transition ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-bold transition active:scale-[0.98] ${
               quietEnabled
                 ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]"
                 : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]/50"
@@ -505,12 +505,17 @@ export default function AutopilotView({
           </button>
           <button
             type="button"
+            aria-expanded={peerDrawerOpen}
             onClick={() => {
               const next = !peerDrawerOpen;
               setPeerDrawerOpen(next);
               if (next) void loadPeers();
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/50"
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[12.5px] font-bold transition active:scale-[0.98] ${
+              peerDrawerOpen
+                ? "border-[#F4F6F8]/60 bg-[#1A1C20] text-[#F4F6F8]"
+                : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]/50"
+            }`}
           >
             <Users className="h-3.5 w-3.5" />
             Pair Friend&apos;s Annie
@@ -518,15 +523,15 @@ export default function AutopilotView({
           <button
             type="button"
             onClick={onOpenMonthlyPlanner}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/50"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
           >
             <CalendarPlus className="h-3.5 w-3.5" />
-            Monthly Planner
+            Planner
           </button>
           <button
             type="button"
             onClick={onTick}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 py-2 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/50"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
           >
             <Zap className="h-3.5 w-3.5" />
             Run Check
@@ -534,10 +539,10 @@ export default function AutopilotView({
           {calendarFeedPath && (
             <a
               href={calendarFeedPath}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/18 bg-[#0D0E11] px-3 py-2 text-[12.5px] font-semibold text-[#D6DCE2] transition hover:border-[#D6DCE2]/45 hover:text-[#F4F6F8] active:scale-[0.98]"
             >
               <Download className="h-3.5 w-3.5" />
-              .ics Feed
+              .ics
             </a>
           )}
         </div>
@@ -572,7 +577,7 @@ export default function AutopilotView({
       {/* Natural-Language Quick-Add Bar */}
       {peerDrawerOpen && (
         <SpotlightCard className="mb-5 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">Personal-to-Personal A2A v1.0</div>
               <h2 className="text-[15px] font-bold text-[#F4F6F8]">Pair a Friend&apos;s Annie</h2>
@@ -612,7 +617,7 @@ export default function AutopilotView({
             </div>
 
             {peerProfile?.inviteUrl && (
-              <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-sm" aria-label="Scannable Annie Peer Invite QR Code">
+              <div className="mx-auto shrink-0 rounded-xl bg-white p-2.5 shadow-sm sm:mx-0" aria-label="Scannable Annie Peer Invite QR Code">
                 <QRCodeSVG value={peerProfile.inviteUrl} size={136} level="M" />
               </div>
             )}
@@ -670,43 +675,47 @@ export default function AutopilotView({
             <input
               type="text"
               required
+              aria-label="Friend name"
               value={friendName}
               onChange={(e) => setFriendName(e.target.value)}
               placeholder="Friend name (e.g. Tunde)"
-              className="min-h-[40px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none focus:border-[#F4F6F8]/50"
+              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
             />
             <input
               type="text"
               required
+              aria-label="Friend peer handle"
               value={peerHandle}
               onChange={(e) => setPeerHandle(e.target.value)}
               placeholder="Friend's peer handle"
-              className="min-h-[40px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none focus:border-[#F4F6F8]/50"
+              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
             />
             <input
               type="url"
               required
+              aria-label="Friend peer endpoint URL"
               value={peerEndpoint}
               onChange={(e) => setPeerEndpoint(e.target.value)}
               placeholder="https://.../a2a/peer/<handle>"
-              className="min-h-[40px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none focus:border-[#F4F6F8]/50"
+              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
             />
             <input
               type="password"
               required
+              aria-label="Friend shared secret"
               value={sharedSecret}
               onChange={(e) => setSharedSecret(e.target.value)}
               placeholder="Friend's shared secret"
-              className="min-h-[40px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none focus:border-[#F4F6F8]/50"
+              className="min-h-[44px] rounded-lg border border-[#A8B0B8]/20 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 transition focus:border-[#F4F6F8]/50"
             />
             <div className="flex items-center gap-3 sm:col-span-2">
               <button
                 type="submit"
-                className="min-h-[38px] rounded-lg bg-[#F4F6F8] px-4 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2]"
+                className="min-h-[44px] rounded-lg bg-[#F4F6F8] px-4 py-1.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] active:scale-[0.98]"
               >
                 Pair Friend
               </button>
-              {peerMsg && <span className="text-[12px] text-[#D6DCE2]">{peerMsg}</span>}
+              {peerMsg && <span className="text-[12px] text-[#D6DCE2]" role="status">{peerMsg}</span>}
             </div>
           </form>
         </SpotlightCard>
@@ -717,7 +726,7 @@ export default function AutopilotView({
           type="text"
           value={quickDraft}
           onChange={(e) => setQuickDraft(e.target.value)}
-          placeholder='Automate anything: "Every 3 days go to NUTM, Lagos + launch Maps + 5m heads-up on Telegram"'
+          placeholder='Automate anything (e.g. "Every 3 days go to NUTM + Maps + 5m heads-up")'
           aria-label="Create a new automation in plain English"
           className="min-h-[44px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#14161A] px-4 py-2.5 text-[13.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/70 outline-none transition focus:border-[#F4F6F8]/60"
         />
@@ -752,6 +761,15 @@ export default function AutopilotView({
           );
         })}
       </div>
+
+      {/* Empty Filter State (prevents blank screen when switching to an empty category) */}
+      {(totalSystems > 0 || automations.length > 0) &&
+        filter !== "all" &&
+        (tabs.find((t) => t.key === filter)?.count ?? 0) === 0 && (
+          <div className="rounded-2xl border border-[#A8B0B8]/16 bg-[#14161A] px-5 py-6 text-center text-[13px] text-[#A8B0B8]">
+            No items in <strong className="text-[#F4F6F8]">{tabs.find((t) => t.key === filter)?.label}</strong> yet.
+          </div>
+        )}
 
       {/* Empty State */}
       {totalSystems === 0 && automations.length === 0 && (

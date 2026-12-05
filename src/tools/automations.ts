@@ -864,6 +864,38 @@ export function isWithinQuietHours(
 }
 
 /**
+ * Computes the next ISO timestamp when the user's Quiet Hours end (local `quietEndHour`:00)
+ * using croner in the user's IANA timezone.
+ */
+export function computeQuietEndIso(now: Date, timezone: string, quietEndHour: number): string {
+  const tz = normalizeTimezone(timezone);
+  const h = ((Math.floor(quietEndHour) % 24) + 24) % 24;
+  try {
+    const job = new Cron(`0 ${h} * * *`, { timezone: tz });
+    const next = job.nextRun(now);
+    if (next) return next.toISOString();
+  } catch {
+    // fallback below
+  }
+  return new Date(now.getTime() + 8 * 3600_000).toISOString();
+}
+
+/**
+ * Formats a batch of held overnight alerts into one concise Morning Digest message.
+ */
+export function formatMorningDigest(items: Array<{ title: string; body: string }>): { title: string; body: string } {
+  if (items.length === 1) {
+    return { title: `Morning Digest: ${items[0].title}`, body: items[0].body.slice(0, 260) };
+  }
+  const lines = items.slice(0, 6).map((it) => `• ${it.title}: ${it.body.slice(0, 80)}`);
+  const extra = items.length > 6 ? `\n+${items.length - 6} more in Autopilot.` : "";
+  return {
+    title: `Morning Digest (${items.length} overnight updates)`,
+    body: `${lines.join("\n")}${extra}`,
+  };
+}
+
+/**
  * Applies a natural-language edit-in-place patch to an existing AutomationSpec
  * (e.g. "make the heads-up 15 minutes", "change it to every 2 days", "move to 7am").
  */
