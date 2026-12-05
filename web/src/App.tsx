@@ -76,14 +76,14 @@ function classifyChatGroup(prompt: string, reply?: ChatMessage): Exclude<ChatGro
   const tools = (reply?.usedTools ?? []).join(" ").toLowerCase();
   const card = reply?.uiCard?.type;
   const p = prompt.toLowerCase();
+  if (card === "briefing" || /\b(brief\s+me|daily\s+brief|weather|holiday)\b/.test(p) || (tools.includes("weather") && tools.includes("holiday"))) {
+    return "Briefs";
+  }
   if (card === "calendar" || reply?.reminderId || tools.includes("calendar") || /\b(calendar|remind|schedule|event)\b/.test(p)) {
     return "Calendar";
   }
   if (card === "emails" || tools.includes("gmail") || /\b(gmail|email|inbox|mail)\b/.test(p)) {
     return "Gmail";
-  }
-  if (card === "briefing" || tools.includes("weather") || /\b(brief|weather|holiday)\b/.test(p)) {
-    return "Briefs";
   }
   if (card === "news_prefs" || tools.includes("news") || tools.includes("rss") || /\b(news|headline|rss|feed)\b/.test(p)) {
     return "News";
@@ -1942,12 +1942,13 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-3xl px-4 pb-28 pt-8"
+                className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-8 sm:px-6 lg:px-10"
               >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[#A8B0B8]/12 pb-5">
                   <div>
-                    <h1 className="text-2xl font-extrabold tracking-tight">Integrations</h1>
-                    <p className="mt-1 text-[14.5px] text-[#A8B0B8]">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8B0B8]">Connected Ecosystem</p>
+                    <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">Integrations</h1>
+                    <p className="mt-1 text-[14px] text-[#A8B0B8]">
                       Connect once on the web. Every linked channel shares one AES-256-GCM vault.
                     </p>
                   </div>
@@ -1982,9 +1983,9 @@ export default function App() {
                 </div>
 
                 {/* Welcome to the Integration Family Spotlight Carousel */}
-                <SpotlightCard className="mb-6 p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="max-w-xl">
+                <SpotlightCard className="mb-6 p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="max-w-3xl">
                       <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
                         {INTEGRATION_SPOTLIGHTS[spotlightIdx].eyebrow}
                       </div>
@@ -2044,7 +2045,7 @@ export default function App() {
                     No connected accounts yet. Click Connect Google above to link Gmail, Calendar, and Search Console.
                   </SpotlightCard>
                 ) : (
-                  <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {filteredIntegrations.map((item) => {
                       const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
                       const isLinked = connectedKeys.has(key);
