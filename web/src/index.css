@@ -6,6 +6,13 @@
     font-family: "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
   }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(244, 246, 248, 0.72);
+    outline-offset: 2px;
+  }
 }
 
 .spotlight-card {
