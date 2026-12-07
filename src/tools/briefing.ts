@@ -12,7 +12,8 @@ export async function buildDailyBriefing(
   db: DatabaseSync,
   userId: string,
   now = new Date(),
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  countryCode = "PT"
 ): Promise<string> {
   const nowIso = now.toISOString();
   const horizonIso = new Date(now.getTime() + 48 * 3600_000).toISOString();
@@ -34,7 +35,7 @@ export async function buildDailyBriefing(
 
   const [weather, holidays] = await Promise.all([
     fetchOpenMeteoWeather(lat, lon, signal),
-    fetchUpcomingHolidays("PT", now, signal),
+    fetchUpcomingHolidays(countryCode, now, signal),
   ]);
 
   const memories = recallMemories(db, userId, "", 3);

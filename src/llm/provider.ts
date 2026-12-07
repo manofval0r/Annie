@@ -97,13 +97,21 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 2. Single-use approval: YES apr-xxxx
+  // 2. Single-use approval / decline: YES apr-xxxx | NO apr-xxxx
   const approveMatch = text.match(/^\s*YES\s+([a-zA-Z0-9_-]+)\s*$/i);
   if (approveMatch) {
     return {
       intent: "approve_action",
       confidence: 1,
       params: { approvalId: approveMatch[1] },
+    };
+  }
+  const declineMatch = text.match(/^\s*NO\s+([a-zA-Z0-9_-]+)\s*$/i);
+  if (declineMatch) {
+    return {
+      intent: "decline_action",
+      confidence: 1,
+      params: { approvalId: declineMatch[1] },
     };
   }
 

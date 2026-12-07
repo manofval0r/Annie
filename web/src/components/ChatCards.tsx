@@ -683,7 +683,10 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => setApprovalChoice("declined")}
+                    onClick={() => {
+                      setApprovalChoice("declined");
+                      onSendPrompt(`NO ${card.approvalId}`);
+                    }}
                     className="inline-flex min-h-[38px] items-center rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
                   >
                     Decline

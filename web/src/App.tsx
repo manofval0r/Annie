@@ -376,6 +376,9 @@ export default function App() {
   >([]);
   const [busyWatcherId, setBusyWatcherId] = useState<string | null>(null);
   const [uiNotice, setUiNotice] = useState<{ text: string; tone: "error" | "info" } | null>(null);
+  const [homeAddress, setHomeAddress] = useState("");
+  const [savedHomeLabel, setSavedHomeLabel] = useState<string | null>(null);
+  const [savingHome, setSavingHome] = useState(false);
 
   const showNotice = (text: string, tone: "error" | "info" = "info") => {
     setUiNotice({ text, tone });
@@ -508,6 +511,47 @@ export default function App() {
     }
   };
 
+  const refreshPlaces = async () => {
+    try {
+      const res = await fetch("/api/places");
+      if (res.ok) {
+        const data = (await res.json()) as { places?: Array<{ label: string; address: string }> };
+        const home = data.places?.find((p) => p.label === "home");
+        if (home?.address) {
+          setHomeAddress(home.address);
+          setSavedHomeLabel(home.address);
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
+  const handleSaveHomePlace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const addr = homeAddress.trim();
+    if (!addr || savingHome) return;
+    setSavingHome(true);
+    try {
+      const res = await fetch("/api/places", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "home", address: addr }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { place?: { address: string }; error?: string };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.place?.address) {
+        setHomeAddress(data.place.address);
+        setSavedHomeLabel(data.place.address);
+      }
+      showNotice(`Home location saved: ${data.place?.address || addr}`, "info");
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Could not save location", "error");
+    } finally {
+      setSavingHome(false);
+    }
+  };
+
   const refreshEvents = async () => {
     try {
       const res = await fetch("/api/events");
@@ -530,7 +574,7 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       await refreshMe();
-      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshEvents()]);
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshEvents()]);
     })();
 
     const params = new URLSearchParams(window.location.search);
@@ -2011,6 +2055,38 @@ export default function App() {
                     </div>
                   </div>
                 </SpotlightCard>
+
+                {/* Home Location Setting for Briefings, Weather & Nearby Search */}
+                <form
+                  onSubmit={(e) => void handleSaveHomePlace(e)}
+                  className="mb-6 flex flex-col gap-2.5 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                      Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
+                    </div>
+                    <p className="text-[12px] text-[#A8B0B8]">
+                      Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
+                    </p>
+                  </div>
+                  <div className="flex flex-1 gap-2 sm:max-w-md">
+                    <input
+                      type="text"
+                      value={homeAddress}
+                      onChange={(e) => setHomeAddress(e.target.value)}
+                      placeholder="City or address (e.g. Ikeja, Lagos)"
+                      aria-label="Home city or address"
+                      className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingHome || !homeAddress.trim()}
+                      className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                    >
+                      {savingHome ? "Saving..." : "Save Home"}
+                    </button>
+                  </div>
+                </form>
 
                 {/* Filter Tabs + Linked Counter */}
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#A8B0B8]/15 pb-3">
