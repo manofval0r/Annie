@@ -379,6 +379,10 @@ export default function App() {
   const [homeAddress, setHomeAddress] = useState("");
   const [savedHomeLabel, setSavedHomeLabel] = useState<string | null>(null);
   const [savingHome, setSavingHome] = useState(false);
+  const [credProvider, setCredProvider] = useState<"github" | "treg" | "discord_webhook">("github");
+  const [credToken, setCredToken] = useState("");
+  const [savingCred, setSavingCred] = useState(false);
+  const [discordConfigured, setDiscordConfigured] = useState(false);
 
   const showNotice = (text: string, tone: "error" | "info" = "info") => {
     setUiNotice({ text, tone });
@@ -502,9 +506,10 @@ export default function App() {
     try {
       const res = await fetch("/api/connections");
       if (res.ok) {
-        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean };
+        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean; discordConfigured?: boolean };
         setConnections(data.connections ?? []);
         setMcpConfigured(Boolean(data.mcpConfigured));
+        setDiscordConfigured(Boolean(data.discordConfigured));
       }
     } catch {
       // ignore offline
@@ -549,6 +554,29 @@ export default function App() {
       showNotice(err instanceof Error ? err.message : "Could not save location", "error");
     } finally {
       setSavingHome(false);
+    }
+  };
+
+  const handleSaveCredential = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = credToken.trim();
+    if (!token || savingCred) return;
+    setSavingCred(true);
+    try {
+      const res = await fetch("/api/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: credProvider, token }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setCredToken("");
+      await refreshConnections();
+      showNotice(`Saved ${credProvider.replace("_", " ")} securely`, "info");
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Could not save credential", "error");
+    } finally {
+      setSavingCred(false);
     }
   };
 
@@ -2056,37 +2084,87 @@ export default function App() {
                   </div>
                 </SpotlightCard>
 
-                {/* Home Location Setting for Briefings, Weather & Nearby Search */}
-                <form
-                  onSubmit={(e) => void handleSaveHomePlace(e)}
-                  className="mb-6 flex flex-col gap-2.5 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4 sm:flex-row sm:items-center"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                      Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
+                {/* Quick Setup Strip: Home Location + Developer & Channel Keys */}
+                <div className="mb-6 grid gap-4 lg:grid-cols-2">
+                  <form
+                    onSubmit={(e) => void handleSaveHomePlace(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                  >
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
+                      </p>
                     </div>
-                    <p className="text-[12px] text-[#A8B0B8]">
-                      Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
-                    </p>
-                  </div>
-                  <div className="flex flex-1 gap-2 sm:max-w-md">
-                    <input
-                      type="text"
-                      value={homeAddress}
-                      onChange={(e) => setHomeAddress(e.target.value)}
-                      placeholder="City or address (e.g. Ikeja, Lagos)"
-                      aria-label="Home city or address"
-                      className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
-                    />
-                    <button
-                      type="submit"
-                      disabled={savingHome || !homeAddress.trim()}
-                      className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
-                    >
-                      {savingHome ? "Saving..." : "Save Home"}
-                    </button>
-                  </div>
-                </form>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={homeAddress}
+                        onChange={(e) => setHomeAddress(e.target.value)}
+                        placeholder="City or address (e.g. Ikeja, Lagos)"
+                        aria-label="Home city or address"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingHome || !homeAddress.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                      >
+                        {savingHome ? "Saving..." : "Save Home"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={(e) => void handleSaveCredential(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                          Vault Keys &amp; Webhooks
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                          Encrypted in D1 (`AES-256-GCM`) for GitHub, Treg, or Discord alerts.
+                        </p>
+                      </div>
+                      {discordConfigured && (
+                        <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[10.5px] font-bold text-[#F4F6F8]">
+                          Discord Ready
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        aria-label="Credential provider"
+                        value={credProvider}
+                        onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
+                        className="min-h-[42px] rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] font-semibold text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
+                      >
+                        <option value="github">GitHub PAT</option>
+                        <option value="treg">Treg Token</option>
+                        <option value="discord_webhook">Discord Webhook</option>
+                      </select>
+                      <input
+                        type="password"
+                        value={credToken}
+                        onChange={(e) => setCredToken(e.target.value)}
+                        placeholder={credProvider === "discord_webhook" ? "https://discord.com/api/webhooks/..." : "Paste token..."}
+                        aria-label="Token or webhook URL"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCred || !credToken.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                      >
+                        {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
 
                 {/* Filter Tabs + Linked Counter */}
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#A8B0B8]/15 pb-3">
