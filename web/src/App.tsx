@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  KeyRound,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -41,6 +42,12 @@ import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
+import {
+  registerAnnieWebMcp,
+  registerPasskeyClient,
+  signInWithPasskeyClient,
+  syncAppBadge,
+} from "./lib/webmcp";
 import type { PairedDevice } from "./views/DevicesView";
 import type {
   AutopilotApproval,
@@ -388,6 +395,8 @@ export default function App() {
   const [mcpUrl, setMcpUrl] = useState("");
   const [mcpBearer, setMcpBearer] = useState("");
   const [savingMcp, setSavingMcp] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const handleSendRef = useRef<(text: string) => Promise<void> | void>(() => {});
 
   const showNotice = (text: string, tone: "error" | "info" = "info") => {
     setUiNotice({ text, tone });
@@ -653,6 +662,25 @@ export default function App() {
       // ignore offline
     }
   };
+
+  useEffect(() => {
+    const pendingPeerCount = peerProposals.filter((p) => p.state === "waiting_for_authorization").length;
+    syncAppBadge(autopilotApprovals.length + pendingPeerCount);
+  }, [autopilotApprovals.length, peerProposals]);
+
+  useEffect(() => {
+    handleSendRef.current = handleSend;
+  });
+
+  useEffect(() => {
+    registerAnnieWebMcp({
+      onOpenTab: (t) => setTab(t),
+      onAskAnnie: (prompt) => {
+        setTab("chat");
+        void handleSendRef.current(prompt);
+      },
+    });
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -1078,6 +1106,39 @@ export default function App() {
   const handlePairPhone = async () => {
     setTab("devices");
     await handleGenerateLinkCode();
+  };
+
+  const handlePasskeySignIn = async () => {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    try {
+      const res = await signInWithPasskeyClient();
+      if (!res.ok) {
+        showNotice(res.error || "Passkey sign-in failed", "error");
+        return;
+      }
+      await refreshMe();
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshEvents()]);
+      showNotice("Signed in with Passkey", "info");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handlePasskeyRegister = async () => {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    try {
+      const res = await registerPasskeyClient("Annie Web Passkey");
+      if (!res.ok) {
+        showNotice(res.error || "Could not add passkey", "error");
+        return;
+      }
+      await refreshMe();
+      showNotice("Passkey registered on this device", "info");
+    } finally {
+      setPasskeyBusy(false);
+    }
   };
 
   const handleGoogleConnect = () => {
@@ -1568,25 +1629,48 @@ export default function App() {
                 <div className="truncate text-[13px] font-bold text-[#F4F6F8]">{me.name}</div>
                 {me.email && <div className="truncate text-[11.5px] text-[#A8B0B8]">{me.email}</div>}
               </div>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                aria-label="Sign out"
-                title="Sign out"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={passkeyBusy}
+                  onClick={() => void handlePasskeyRegister()}
+                  aria-label="Add Passkey"
+                  title="Add Passkey"
+                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                >
+                  <KeyRound className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => void handleGoogleConnect()}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-            >
-              <User className="h-4 w-4" />
-              Sign in with Google
-            </button>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleGoogleConnect()}
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+              >
+                <User className="h-4 w-4" />
+                Sign in with Google
+              </button>
+              <button
+                type="button"
+                disabled={passkeyBusy}
+                onClick={() => void handlePasskeySignIn()}
+                className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/60 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {passkeyBusy ? "Checking..." : "Sign in with Passkey"}
+              </button>
+            </div>
           )}
           <button
             type="button"

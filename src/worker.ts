@@ -18,6 +18,7 @@ import {
 } from "./core/commands.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { ANNIE_MCP_TOOLS, dispatchMcpJsonRpc } from "./core/mcp-protocol.js";
+import { parseAndVerifyClientData, verifyPasskeyAssertion } from "./core/passkey.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import {
@@ -4192,6 +4193,154 @@ app.post("/auth/logout", (c) => {
   const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
   c.header("Set-Cookie", buildClearSessionCookie(isHttps));
   return c.json({ ok: true });
+});
+
+function getRequestOriginAndRpId(c: { req: { url: string; header(name: string): string | undefined } }): {
+  origin: string;
+  rpId: string;
+  isHttps: boolean;
+} {
+  const u = new URL(c.req.url);
+  const fwdHost = c.req.header("x-forwarded-host");
+  const fwdProto = c.req.header("x-forwarded-proto");
+  const proto = fwdProto || u.protocol.replace(":", "");
+  const host = fwdHost || u.host;
+  const rpId = host.split(":")[0];
+  return { origin: `${proto}://${host}`, rpId, isHttps: proto === "https" };
+}
+
+app.post("/api/auth/passkey/register/options", async (c) => {
+  const db = c.env.DB;
+  const { rpId, isHttps } = getRequestOriginAndRpId(c);
+  let userId = getSessionUserId(c.req.header("cookie"));
+  if (!userId) {
+    userId = createGuestUserId();
+    c.header("Set-Cookie", buildSetSessionCookie(userId, isHttps));
+  }
+  const userRow = await db
+    .prepare("SELECT email, name FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ email: string; name: string | null }>()
+    .catch(() => null);
+  const challenge = randomBytes(32).toString("base64url");
+  const exp = new Date(Date.now() + 3 * 60_000).toISOString();
+  await db
+    .prepare("INSERT INTO passkey_challenges (challenge, user_id, kind, expires_at) VALUES (?, ?, 'register', ?)")
+    .bind(challenge, userId, exp)
+    .run();
+  const display = userRow?.name || userRow?.email || `Annie User (${userId.slice(-6)})`;
+  return c.json({
+    challenge,
+    rp: { name: "Annie", id: rpId },
+    user: { id: userId, name: userRow?.email || userId, displayName: display },
+  });
+});
+
+app.post("/api/auth/passkey/register/verify", async (c) => {
+  const db = c.env.DB;
+  const { origin, isHttps } = getRequestOriginAndRpId(c);
+  const body = (await c.req.json().catch(() => null)) as {
+    credentialId?: string;
+    clientDataJSON?: string;
+    publicKeySpki?: string;
+    expectedChallenge?: string;
+    label?: string;
+  } | null;
+  if (!body?.credentialId || !body?.clientDataJSON || !body?.publicKeySpki || !body?.expectedChallenge) {
+    return c.json({ error: "Missing passkey registration fields" }, 400);
+  }
+  const ch = await db
+    .prepare("SELECT user_id, expires_at FROM passkey_challenges WHERE challenge = ? AND kind = 'register'")
+    .bind(body.expectedChallenge)
+    .first<{ user_id: string; expires_at: string }>();
+  if (!ch || new Date(ch.expires_at).getTime() < Date.now()) {
+    return c.json({ error: "Registration challenge expired" }, 400);
+  }
+  await db.prepare("DELETE FROM passkey_challenges WHERE challenge = ?").bind(body.expectedChallenge).run();
+
+  const cd = parseAndVerifyClientData(body.clientDataJSON, "webauthn.create", body.expectedChallenge, origin);
+  if (!cd.ok) return c.json({ error: cd.error }, 400);
+
+  const now = new Date().toISOString();
+  const existingUser = await db.prepare("SELECT id, is_sandbox FROM users WHERE id = ?").bind(ch.user_id).first<{ id: string; is_sandbox: number }>();
+  if (!existingUser) {
+    await db
+      .prepare("INSERT INTO users (id, email, name, is_sandbox, created_at) VALUES (?, ?, ?, 0, ?)")
+      .bind(ch.user_id, `${ch.user_id}@passkey.annie`, "Passkey User", now)
+      .run();
+  } else if (existingUser.is_sandbox) {
+    await db.prepare("UPDATE users SET is_sandbox = 0 WHERE id = ?").bind(ch.user_id).run();
+  }
+
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO passkeys (credential_id, user_id, public_key_spki, label, counter, created_at) VALUES (?, ?, ?, ?, 0, ?)"
+    )
+    .bind(body.credentialId, ch.user_id, body.publicKeySpki, (body.label || "Passkey").slice(0, 60), now)
+    .run();
+
+  c.header("Set-Cookie", buildSetSessionCookie(ch.user_id, isHttps));
+  return c.json({ ok: true, userId: ch.user_id });
+});
+
+app.post("/api/auth/passkey/login/options", async (c) => {
+  const db = c.env.DB;
+  const { rpId } = getRequestOriginAndRpId(c);
+  const challenge = randomBytes(32).toString("base64url");
+  const exp = new Date(Date.now() + 3 * 60_000).toISOString();
+  await db
+    .prepare("INSERT INTO passkey_challenges (challenge, user_id, kind, expires_at) VALUES (?, '', 'login', ?)")
+    .bind(challenge, exp)
+    .run();
+  return c.json({ challenge, rpId });
+});
+
+app.post("/api/auth/passkey/login/verify", async (c) => {
+  const db = c.env.DB;
+  const { origin, rpId, isHttps } = getRequestOriginAndRpId(c);
+  const body = (await c.req.json().catch(() => null)) as {
+    credentialId?: string;
+    clientDataJSON?: string;
+    authenticatorData?: string;
+    signature?: string;
+    expectedChallenge?: string;
+  } | null;
+  if (!body?.credentialId || !body?.clientDataJSON || !body?.authenticatorData || !body?.signature || !body?.expectedChallenge) {
+    return c.json({ error: "Missing passkey assertion fields" }, 400);
+  }
+  const ch = await db
+    .prepare("SELECT expires_at FROM passkey_challenges WHERE challenge = ? AND kind = 'login'")
+    .bind(body.expectedChallenge)
+    .first<{ expires_at: string }>();
+  if (!ch || new Date(ch.expires_at).getTime() < Date.now()) {
+    return c.json({ error: "Login challenge expired" }, 400);
+  }
+  await db.prepare("DELETE FROM passkey_challenges WHERE challenge = ?").bind(body.expectedChallenge).run();
+
+  const pk = await db
+    .prepare("SELECT credential_id, user_id, public_key_spki, counter FROM passkeys WHERE credential_id = ?")
+    .bind(body.credentialId)
+    .first<{ credential_id: string; user_id: string; public_key_spki: string; counter: number }>();
+  if (!pk) return c.json({ error: "Unknown passkey credential" }, 401);
+
+  const verified = await verifyPasskeyAssertion({
+    clientDataJSON: body.clientDataJSON,
+    authenticatorData: body.authenticatorData,
+    signature: body.signature,
+    publicKeySpkiB64Url: pk.public_key_spki,
+    expectedChallenge: body.expectedChallenge,
+    expectedOrigin: origin,
+    expectedRpId: rpId,
+    storedCounter: pk.counter,
+  });
+  if (!verified.ok) return c.json({ error: verified.error }, 401);
+
+  await db
+    .prepare("UPDATE passkeys SET counter = ? WHERE credential_id = ?")
+    .bind(verified.newCounter, pk.credential_id)
+    .run();
+  c.header("Set-Cookie", buildSetSessionCookie(pk.user_id, isHttps));
+  return c.json({ ok: true, userId: pk.user_id });
 });
 
 app.post("/message", async (c) => {
