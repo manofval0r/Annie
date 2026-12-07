@@ -31,6 +31,22 @@ function validateLlmBaseUrl(rawUrl: string, allowLoopback: boolean): string | nu
 }
 
 /**
+ * Routes Groq / Gemini requests through Cloudflare AI Gateway when `AI_GATEWAY_URL`
+ * (e.g. `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>`) is configured.
+ * Provides free response caching, automatic fallback logging, and DLP scanning.
+ */
+export function resolveAiGatewayUrl(provider: "groq" | "google-ai-studio", path: string): string {
+  const cleanPath = path.replace(/^\/+/, "");
+  const gw = (process.env.AI_GATEWAY_URL || "").trim().replace(/\/+$/, "");
+  if (gw && gw.startsWith("https://") && isUrlAllowed(gw).allowed) {
+    return `${gw}/${provider}/${cleanPath}`;
+  }
+  return provider === "groq"
+    ? `https://api.groq.com/${cleanPath}`
+    : `https://generativelanguage.googleapis.com/${cleanPath}`;
+}
+
+/**
  * Deterministic zero-key parser for mock/CI/offline judge runs.
  * Handles Annie's allow-listed intents without requiring any external LLM key.
  */
@@ -1065,7 +1081,7 @@ async function callOpenAiCompat(
   if (signal?.aborted) throw new Error("killed_by_user");
   const rawBase =
     provider === "groq"
-      ? "https://api.groq.com/openai/v1"
+      ? resolveAiGatewayUrl("groq", "openai/v1")
       : process.env.OLLAMA_BASE_URL || "http://localhost:11434/v1";
   const baseUrl = validateLlmBaseUrl(rawBase, provider === "ollama");
   if (!baseUrl) return null;
@@ -1139,7 +1155,7 @@ async function callGemini(
   const model =
     (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
     "gemini-3.1-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const url = resolveAiGatewayUrl("google-ai-studio", `v1beta/models/${model}:generateContent`);
   if (!isUrlAllowed(url).allowed) return null;
 
   const started = Date.now();
@@ -1336,7 +1352,7 @@ export async function generateQuickReply(
       if (/gpt-oss|deepseek|qwen/i.test(model)) {
         payload.reasoning_effort = "low";
       }
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const res = await fetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
         body: JSON.stringify(payload),
@@ -1374,8 +1390,8 @@ export async function generateQuickReply(
         { role: "user", parts: [{ text: userText.slice(0, 3500) }] },
       ];
       const endpoint = onDelta
-        ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
-        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        ? resolveAiGatewayUrl("google-ai-studio", `v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`)
+        : resolveAiGatewayUrl("google-ai-studio", `v1beta/models/${encodeURIComponent(model)}:generateContent`);
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
@@ -1433,7 +1449,7 @@ export async function compileAutomationWithLlm(
     const model =
       (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
       "gemini-3.1-flash-lite";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const url = resolveAiGatewayUrl("google-ai-studio", `v1beta/models/${model}:generateContent`);
     if (isUrlAllowed(url).allowed) {
       try {
         const res = await fetch(url, {
@@ -1464,7 +1480,7 @@ export async function compileAutomationWithLlm(
   if (groqKey && !isCoolingDown("groq")) {
     const model = (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim();
     try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const res = await fetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
         body: JSON.stringify({

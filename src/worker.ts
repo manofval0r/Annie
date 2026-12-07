@@ -17,6 +17,7 @@ import {
   parseSlashAndHash,
 } from "./core/commands.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
+import { ANNIE_MCP_TOOLS, dispatchMcpJsonRpc } from "./core/mcp-protocol.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import {
@@ -84,6 +85,7 @@ import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
+import { callRemoteMcp, discoverRemoteMcpTools, validateMcpEndpoint } from "./tools/mcp-client.js";
 import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
@@ -125,6 +127,7 @@ interface WorkerEnv {
   AI?: unknown;
   USER_HUB?: DurableObjectNamespaceLike;
   LLM_PROVIDER?: string;
+  AI_GATEWAY_URL?: string;
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
   GEMINI_API_KEY?: string;
@@ -185,6 +188,7 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
   "SEARXNG_URL",
+  "AI_GATEWAY_URL",
 ];
 
 function syncEnv(env: WorkerEnv): void {
@@ -5707,7 +5711,102 @@ app.post("/webhooks/discord", async (c) => {
   return c.json({ type: 4, data: { content } });
 });
 
+app.get("/api/mcp-clients", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const { results } = await db
+    .prepare(
+      "SELECT id, name, endpoint_url as endpointUrl, tools_json as toolsJson, last_synced_at as lastSyncedAt, created_at as createdAt FROM mcp_servers WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"
+    )
+    .bind(userId)
+    .all<{ id: string; name: string; endpointUrl: string; toolsJson: string; lastSyncedAt: string | null; createdAt: string }>()
+    .catch(() => ({ results: [] }));
+  return c.json({
+    servers: results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      endpointUrl: r.endpointUrl,
+      tools: JSON.parse(r.toolsJson || "[]") as Array<{ name: string; description?: string }>,
+      lastSyncedAt: r.lastSyncedAt,
+      createdAt: r.createdAt,
+    })),
+  });
+});
+
+app.post("/api/mcp-clients", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as { name?: string; endpointUrl?: string; bearerToken?: string } | null;
+  const rawUrl = (body?.endpointUrl || "").trim();
+  const check = validateMcpEndpoint(rawUrl);
+  if (!check.ok) return c.json({ error: check.error }, 400);
+
+  const bearer = (body?.bearerToken || "").trim() || undefined;
+  const discovery = await discoverRemoteMcpTools(check.url, bearer);
+  const tools = discovery.ok ? discovery.tools : [];
+  const label = (body?.name || (discovery.ok ? discovery.serverName : "") || new URL(check.url).hostname).trim().slice(0, 60);
+  const now = new Date().toISOString();
+  const id = `mcp-${randomBytes(4).toString("hex")}`;
+
+  await db
+    .prepare(
+      `INSERT INTO mcp_servers (id, user_id, name, endpoint_url, encrypted_bearer, tools_json, last_synced_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      userId,
+      label,
+      check.url,
+      bearer ? encryptSecret(bearer) : null,
+      JSON.stringify(tools),
+      discovery.ok ? now : null,
+      now
+    )
+    .run();
+
+  return c.json({
+    ok: true,
+    server: { id, name: label, endpointUrl: check.url, tools, lastSyncedAt: discovery.ok ? now : null },
+    warning: discovery.ok ? undefined : `Saved server, but tool discovery failed: ${discovery.error}`,
+  });
+});
+
+app.post("/api/mcp-clients/:id/call", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  const row = await db
+    .prepare("SELECT endpoint_url, encrypted_bearer FROM mcp_servers WHERE id = ? AND user_id = ?")
+    .bind(id, userId)
+    .first<{ endpoint_url: string; encrypted_bearer: string | null }>()
+    .catch(() => null);
+  if (!row) return c.json({ error: "MCP server not found" }, 404);
+  const body = (await c.req.json().catch(() => null)) as { tool?: string; arguments?: Record<string, unknown> } | null;
+  const toolName = (body?.tool || "").trim();
+  if (!toolName) return c.json({ error: "tool name is required" }, 400);
+  const bearer = row.encrypted_bearer ? decryptSecret(row.encrypted_bearer) : undefined;
+  const res = await callRemoteMcp(row.endpoint_url, "tools/call", { name: toolName, arguments: body?.arguments ?? {} }, bearer);
+  if (!res.ok) return c.json({ error: res.error }, 502);
+  return c.json({ ok: true, result: res.result });
+});
+
+app.delete("/api/mcp-clients/:id", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const id = c.req.param("id");
+  await db.prepare("DELETE FROM mcp_servers WHERE id = ? AND user_id = ?").bind(id, userId).run();
+  return c.json({ ok: true });
+});
+
 app.post("/mcp", async (c) => {
+  syncEnv(c.env);
   const expected = (process.env.ANNIE_MCP_TOKEN || "").trim();
   const auth = c.req.header("authorization") || "";
   const provided = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
@@ -5721,12 +5820,66 @@ app.post("/mcp", async (c) => {
   if (!raw || typeof raw !== "object") {
     return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
-  const req = raw as { id?: unknown; method?: string };
-  if (!("id" in req)) return c.body(null, 202);
-  if (req.method === "initialize") {
-    return c.json({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "annie-edge", version: "1.0.0" } } });
-  }
-  return c.json({ jsonrpc: "2.0", id: req.id, result: { tools: [{ name: "recall_memory", description: "Recall Annie memory" }] } });
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+
+  const out = await dispatchMcpJsonRpc(
+    raw,
+    async (name, args) => {
+      if (name === "recall_memory") {
+        const query = typeof args.query === "string" ? args.query.trim() : "";
+        if (!query) return { errorCode: -32602, errorMessage: "Missing required string parameter: query" };
+        const limit = Math.max(1, Math.min(20, Number(args.limit || 5)));
+        const { results } = await db
+          .prepare("SELECT content FROM memories WHERE user_id = ? AND content LIKE ? ORDER BY id DESC LIMIT ?")
+          .bind(userId, `%${query}%`, limit)
+          .all<{ content: string }>()
+          .catch(() => ({ results: [] as Array<{ content: string }> }));
+        return { text: results.length ? results.map((r) => `- ${r.content}`).join("\n") : "No matching memories found." };
+      }
+      if (name === "list_reminders") {
+        const { results } = await db
+          .prepare("SELECT title, event_at as eventAt, status FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? ORDER BY event_at ASC LIMIT 20")
+          .bind(userId, new Date().toISOString())
+          .all<{ title: string; eventAt: string; status: string }>()
+          .catch(() => ({ results: [] as Array<{ title: string; eventAt: string; status: string }> }));
+        return { text: results.length ? results.map((r) => `- ${r.title} (${r.eventAt}) [${r.status}]`).join("\n") : "No upcoming reminders scheduled." };
+      }
+      if (name === "autopilot_list") {
+        const { results } = await db
+          .prepare("SELECT title, kind, status FROM automations WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+          .bind(userId)
+          .all<{ title: string; kind: string; status: string }>()
+          .catch(() => ({ results: [] as Array<{ title: string; kind: string; status: string }> }));
+        return { text: results.length ? results.map((a) => `- ${a.title} (${a.kind}, ${a.status})`).join("\n") : "No active automations configured." };
+      }
+      if (name === "daily_briefing") {
+        const now = new Date();
+        const homePlace = await db
+          .prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = 'home'")
+          .bind(userId)
+          .first<{ lat: number; lon: number }>()
+          .catch(() => null);
+        const [rems, weather] = await Promise.all([
+          db
+            .prepare("SELECT title, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? ORDER BY event_at ASC LIMIT 5")
+            .bind(userId, now.toISOString())
+            .all<{ title: string; eventAt: string }>()
+            .catch(() => ({ results: [] as Array<{ title: string; eventAt: string }> })),
+          fetchOpenMeteoWeather(homePlace?.lat ?? 38.7223, homePlace?.lon ?? -9.1393),
+        ]);
+        const weatherLine = weather ? `Weather: ${weather.tempC}°C, ${weather.rainProbability}% rain — ${weather.summary}.` : "Weather unavailable.";
+        const remLine = rems.results.length ? `Upcoming: ${rems.results.map((r) => `${r.title} (${r.eventAt})`).join("; ")}.` : "No upcoming reminders.";
+        return { text: `${weatherLine} ${remLine}` };
+      }
+      return { errorCode: -32601, errorMessage: `Unknown tool: ${name}` };
+    },
+    ANNIE_MCP_TOOLS
+  );
+
+  if (out.body === null) return c.body(null, 202);
+  return c.json(out.body, out.status as 200 | 400);
 });
 
 async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
