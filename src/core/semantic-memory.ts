@@ -6,6 +6,13 @@ export interface SemanticMemoryCandidate {
   embeddingJson?: string | null;
   createdAt?: string;
   ftsMatched?: boolean;
+  vectorizeScore?: number;
+}
+
+export interface VectorizeIndexLike {
+  upsert(vectors: Array<{ id: string; values: number[]; metadata?: Record<string, string> }>): Promise<unknown>;
+  query(vector: number[], options?: { topK?: number; filter?: Record<string, string> }): Promise<{ matches?: Array<{ id: string; score: number }> }>;
+  deleteByIds?(ids: string[]): Promise<unknown>;
 }
 
 const TOPIC_STOP = new Set(["the", "a", "an", "my", "our", "new", "old", "current", "updated", "that", "this"]);
@@ -91,14 +98,76 @@ export async function embedTextWorkersAi(aiBinding: unknown, text: string): Prom
 }
 
 /**
- * Hybrid lexical + vector ranking for personal memories.
- * Combines FTS5 match signal, cosine similarity (when embeddings exist), and token overlap.
+ * Exponential half-life decay over days so recent notes rank higher than stale ones
+ * while preserving a 0.25 floor for evergreen preferences.
+ */
+export function recencyDecay(createdAt?: string, nowMs = Date.now()): number {
+  if (!createdAt) return 1;
+  const ts = Date.parse(createdAt);
+  if (!Number.isFinite(ts)) return 1;
+  const ageDays = Math.max(0, (nowMs - ts) / 86_400_000);
+  return Math.max(0.25, Math.exp(-0.05 * ageDays));
+}
+
+export async function upsertMemoryVector(
+  vectorize: VectorizeIndexLike | undefined,
+  memoryId: number,
+  userId: string,
+  values: number[] | null
+): Promise<boolean> {
+  if (!vectorize || !values?.length || !Number.isFinite(memoryId)) return false;
+  try {
+    await vectorize.upsert([{ id: `mem-${memoryId}`, values, metadata: { userId } }]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteMemoryVectors(
+  vectorize: VectorizeIndexLike | undefined,
+  memoryIds: number[]
+): Promise<void> {
+  if (!vectorize?.deleteByIds || memoryIds.length === 0) return;
+  try {
+    await vectorize.deleteByIds(memoryIds.map((id) => `mem-${id}`));
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function queryMemoryVectors(
+  vectorize: VectorizeIndexLike | undefined,
+  userId: string,
+  queryEmbedding: number[] | null,
+  topK = 10
+): Promise<Map<number, number>> {
+  const scores = new Map<number, number>();
+  if (!vectorize || !queryEmbedding?.length) return scores;
+  try {
+    const res = await vectorize.query(queryEmbedding, { topK, filter: { userId } });
+    for (const m of res.matches ?? []) {
+      const idNum = Number(String(m.id).replace(/^mem-/, ""));
+      if (Number.isFinite(idNum) && m.score > 0.35) {
+        scores.set(idNum, m.score);
+      }
+    }
+  } catch {
+    // non-fatal fallback to D1/FTS5
+  }
+  return scores;
+}
+
+/**
+ * Hybrid lexical + vector + recency fusion ranking for personal memories.
+ * Combines FTS5 match signal, Vectorize/local cosine similarity, token overlap, and recency decay.
  */
 export function hybridRankMemories<T extends SemanticMemoryCandidate>(
   candidates: T[],
   queryText: string,
   queryEmbedding: number[] | null,
-  limit = 5
+  limit = 5,
+  nowMs = Date.now()
 ): T[] {
   const qTokens = new Set(
     queryText
@@ -110,11 +179,12 @@ export function hybridRankMemories<T extends SemanticMemoryCandidate>(
 
   const scored = candidates.map((c) => {
     let score = c.ftsMatched ? 0.55 : 0;
-    const emb = parseEmbedding(c.embeddingJson);
-    if (queryEmbedding && emb) {
-      const sim = cosineSimilarity(queryEmbedding, emb);
-      if (sim > 0.35) score += sim;
+    let sim = typeof c.vectorizeScore === "number" ? c.vectorizeScore : 0;
+    if (sim === 0 && queryEmbedding) {
+      const emb = parseEmbedding(c.embeddingJson);
+      if (emb) sim = cosineSimilarity(queryEmbedding, emb);
     }
+    if (sim > 0.35) score += sim;
     if (qTokens.size > 0) {
       const cLower = c.content.toLowerCase();
       let hits = 0;
@@ -123,11 +193,12 @@ export function hybridRankMemories<T extends SemanticMemoryCandidate>(
       }
       score += (hits / qTokens.size) * 0.45;
     }
+    score *= recencyDecay(c.createdAt, nowMs);
     return { item: c, score };
   });
 
   return scored
-    .filter((s) => s.score >= 0.25)
+    .filter((s) => s.score >= 0.2)
     .sort((a, b) => b.score - a.score || b.item.id - a.item.id)
     .slice(0, limit)
     .map((s) => s.item);

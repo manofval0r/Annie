@@ -21,10 +21,14 @@ import { ANNIE_MCP_TOOLS, dispatchMcpJsonRpc } from "./core/mcp-protocol.js";
 import { evaluatePolicy, isPrivateHost, isUrlAllowed } from "./core/policy.js";
 import { sanitiseExternalData } from "./core/sanitise.js";
 import {
+  deleteMemoryVectors,
   embedTextWorkersAi,
   extractMemoryTopicKey,
   hybridRankMemories,
+  queryMemoryVectors,
+  upsertMemoryVector,
   type SemanticMemoryCandidate,
+  type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
 import {
   buildClearSessionCookie,
@@ -125,6 +129,7 @@ interface WorkerEnv {
   ASSETS?: { fetch(req: Request): Promise<Response> };
   MYBROWSER?: unknown;
   AI?: unknown;
+  VECTORIZE?: VectorizeIndexLike;
   USER_HUB?: DurableObjectNamespaceLike;
   LLM_PROVIDER?: string;
   AI_GATEWAY_URL?: string;
@@ -683,6 +688,7 @@ async function runD1Pipeline(
   extra: {
     browserBinding?: unknown;
     aiBinding?: unknown;
+    vectorizeBinding?: VectorizeIndexLike;
     userHub?: DurableObjectNamespaceLike;
     origin?: string;
     onDelta?: (chunk: string) => void;
@@ -1391,24 +1397,34 @@ async function runD1Pipeline(
     let supersededCount = 0;
 
     if (topicKey) {
+      const oldRows = await db
+        .prepare("SELECT id FROM memories WHERE user_id = ? AND topic_key = ? AND superseded_at IS NULL")
+        .bind(userId, topicKey)
+        .all<{ id: number }>()
+        .catch(() => ({ results: [] as Array<{ id: number }> }));
       const upd = await db
         .prepare("UPDATE memories SET superseded_at = ? WHERE user_id = ? AND topic_key = ? AND superseded_at IS NULL")
         .bind(now.toISOString(), userId, topicKey)
         .run()
         .catch(() => ({ meta: { changes: 0 } }));
       supersededCount = Number(upd.meta?.changes ?? 0);
+      if (oldRows.results.length > 0) {
+        await deleteMemoryVectors(extra.vectorizeBinding, oldRows.results.map((r) => r.id));
+      }
     }
 
-    await db
+    const ins = await db
       .prepare(
         "INSERT INTO memories (user_id, category, content, topic_key, embedding_json, created_at) VALUES (?, 'note', ?, ?, ?, ?)"
       )
       .bind(userId, content, topicKey, embeddingJson, now.toISOString())
       .run();
+    const newMemId = Number(ins.meta?.last_row_id ?? 0);
+    const vectorized = newMemId > 0 ? await upsertMemoryVector(extra.vectorizeBinding, newMemId, userId, embedding) : false;
 
     const updateNote = supersededCount > 0 ? ` (updated your previous **${topicKey}** note)` : "";
     return finish(parsed.intent, "completed", `Saved to your memory${updateNote}: "${content}". Run ${runId}.`, {
-      usedTools: embedding ? ["Memory", "Workers AI"] : ["Memory"],
+      usedTools: vectorized ? ["Memory", "Vectorize"] : embedding ? ["Memory", "Workers AI"] : ["Memory"],
     });
   }
 
@@ -1421,7 +1437,8 @@ async function runD1Pipeline(
       .filter((w) => w.length >= 2)
       .slice(0, 8);
 
-    const [ftsIdsRes, activeRowsRes, queryEmb] = await Promise.all([
+    const queryEmb = await embedTextWorkersAi(extra.aiBinding, queryText);
+    const [ftsIdsRes, activeRowsRes, vectorScores] = await Promise.all([
       (async () => {
         if (tokens.length === 0) return new Set<number>();
         const ftsQuery = tokens.map((t) => `"${t}"*`).join(" OR ");
@@ -1448,20 +1465,40 @@ async function runD1Pipeline(
         .bind(userId)
         .all<SemanticMemoryCandidate>()
         .catch(() => ({ results: [] as SemanticMemoryCandidate[] })),
-      embedTextWorkersAi(extra.aiBinding, queryText),
+      queryMemoryVectors(extra.vectorizeBinding, userId, queryEmb, 10),
     ]);
 
-    const candidates = activeRowsRes.results.map((r) => ({ ...r, ftsMatched: ftsIdsRes.has(r.id) }));
+    const seenIds = new Set(activeRowsRes.results.map((r) => r.id));
+    const missingVecIds = [...vectorScores.keys()].filter((id) => !seenIds.has(id)).slice(0, 10);
+    let extraVecRows: SemanticMemoryCandidate[] = [];
+    if (missingVecIds.length > 0) {
+      const ph = missingVecIds.map(() => "?").join(",");
+      const extraRes = await db
+        .prepare(
+          `SELECT id, category, content, topic_key as topicKey, embedding_json as embeddingJson, created_at as createdAt
+           FROM memories WHERE user_id = ? AND superseded_at IS NULL AND id IN (${ph})`
+        )
+        .bind(userId, ...missingVecIds)
+        .all<SemanticMemoryCandidate>()
+        .catch(() => ({ results: [] as SemanticMemoryCandidate[] }));
+      extraVecRows = extraRes.results;
+    }
+
+    const candidates = [...activeRowsRes.results, ...extraVecRows].map((r) => ({
+      ...r,
+      ftsMatched: ftsIdsRes.has(r.id),
+      vectorizeScore: vectorScores.get(r.id),
+    }));
     const hits =
       tokens.length === 0
         ? candidates.slice(0, 5)
-        : hybridRankMemories(candidates, queryText, queryEmb, 5);
+        : hybridRankMemories(candidates, queryText, queryEmb, 5, now.getTime());
 
     const reply = hits.length
       ? `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`
       : `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`;
     return finish(parsed.intent, "completed", reply, {
-      usedTools: queryEmb ? ["Memory", "Workers AI"] : ["Memory"],
+      usedTools: vectorScores.size > 0 ? ["Memory", "Vectorize"] : queryEmb ? ["Memory", "Workers AI"] : ["Memory"],
     });
   }
 
@@ -4008,7 +4045,7 @@ async function executeAutomation(
       },
       spec.userId,
       spec.timezone,
-      { browserBinding: env.MYBROWSER, aiBinding: env.AI, userHub: env.USER_HUB }
+      { browserBinding: env.MYBROWSER, aiBinding: env.AI, vectorizeBinding: env.VECTORIZE, userHub: env.USER_HUB }
     );
     const snippet = turn.reply.slice(0, 320);
     await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia);
@@ -4183,6 +4220,7 @@ app.post("/message", async (c) => {
           const result = await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
             browserBinding: c.env.MYBROWSER,
             aiBinding: c.env.AI,
+            vectorizeBinding: c.env.VECTORIZE,
             userHub: c.env.USER_HUB,
             origin,
             onDelta: (chunk) => emit("delta", { text: chunk }),
@@ -4207,6 +4245,7 @@ app.post("/message", async (c) => {
     await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
       browserBinding: c.env.MYBROWSER,
       aiBinding: c.env.AI,
+      vectorizeBinding: c.env.VECTORIZE,
       userHub: c.env.USER_HUB,
       origin,
     })
@@ -4254,6 +4293,7 @@ app.post("/api/upload-pdf", async (c) => {
     {
       browserBinding: c.env.MYBROWSER,
       aiBinding: c.env.AI,
+      vectorizeBinding: c.env.VECTORIZE,
       userHub: c.env.USER_HUB,
       origin,
       extraSuspicions: extracted.suspicions,
