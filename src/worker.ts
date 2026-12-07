@@ -31,7 +31,7 @@ import {
   createGuestUserId,
   getSessionUserId,
 } from "./core/session.js";
-import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
+import { ChannelSchema, NormalizedMessageSchema, type IntentName } from "./core/types.js";
 import { compileAutomationWithLlm, generateQuickReply, parseIntent } from "./llm/provider.js";
 import {
   buildAnnieAgentCard,
@@ -83,6 +83,7 @@ import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools
 import { createGoogleCalendarEvent } from "./tools/google.js";
 import { fetchUpcomingHolidays } from "./tools/holidays.js";
 import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
+import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
 import {
@@ -673,7 +674,15 @@ async function runD1Pipeline(
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
   timeZone = "UTC",
-  extra: { browserBinding?: unknown; aiBinding?: unknown; userHub?: DurableObjectNamespaceLike; origin?: string; onDelta?: (chunk: string) => void } = {}
+  extra: {
+    browserBinding?: unknown;
+    aiBinding?: unknown;
+    userHub?: DurableObjectNamespaceLike;
+    origin?: string;
+    onDelta?: (chunk: string) => void;
+    forcedIntent?: { intent: IntentName; confidence: number; params: Record<string, unknown> };
+    extraSuspicions?: string[];
+  } = {}
 ) {
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
@@ -688,7 +697,13 @@ async function runD1Pipeline(
     .bind(msg.messageId, msg.channel, now.toISOString())
     .run();
 
-  const sanitised = sanitiseExternalData(msg.text);
+  const rawSanitised = sanitiseExternalData(msg.text);
+  const sanitised = {
+    clean: rawSanitised.clean,
+    suspicions: extra.extraSuspicions?.length
+      ? [...new Set([...rawSanitised.suspicions, ...extra.extraSuspicions])]
+      : rawSanitised.suspicions,
+  };
   await db
     .prepare(
       `INSERT INTO runs (id, user_id, channel, sender_id, intent, status, estimated_cost_usd, created_at)
@@ -963,7 +978,9 @@ async function runD1Pipeline(
     upcomingReminders,
   };
 
-  const parsed = await parseIntent(sanitised.clean, undefined, now, conversationCtx);
+  const parsed = extra.forcedIntent
+    ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
+    : await parseIntent(sanitised.clean, undefined, now, conversationCtx);
   await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
   await d1AppendAudit(db, {
     runId,
@@ -1499,6 +1516,7 @@ async function runD1Pipeline(
 
     const analysis = analyzeRenewalNotice(sanitised.clean);
     const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+    const vendorEmail = sanitised.clean.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] ?? "";
     await db
       .prepare(
         `INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at)
@@ -1506,6 +1524,15 @@ async function runD1Pipeline(
       )
       .bind(approvalId, runId, userId, now.toISOString())
       .run();
+    if (vendorEmail) {
+      const subject = extractedSub ? `Cancellation / Switch Inquiry — ${extractedSub.vendor}` : "Subscription Switch / Cancellation Inquiry";
+      const body = `Hello,\n\nI would like to inquire about cancelling or switching my current plan before the upcoming renewal.\n\nPlease confirm the next steps and effective end date.\n\nThank you.`;
+      await db
+        .prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, ?, ?, ?)")
+        .bind(userId, `pending_email:${approvalId}`, JSON.stringify({ to: vendorEmail, subject, body }), now.toISOString())
+        .run()
+        .catch(() => {});
+    }
     const qNote = sanitised.suspicions.length > 0 ? `Quarantined ${sanitised.suspicions.length} hostile instruction(s). ` : "";
     const trackNote = extractedSub
       ? ` Logged **${extractedSub.vendor}** (${extractedSub.amount} ${extractedSub.currency}/${extractedSub.cadence}) to your Subscription Radar.`
@@ -1557,13 +1584,21 @@ async function runD1Pipeline(
       );
     }
 
-    // If this approval corresponds to a pending Gmail reply draft, send it via Gmail API
-    if (apr.action === "send_gmail_reply") {
+    // If this approval corresponds to a pending Gmail reply / renewal inquiry draft, send it via Gmail API
+    if (apr.action === "send_gmail_reply" || apr.action === "send_external_email") {
       const draftRow = await db
         .prepare("SELECT content FROM memories WHERE user_id = ? AND category = ? ORDER BY id DESC LIMIT 1")
         .bind(userId, `pending_email:${apr.id}`)
         .first<{ content: string }>()
         .catch(() => null);
+      if (!draftRow?.content && apr.action === "send_external_email") {
+        return finish(
+          parsed.intent,
+          "completed",
+          `Approved (${apr.id}), but no vendor email address was found in that notice. Reply with the recipient email to send it via Gmail.`,
+          { usedTools: ["Policy Approval"] }
+        );
+      }
       if (draftRow?.content) {
         try {
           const draft = JSON.parse(draftRow.content) as { to: string; subject: string; body: string; threadId?: string };
@@ -1627,9 +1662,44 @@ async function runD1Pipeline(
     return finish(parsed.intent, "completed", `Approved and executed '${apr.action}' for run ${apr.run_id} (single-use token consumed).`);
   }
 
+  if (parsed.intent === "decline_action") {
+    const approvalId = String(parsed.params.approvalId || "");
+    const apr = await db
+      .prepare("SELECT id, run_id, user_id, action, used FROM approvals WHERE id = ? AND user_id = ?")
+      .bind(approvalId, userId)
+      .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
+    if (!apr || apr.used) {
+      return finish(parsed.intent, "completed", `Approval ${approvalId} is already closed or invalid.`);
+    }
+    await db.prepare("UPDATE approvals SET used = 1 WHERE id = ?").bind(apr.id).run();
+    await db
+      .prepare("UPDATE a2a_bookings SET status = 'declined' WHERE approval_id = ? AND user_id = ?")
+      .bind(apr.id, userId)
+      .run()
+      .catch(() => {});
+    await d1AppendAudit(db, {
+      runId,
+      actor: "user",
+      type: "approval_declined",
+      summary: `Declined '${apr.action}' (${apr.id}) and released any hold.`,
+    });
+    return finish(parsed.intent, "completed", `Declined (${apr.id}) — action cancelled and any temporary hold released.`, {
+      usedTools: ["Policy Approval"],
+    });
+  }
+
   if (parsed.intent === "plan_weekend") {
+    let targetCity = typeof parsed.params.city === "string" ? parsed.params.city.trim() : "";
+    if (!targetCity) {
+      const home = await db
+        .prepare("SELECT address FROM saved_places WHERE user_id = ? AND label = 'home'")
+        .bind(userId)
+        .first<{ address: string }>()
+        .catch(() => null);
+      targetCity = home?.address?.split(",").pop()?.trim() || (timeZone.includes("/") ? timeZone.split("/").pop()!.replace(/_/g, " ") : "Lisbon");
+    }
     const plan = await buildWeekendPlan(
-      String(parsed.params.city || "Lisbon"),
+      targetCity,
       Number(parsed.params.budgetAmount || 60),
       Number(parsed.params.people || 2)
     );
@@ -1639,6 +1709,13 @@ async function runD1Pipeline(
   if (parsed.intent === "daily_briefing") {
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
     const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
+    const homePlace = await db
+      .prepare("SELECT lat, lon, address FROM saved_places WHERE user_id = ? AND label = 'home'")
+      .bind(userId)
+      .first<{ lat: number; lon: number; address: string }>()
+      .catch(() => null);
+    const weatherLat = homePlace?.lat ?? 38.7223;
+    const weatherLon = homePlace?.lon ?? -9.1393;
     const holidayCountry = /Lagos|Nigeria/i.test(timeZone)
       ? "NG"
       : /London/i.test(timeZone)
@@ -1654,7 +1731,7 @@ async function runD1Pipeline(
         .bind(userId, dayStart.toISOString(), horizon)
         .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
       fetchGoogleCalendarEventsD1(db, userId, dayStart.toISOString(), horizon, now),
-      fetchOpenMeteoWeather(38.7223, -9.1393),
+      fetchOpenMeteoWeather(weatherLat, weatherLon),
       fetchUpcomingHolidays(holidayCountry, now),
       getGoogleTokenD1(db, userId, "google_gmail"),
     ]);
@@ -2109,10 +2186,11 @@ async function runD1Pipeline(
         return `${name} (https://www.openstreetmap.org/?mlat=${elat}&mlon=${elon}#map=17/${elat}/${elon})`;
       });
       if (list.length) {
+        const areaLabel = place?.label ?? (timeZone.includes("/") ? timeZone.split("/").pop()!.replace(/_/g, " ") : "your area");
         return finish(
           parsed.intent,
           "completed",
-          `**Nearby ${amenity}** near ${place?.label ?? "Lisbon"}:\n${list.map((x) => `- ${x}`).join("\n")}`,
+          `**Nearby ${amenity}** near ${areaLabel}:\n${list.map((x) => `- ${x}`).join("\n")}`,
           { usedTools: ["Overpass Places"] }
         );
       }
@@ -3457,21 +3535,67 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
     const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
 
-    if (process.env.NTFY_TOPIC) {
-      await sendNtfyAlert(process.env.NTFY_TOPIC, { title: `Annie: ${rem.title}`, body, buttons });
+    const prefs = await db
+      .prepare("SELECT timezone, quiet_enabled, quiet_start, quiet_end FROM user_preferences WHERE user_id = ?")
+      .bind(rem.user_id)
+      .first<{ timezone: string; quiet_enabled: number; quiet_start: number; quiet_end: number }>()
+      .catch(() => null);
+    const inQuiet = Boolean(
+      prefs?.quiet_enabled && isWithinQuietHours(now, prefs.timezone, prefs.quiet_start, prefs.quiet_end)
+    );
+
+    if (inQuiet) {
+      const deliverAfter = new Date(now.getTime() + 8 * 3600_000).toISOString();
+      await db
+        .prepare(
+          "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(
+          `qd-${rem.id}`,
+          rem.user_id,
+          `Annie: ${rem.title}`,
+          body,
+          mapsUrl,
+          JSON.stringify(["push", rem.channel]),
+          deliverAfter,
+          now.toISOString()
+        )
+        .run()
+        .catch(() => {});
+    } else {
+      if (process.env.NTFY_TOPIC) {
+        await sendNtfyAlert(process.env.NTFY_TOPIC, { title: `Annie: ${rem.title}`, body, buttons });
+      }
+      if (rem.channel === "telegram") {
+        await telegramAdapter.sendReply(rem.sender_id, body, buttons).catch(() => {});
+      } else if (rem.channel === "whatsapp") {
+        await whatsappAdapter.sendReply(rem.sender_id, body, buttons).catch(() => {});
+      } else if (rem.channel === "bluebubbles") {
+        await bluebubblesAdapter.sendReply(rem.sender_id, body).catch(() => {});
+      }
+      const discordHook = await db
+        .prepare("SELECT target FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook' ORDER BY created_at DESC LIMIT 1")
+        .bind(rem.user_id)
+        .first<{ target: string }>()
+        .catch(() => null);
+      if (discordHook?.target && isValidDiscordWebhookUrl(discordHook.target)) {
+        await dispatchDiscordWebhook(discordHook.target, `**Annie: ${rem.title}**\n${body}`).catch(() => {});
+      }
+      await dispatchUserWebPush(db, rem.user_id, {
+        title: `Annie: ${rem.title}`,
+        body,
+        url: "https://anny-bre.pages.dev",
+        tag: `rem-${rem.id}`,
+      }).catch(() => {});
     }
-    if (rem.channel === "telegram") {
-      await telegramAdapter.sendReply(rem.sender_id, body, buttons).catch(() => {});
-    }
-    await dispatchUserWebPush(db, rem.user_id, {
-      title: `Annie: ${rem.title}`,
-      body,
-      url: "https://anny-bre.pages.dev",
-      tag: `rem-${rem.id}`,
-    }).catch(() => {});
 
     await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
-    await d1AppendAudit(db, { runId: rem.run_id, actor: "system", type: "proactive_heartbeat_sent", summary: `Dispatched T-30m alert for ${rem.id}` });
+    await d1AppendAudit(db, {
+      runId: rem.run_id,
+      actor: "system",
+      type: inQuiet ? "proactive_heartbeat_quiet_queued" : "proactive_heartbeat_sent",
+      summary: inQuiet ? `Queued T-30m alert for ${rem.id} (Quiet Hours)` : `Dispatched T-30m alert for ${rem.id}`,
+    });
     alerts.push({ body, buttons });
   }
 
@@ -3490,12 +3614,36 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
 
   for (const sub of dueSubs.results) {
     const body = `Renewal heads-up: **${sub.vendor}** (${sub.amount} ${sub.currency}/${sub.cadence}) renews on **${formatHumanDate(sub.next_renewal_at, now)}**.`;
-    await dispatchUserWebPush(db, sub.user_id, {
-      title: `Renewal Alert: ${sub.vendor}`,
-      body,
-      url: "https://anny-bre.pages.dev",
-      tag: `sub-${sub.id}`,
-    }).catch(() => {});
+    const subPrefs = await db
+      .prepare("SELECT timezone, quiet_enabled, quiet_start, quiet_end FROM user_preferences WHERE user_id = ?")
+      .bind(sub.user_id)
+      .first<{ timezone: string; quiet_enabled: number; quiet_start: number; quiet_end: number }>()
+      .catch(() => null);
+    if (subPrefs?.quiet_enabled && isWithinQuietHours(now, subPrefs.timezone, subPrefs.quiet_start, subPrefs.quiet_end)) {
+      await db
+        .prepare(
+          "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(
+          `qd-sub-${sub.id}`,
+          sub.user_id,
+          `Renewal Alert: ${sub.vendor}`,
+          body,
+          "https://anny-bre.pages.dev",
+          '["push"]',
+          new Date(now.getTime() + 8 * 3600_000).toISOString(),
+          now.toISOString()
+        )
+        .run()
+        .catch(() => {});
+    } else {
+      await dispatchUserWebPush(db, sub.user_id, {
+        title: `Renewal Alert: ${sub.vendor}`,
+        body,
+        url: "https://anny-bre.pages.dev",
+        tag: `sub-${sub.id}`,
+      }).catch(() => {});
+    }
     await db.prepare("UPDATE subscriptions SET notified_at = ? WHERE id = ?").bind(now.toISOString(), sub.id).run().catch(() => {});
     alerts.push({ body, buttons: [] });
   }
@@ -4001,6 +4149,60 @@ app.post("/message", async (c) => {
   );
 });
 
+app.post("/api/upload-pdf", async (c) => {
+  const contentLength = Number(c.req.header("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_PDF_BYTES + 512 * 1024) {
+    return c.json({ error: "PDF upload exceeds 2 MB limit" }, 413);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) {
+    return c.json({ error: "Missing PDF file field" }, 400);
+  }
+  if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+    return c.json({ error: "PDF must be between 1 byte and 2 MB" }, 413);
+  }
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const rawSender = form?.get("senderId");
+  const senderId =
+    sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const extracted = await extractSafePdfText(bytes);
+  if (!extracted.ok) {
+    return c.json({ error: extracted.error }, 400);
+  }
+  const safeName = file.name.replace(/[^\w.-]/g, "_").slice(0, 64) || "notice.pdf";
+  const noticeText = `Renewal notice PDF (${safeName}, ${extracted.totalPages}p):\n${extracted.text.slice(0, 4000)}`;
+  const forwardedHost = c.req.header("x-forwarded-host");
+  const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+  const result = await runD1Pipeline(
+    c.env.DB,
+    {
+      channel: "web",
+      senderId,
+      text: noticeText,
+      messageId: `pdf-${Date.now()}-${randomBytes(3).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+    },
+    sessionUid ?? undefined,
+    "UTC",
+    {
+      browserBinding: c.env.MYBROWSER,
+      aiBinding: c.env.AI,
+      userHub: c.env.USER_HUB,
+      origin,
+      extraSuspicions: extracted.suspicions,
+      forcedIntent: {
+        intent: "triage_renewal",
+        confidence: 1,
+        params: { rawNotice: noticeText },
+      },
+    }
+  );
+  return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
+});
+
 app.get("/api/messages", async (c) => {
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   if (!sessionUid) return c.json({ messages: [] });
@@ -4475,6 +4677,55 @@ app.put("/api/preferences/quiet-hours", async (c) => {
     .bind(userId, tz, quietEnabled, quietStart, quietEnd, new Date().toISOString())
     .run();
   return c.json({ ok: true, timezone: tz, quietEnabled: Boolean(quietEnabled), quietStart, quietEnd });
+});
+
+app.get("/api/places", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const { results } = await db
+    .prepare("SELECT id, label, address, lat, lon FROM saved_places WHERE user_id = ? ORDER BY label ASC")
+    .bind(userId)
+    .all<{ id: string; label: string; address: string; lat: number; lon: number }>()
+    .catch(() => ({ results: [] }));
+  return c.json({ places: results });
+});
+
+app.put("/api/places", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as {
+    label?: string;
+    address?: string;
+    lat?: number;
+    lon?: number;
+  } | null;
+  const label = (body?.label || "home").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || "home";
+  const address = (body?.address || "").trim().slice(0, 140);
+  if (!address) return c.json({ error: "Address or city is required" }, 400);
+
+  let lat = typeof body?.lat === "number" && Number.isFinite(body.lat) ? body.lat : NaN;
+  let lon = typeof body?.lon === "number" && Number.isFinite(body.lon) ? body.lon : NaN;
+  let displayAddress = address;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    const geo = await geocodePlaceNominatim(address);
+    if (!geo) return c.json({ error: `Could not locate "${address}"` }, 400);
+    lat = geo.lat;
+    lon = geo.lon;
+    displayAddress = geo.displayName ? geo.displayName.split(",").slice(0, 2).join(",").trim() : address;
+  }
+
+  const placeId = `pl-${label}-${userId.slice(-8)}`;
+  await db
+    .prepare(
+      `INSERT INTO saved_places (id, user_id, label, address, lat, lon)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET address = excluded.address, lat = excluded.lat, lon = excluded.lon`
+    )
+    .bind(placeId, userId, label, displayAddress, lat, lon)
+    .run();
+  return c.json({ ok: true, place: { id: placeId, label, address: displayAddress, lat, lon } });
 });
 
 async function resolvePlaceCoordsD1(

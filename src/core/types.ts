@@ -31,6 +31,7 @@ export const IntentSchema = z.enum([
   "recall_memory",
   "link_channel",
   "approve_action",
+  "decline_action",
   "cancel_run",
   "help",
 ]);
