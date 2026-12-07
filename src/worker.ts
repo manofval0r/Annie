@@ -49,6 +49,7 @@ import {
   buildMapsDirectionsUrl,
   compileAutomationFromText,
   computeNextRun,
+  computeQuietEndIso,
   dispatchDiscordWebhook,
   evaluateCondition,
   fetchMajorHolidaysForYear,
@@ -86,6 +87,7 @@ import { lookupGroceryProduct, lookupWikipedia } from "./tools/knowledge.js";
 import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { buildWeekendPlan } from "./tools/planner.js";
 import { fetchRssSummary } from "./tools/rss.js";
+import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import {
   computeMonthlyBurn,
   extractSubscriptionFromText,
@@ -2132,7 +2134,33 @@ async function runD1Pipeline(
         }
         if (sitesRes.ok) {
           const data = (await sitesRes.json()) as { siteEntry?: Array<{ siteUrl?: string; permissionLevel?: string }> };
-          const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter(Boolean).slice(0, 5);
+          const sites = (data.siteEntry ?? []).map((s) => s.siteUrl).filter((u): u is string => Boolean(u)).slice(0, 5);
+          if (sites.length > 0) {
+            const end = now.toISOString().slice(0, 10);
+            const start = new Date(now.getTime() - 7 * 86400_000).toISOString().slice(0, 10);
+            const qRes = await fetch(
+              `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(sites[0])}/searchAnalytics/query`,
+              {
+                method: "POST",
+                headers: { Authorization: `Bearer ${gscToken}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ startDate: start, endDate: end, dimensions: ["query"], rowLimit: 3 }),
+                redirect: "manual",
+              }
+            ).catch(() => null);
+            if (qRes?.ok) {
+              const qd = (await qRes.json()) as { rows?: Array<{ keys?: string[]; clicks?: number; impressions?: number }> };
+              const topRows = (qd.rows ?? []).slice(0, 3);
+              if (topRows.length > 0) {
+                const lines = topRows.map((r) => `- "${sanitiseExternalData(r.keys?.[0] || "").clean}" (${r.clicks ?? 0} clicks, ${r.impressions ?? 0} impr)`);
+                return finish(
+                  parsed.intent,
+                  "completed",
+                  `**Search Console (7d — ${sites[0]}):**\n${lines.join("\n")}`,
+                  { usedTools: ["Search Console"] }
+                );
+              }
+            }
+          }
           const msgText = sites.length
             ? `**Search Console (Live):**\n${sites.map((s) => `- ${s}`).join("\n")}`
             : "**Search Console (Live):** No verified sites found on this Google account yet.";
@@ -2140,6 +2168,35 @@ async function runD1Pipeline(
         }
       }
     }
+
+    const tregToken = (await getGoogleTokenD1(db, userId, "treg")) || (process.env.TREG_TOKEN || "").trim();
+    const tregMap: Record<string, string> = {
+      tiktok: "anyapi.tiktok.search.videos",
+      search_console: "google.search_console.query",
+      adsense: "google.adsense.reports",
+    };
+    const tregEp = tregMap[source];
+    if (tregToken && !tregToken.startsWith("sandbox") && tregEp) {
+      const tUrl = `https://treg.to/call/${tregEp}`;
+      if (isUrlAllowed(tUrl).allowed) {
+        const tRes = await fetch(tUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Treg-Token": tregToken },
+          body: JSON.stringify({ query: sanitised.clean }),
+          redirect: "manual",
+        }).catch(() => null);
+        if (tRes?.ok) {
+          const raw = await tRes.text();
+          return finish(
+            parsed.intent,
+            "completed",
+            `**${source} (Treg Live):** ${sanitiseExternalData(raw).clean.slice(0, 320)}`,
+            { usedTools: ["Treg Gateway"] }
+          );
+        }
+      }
+    }
+
     return finish(
       parsed.intent,
       "completed",
@@ -3433,8 +3490,10 @@ async function runD1Pipeline(
     const repo = String(parsed.params.repo || "manofval0r/Annie");
     const url = `https://api.github.com/repos/${repo}`;
     if (isUrlAllowed(url).allowed) {
+      const userGhToken = await getGoogleTokenD1(db, userId, "github").catch(() => null);
+      const ghToken = (userGhToken && !userGhToken.startsWith("sandbox") ? userGhToken : "") || (process.env.GITHUB_TOKEN || "").trim();
       const headers: Record<string, string> = { "User-Agent": "AnnieAgent/1.0", Accept: "application/vnd.github+json" };
-      if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+      if (ghToken) headers.Authorization = `Bearer ${ghToken}`;
       const res = await fetch(url, { headers, redirect: "manual" });
       if (res.ok) {
         const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number; html_url?: string };
@@ -3544,8 +3603,8 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
       prefs?.quiet_enabled && isWithinQuietHours(now, prefs.timezone, prefs.quiet_start, prefs.quiet_end)
     );
 
-    if (inQuiet) {
-      const deliverAfter = new Date(now.getTime() + 8 * 3600_000).toISOString();
+    if (inQuiet && prefs) {
+      const deliverAfter = computeQuietEndIso(now, prefs.timezone, prefs.quiet_end);
       await db
         .prepare(
           "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -3620,6 +3679,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
       .first<{ timezone: string; quiet_enabled: number; quiet_start: number; quiet_end: number }>()
       .catch(() => null);
     if (subPrefs?.quiet_enabled && isWithinQuietHours(now, subPrefs.timezone, subPrefs.quiet_start, subPrefs.quiet_end)) {
+      const subDeliverAfter = computeQuietEndIso(now, subPrefs.timezone, subPrefs.quiet_end);
       await db
         .prepare(
           "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -3631,7 +3691,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
           body,
           "https://anny-bre.pages.dev",
           '["push"]',
-          new Date(now.getTime() + 8 * 3600_000).toISOString(),
+          subDeliverAfter,
           now.toISOString()
         )
         .run()
@@ -5230,12 +5290,66 @@ app.get("/api/connections", async (c) => {
   const { results: connections } = await c.env.DB.prepare("SELECT id, provider, scopes FROM oauth_connections WHERE user_id = ?")
     .bind(userId)
     .all();
+  const discordRow = await c.env.DB.prepare(
+    "SELECT id FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook' LIMIT 1"
+  )
+    .bind(userId)
+    .first<{ id: string }>()
+    .catch(() => null);
   return c.json({
     userId,
     connections,
     googleOAuthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
     mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
+    discordConfigured: Boolean(discordRow),
   });
+});
+
+app.post("/api/credentials", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as { provider?: string; token?: string } | null;
+  const provider = (body?.provider || "").trim().toLowerCase();
+  const token = (body?.token || "").trim();
+  if (!token) return c.json({ error: "Token or URL is required" }, 400);
+
+  if (provider === "discord_webhook") {
+    if (!isValidDiscordWebhookUrl(token)) return c.json({ error: "Invalid Discord webhook URL" }, 400);
+    await db
+      .prepare("INSERT OR REPLACE INTO notification_channels (id, user_id, channel, label, target, created_at) VALUES (?, ?, 'discord_webhook', 'Discord Webhook', ?, ?)")
+      .bind(`nc-disc-${userId.slice(-8)}`, userId, token, new Date().toISOString())
+      .run();
+    return c.json({ ok: true, provider });
+  }
+
+  if (provider !== "github" && provider !== "treg") {
+    return c.json({ error: "Unsupported provider (use github, treg, or discord_webhook)" }, 400);
+  }
+  const scopes = provider === "github" ? "repo:read" : "analytics.read";
+  await db
+    .prepare(
+      `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, scopes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token`
+    )
+    .bind(`oc-${provider}-${userId.slice(-8)}`, userId, provider, encryptSecret(token), scopes, new Date().toISOString())
+    .run();
+  return c.json({ ok: true, provider });
+});
+
+app.delete("/api/credentials/:provider", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const provider = c.req.param("provider").trim().toLowerCase();
+  if (provider === "discord_webhook") {
+    await db.prepare("DELETE FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook'").bind(userId).run();
+    return c.json({ ok: true });
+  }
+  await db.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider = ?").bind(userId, provider).run();
+  return c.json({ ok: true });
 });
 
 app.get("/auth/google", async (c) => {
@@ -5406,10 +5520,12 @@ app.post("/api/debug/tick", async (c) => {
 });
 
 app.post("/api/voice-escalate", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { message?: string };
+  syncEnv(c.env);
+  const body = (await c.req.json().catch(() => ({}))) as { toNumber?: string; message?: string };
   const message = String(body.message || "").trim();
   if (!message) return c.json({ error: "message is required" }, 400);
-  return c.json({ mode: "web_speech_fallback", spokenText: message, note: "Web Speech fallback active on edge." });
+  const result = await triggerVoiceReminder({ toNumber: body.toNumber, message });
+  return c.json(result);
 });
 
 app.post("/webhooks/telegram", async (c) => {
