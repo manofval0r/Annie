@@ -52,6 +52,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "treg.to",
   "api.telnyx.com",
   "api.groq.com",
+  "gateway.ai.cloudflare.com",
   "generativelanguage.googleapis.com",
   "gmail.googleapis.com",
   "www.googleapis.com",

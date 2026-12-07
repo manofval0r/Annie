@@ -19,6 +19,7 @@ import {
   Square,
   User,
   Volume2,
+  X,
   Zap,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
@@ -383,6 +384,10 @@ export default function App() {
   const [credToken, setCredToken] = useState("");
   const [savingCred, setSavingCred] = useState(false);
   const [discordConfigured, setDiscordConfigured] = useState(false);
+  const [mcpServers, setMcpServers] = useState<Array<{ id: string; name: string; endpointUrl: string; tools: Array<{ name: string }> }>>([]);
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpBearer, setMcpBearer] = useState("");
+  const [savingMcp, setSavingMcp] = useState(false);
 
   const showNotice = (text: string, tone: "error" | "info" = "info") => {
     setUiNotice({ text, tone });
@@ -580,6 +585,56 @@ export default function App() {
     }
   };
 
+  const refreshMcpClients = async () => {
+    try {
+      const res = await fetch("/api/mcp-clients");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          servers?: Array<{ id: string; name: string; endpointUrl: string; tools: Array<{ name: string }> }>;
+        };
+        setMcpServers(data.servers ?? []);
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
+  const handleAddMcpClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const endpointUrl = mcpUrl.trim();
+    if (!endpointUrl || savingMcp) return;
+    setSavingMcp(true);
+    try {
+      const res = await fetch("/api/mcp-clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpointUrl, bearerToken: mcpBearer.trim() || undefined }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        server?: { name: string; tools: Array<{ name: string }> };
+        warning?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setMcpUrl("");
+      setMcpBearer("");
+      await refreshMcpClients();
+      showNotice(
+        data.warning || `Connected ${data.server?.name || "MCP server"} (${data.server?.tools.length ?? 0} tools)`,
+        data.warning ? "error" : "info"
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Could not add MCP server", "error");
+    } finally {
+      setSavingMcp(false);
+    }
+  };
+
+  const handleDeleteMcpClient = async (id: string) => {
+    const res = await fetch(`/api/mcp-clients/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) await refreshMcpClients();
+  };
+
   const refreshEvents = async () => {
     try {
       const res = await fetch("/api/events");
@@ -602,7 +657,7 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       await refreshMe();
-      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshEvents()]);
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshEvents()]);
     })();
 
     const params = new URLSearchParams(window.location.search);
@@ -2084,8 +2139,8 @@ export default function App() {
                   </div>
                 </SpotlightCard>
 
-                {/* Quick Setup Strip: Home Location + Developer & Channel Keys */}
-                <div className="mb-6 grid gap-4 lg:grid-cols-2">
+                {/* Quick Setup Strip: Home Location + Vault Keys + Remote MCP */}
+                <div className="mb-6 grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
                   <form
                     onSubmit={(e) => void handleSaveHomePlace(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
@@ -2161,6 +2216,68 @@ export default function App() {
                         className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
                       >
                         {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={(e) => void handleAddMcpClient(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4 lg:col-span-2 xl:col-span-1"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                          Remote MCP Servers
+                        </span>
+                        <span className="tabular-nums text-[11px] font-semibold text-[#D6DCE2]">{mcpServers.length} linked</span>
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        Attach external Streamable HTTP MCP servers (`https://`) to discover tools.
+                      </p>
+                      {mcpServers.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {mcpServers.map((s) => (
+                            <span
+                              key={s.id}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 text-[11px] text-[#D6DCE2]"
+                            >
+                              <span>{s.name} ({s.tools.length})</span>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${s.name}`}
+                                onClick={() => void handleDeleteMcpClient(s.id)}
+                                className="text-[#A8B0B8] hover:text-[#F4F6F8]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="url"
+                        value={mcpUrl}
+                        onChange={(e) => setMcpUrl(e.target.value)}
+                        placeholder="https://mcp.example.com/mcp"
+                        aria-label="Remote MCP HTTPS endpoint"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <input
+                        type="password"
+                        value={mcpBearer}
+                        onChange={(e) => setMcpBearer(e.target.value)}
+                        placeholder="Bearer (opt)"
+                        aria-label="Optional MCP bearer token"
+                        className="min-h-[42px] w-28 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingMcp || !mcpUrl.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                      >
+                        {savingMcp ? "Linking..." : "Add MCP"}
                       </button>
                     </div>
                   </form>
