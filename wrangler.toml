@@ -14,6 +14,10 @@ binding = "MYBROWSER"
 [ai]
 binding = "AI"
 
+[[vectorize]]
+binding = "VECTORIZE"
+index_name = "annie-memories"
+
 [vars]
 LLM_PROVIDER = "hybrid"
 ALLOW_PAYMENTS = "false"
