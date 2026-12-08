@@ -16,6 +16,7 @@ import {
   buildTelegramCommandsPayload,
   parseSlashAndHash,
 } from "./core/commands.js";
+import { buildAgUiEvent } from "./core/ag-ui.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { ANNIE_MCP_TOOLS, dispatchMcpJsonRpc } from "./core/mcp-protocol.js";
 import { parseAndVerifyClientData, verifyPasskeyAssertion } from "./core/passkey.js";
@@ -744,6 +745,9 @@ async function runD1Pipeline(
   }
 
   const userHub = extra.userHub;
+  await notifyUserHub(userHub, userId, {
+    ...buildAgUiEvent("RUN_STARTED", runId, { channel: msg.channel }),
+  }).catch(() => {});
 
   const finish = async (
     intent: string,
@@ -778,6 +782,9 @@ async function runD1Pipeline(
       channel: msg.channel,
       ts: doneAt,
     });
+    await notifyUserHub(userHub, userId, {
+      ...buildAgUiEvent("RUN_FINISHED", runId, { intent, status, channel: msg.channel }),
+    }).catch(() => {});
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
     try {
       await ensureChatTable(db);
@@ -994,6 +1001,9 @@ async function runD1Pipeline(
   const parsed = extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
     : await parseIntent(sanitised.clean, undefined, now, conversationCtx);
+  await notifyUserHub(userHub, userId, {
+    ...buildAgUiEvent("TOOL_CALL_START", runId, { intent: parsed.intent, toolName: parsed.intent }),
+  }).catch(() => {});
   await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
   await d1AppendAudit(db, {
     runId,
@@ -5719,6 +5729,65 @@ app.post("/api/voice-escalate", async (c) => {
   if (!message) return c.json({ error: "message is required" }, 400);
   const result = await triggerVoiceReminder({ toNumber: body.toNumber, message });
   return c.json(result);
+});
+
+app.post("/api/voice/transcribe", async (c) => {
+  const ai = c.env.AI as { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined;
+  if (!ai || typeof ai.run !== "function") {
+    return c.json({ error: "Workers AI binding unavailable", fallback: "web_speech" }, 501);
+  }
+  const ctype = c.req.header("content-type") || "";
+  let audioBytes: Uint8Array;
+  let audioType = "audio/webm";
+  if (ctype.includes("multipart/form-data")) {
+    const form = await c.req.formData().catch(() => null);
+    const file = form?.get("audio") || form?.get("file");
+    if (!(file instanceof File)) return c.json({ error: "Missing audio file field" }, 400);
+    if (file.size === 0 || file.size > 4 * 1024 * 1024) return c.json({ error: "Audio exceeds 4 MB limit" }, 413);
+    audioBytes = new Uint8Array(await file.arrayBuffer());
+    if (file.type) audioType = file.type;
+  } else {
+    const buf = await c.req.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > 4 * 1024 * 1024) {
+      return c.json({ error: "Audio must be between 1 byte and 4 MB" }, 413);
+    }
+    audioBytes = new Uint8Array(buf);
+    if (ctype.startsWith("audio/")) audioType = ctype.split(";")[0].trim();
+  }
+  try {
+    const out = (await ai.run("@cf/deepgram/nova-3", {
+      audio: { body: [...audioBytes], contentType: audioType },
+    })) as { results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string }> }> }; text?: string };
+    const text =
+      out?.results?.channels?.[0]?.alternatives?.[0]?.transcript?.trim() ||
+      out?.text?.trim() ||
+      "";
+    return c.json({ ok: true, text, model: "deepgram/nova-3" });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : "Transcription failed" }, 502);
+  }
+});
+
+app.post("/api/voice/speak", async (c) => {
+  const ai = c.env.AI as { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined;
+  if (!ai || typeof ai.run !== "function") {
+    return c.json({ error: "Workers AI binding unavailable", fallback: "web_speech" }, 501);
+  }
+  const body = (await c.req.json().catch(() => null)) as { text?: string; speaker?: string } | null;
+  const text = (body?.text || "").trim().slice(0, 800);
+  if (!text) return c.json({ error: "text is required" }, 400);
+  try {
+    const out = await ai.run("@cf/deepgram/aura-1", {
+      text,
+      speaker: (body?.speaker || "asteria").slice(0, 24),
+    });
+    if (out instanceof ReadableStream || out instanceof ArrayBuffer || ArrayBuffer.isView(out)) {
+      return new Response(out as BodyInit, { headers: { "Content-Type": "audio/mpeg" } });
+    }
+    return c.json({ error: "Unexpected TTS audio format" }, 502);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : "TTS failed" }, 502);
+  }
 });
 
 app.post("/webhooks/telegram", async (c) => {

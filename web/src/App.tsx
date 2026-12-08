@@ -758,8 +758,12 @@ export default function App() {
       ws.onerror = () => setWsConnected(false);
       ws.onmessage = (ev) => {
         try {
-          const data = JSON.parse(String(ev.data)) as { type?: string; channel?: string };
-          if (data.type === "chat_update") {
+          const data = JSON.parse(String(ev.data)) as { type?: string; channel?: string; toolName?: string };
+          if (data.type === "TOOL_CALL_START" && data.toolName) {
+            setActiveTools([data.toolName]);
+          } else if (data.type === "RUN_FINISHED") {
+            void refreshEvents();
+          } else if (data.type === "chat_update") {
             if (data.channel && data.channel !== "web") void refreshMessages();
             void refreshEvents();
           } else if (data.type === "reminder_alert" || data.type === "automation_alert") {
