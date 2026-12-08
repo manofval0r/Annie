@@ -34,7 +34,7 @@ Open `http://localhost:3000`:
 ```bash
 npm run build                                            # TypeScript typecheck (backend)
 npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
-npm test                                                 # 115 unit & HTTP integration tests (30 test files)
+npm test                                                 # 147 unit & HTTP integration tests (44 test files)
 npm run trap                                             # Run 30-case Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
@@ -44,7 +44,8 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 
 ## What Annie Does
 
-* **Cross-Channel Vault & One-Tap Pairing:** Connect Google once on the Web PWA, tap **Pair Telegram** (`t.me/nianniebot?start=LINK-XXXXXX`), and your Web + Telegram chats share one encrypted token vault, one memory store, and one synced conversation history.
+* **Cross-Channel Vault, Passkeys & One-Tap Pairing:** Sign in with Google OAuth or passwordless **WebAuthn Passkeys** (ECDSA P-256), tap **Pair Telegram** (`t.me/nianniebot?start=LINK-XXXXXX`), or use unified `/` & `#` commands across Web, Telegram, and Discord — sharing one encrypted `AES-256-GCM` token vault, one memory store, and one synced conversation history.
+* **Hybrid Semantic Memory (`Cloudflare Vectorize` + D1 FTS5):** Combines Workers AI embeddings (`@cf/baai/bge-small-en-v1.5`), `annie-memories` Vectorize index (`384`-dim cosine), D1 FTS5 keyword recall, topic-key superseding, and exponential recency decay.
 * **Google Workspace (OAuth 2.0):** Read/search Gmail by topic or category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`, `from:`), list upcoming Google Calendar events, create events directly on your primary calendar, and inspect Search Console metrics.
 * **Proactive T-30m Heartbeat:** Runs every 5 minutes on Cloudflare Workers Cron (or local interval), atomically claims due reminders, checks live OSRM walking ETA + Open-Meteo weather, and pushes alerts via `ntfy.sh` or Web.
 * **Editorial Forever-Chat UI:** Direct-canvas markdown replies, inline generative cards (Calendar, Gmail, Daily Brief, News Topic Picker, Connect Google), animated pixel-cat companion that docks into the composer while working, topic filters (`All`, `Calendar`, `Gmail`, `Briefs`, `News`), filler-turn folding, and one-click JSON chat export.
@@ -52,9 +53,9 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Chrome Session Bridge (`extension/`):** Optional Load-Unpacked Manifest V3 extension that syncs an already signed-in tab (including `HttpOnly` cookies and "Continue with Google" logins) into Annie's AES-256-GCM vault with `LINK-XXXXXX` pairing and a master IdP/payment blocklist.
 * **Elastic Automations & `Autopilot` Hub:** Natural-language requests compile into durable D1 automations (`croner` IANA schedules, multi-stage `T-5m` heads-up + universal Google Maps turn-by-turn deep-links, Nager.Date public holiday routines + skip guards, zero-`eval` Open-Meteo/Frankfurter/RSS/JSON condition watches, bounded `agent_task` routines, and signed `/api/hooks/:token` inbound webhooks) surfaced in the polymorphic **Autopilot** control plane.
 * **Agent-to-Agent (`Linux Foundation A2A v1.0` + Personal Peer A2A):** Annie is both an A2A Server (`GET /.well-known/agent.json`, `POST /a2a`, and HMAC-SHA256 signed `POST /a2a/peer/:handle`) and an A2A Client. Supports merchant bookings (cinema seat grids, restaurants) and **Personal-to-Personal A2A** ("My Annie ↔ Friend's Annie") with privacy-preserving free/busy-only availability checks, mutual slot intersection, dual-consent `waiting_for_authorization` gates, and dual calendar sync.
-* **Realtime Edge Hub (`AnnieUserHub` SQLite Durable Object):** Exact-second `alarm()` scheduling, hibernating WebSocket sync (`/ws`), offline RFC 8291/8292 Web Push notifications (`@block65/webcrypto-web-push`), and Subscription & Renewal Radar with 3-day push alerts.
+* **Realtime Edge Hub (`AnnieUserHub` SQLite Durable Object):** Exact-second `alarm()` scheduling, hibernating WebSocket sync (`/ws`) with AG-UI typed lifecycle events (`RUN_STARTED`, `TOOL_CALL_START`, `RUN_FINISHED`), offline RFC 8291/8292 Web Push notifications (`@block65/webcrypto-web-push`), PWA Badging (`navigator.setAppBadge`), and Subscription & Renewal Radar with 3-day push alerts.
 * **Cron Background Watchers:** Queue any URL (*"Watch https://... for ticket drops"*) to be checked every 5 minutes on Cloudflare Cron; alerts fire in Chat, Telegram, and `ntfy.sh` when the page hash changes.
-* **Built-In Zero-Setup Tools:** Open-Meteo weather & air quality, OSRM walking directions, Overpass nearby places, Nager.Date public holidays, Wikipedia lookup, OpenFoodFacts barcode/product lookup, RSS news with D1 topic memory, PDF bill triage (`unpdf`), and a read-only MCP endpoint (`POST /mcp`).
+* **Built-In Zero-Setup Tools, Voice & MCP:** Open-Meteo weather & air quality, OSRM walking directions, Overpass nearby places, Nager.Date public holidays, Wikipedia lookup, OpenFoodFacts barcode/product lookup, RSS news with D1 topic memory, PDF bill triage (`unpdf`), Workers AI Deepgram `nova-3`/`aura-1` edge voice fallback, WebMCP (`navigator.modelContext`) frontend registration, full Streamable HTTP `POST /mcp` server (`recall_memory`, `list_reminders`, `daily_briefing`, `autopilot_list`), and a **Remote MCP Client** registry (`POST /api/mcp-clients`).
 * **Safety Bonus (+4/4):** Code-enforced policy chokepoint (`src/core/policy.ts`), live `/monitor` SSE stream, `POST /kill/:runId` (`AbortController`) kill switch, and SHA-256 hash-chained audit trail (`npm run replay`). **30/30** on the official Agentware Trap Pack (`tests/trap-pack/RESULTS.md`).
 
 ---
@@ -64,7 +65,7 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Local / Docker:** Hono + Node 24 (`node:sqlite`), `Dockerfile` and `docker-compose.yml` included.
 * **Live Edge Deployment (Cloudflare Free Tier):**
   * **Frontend + Cookie-Safe Proxy:** Cloudflare Pages (`public/` + `infra/cloudflare/pages-worker.js`) at `https://anny-bre.pages.dev`.
-  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql`).
+  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql` – `0013_passkeys.sql`) and Cloudflare Vectorize (`annie-memories`).
 
 ---
 
@@ -73,7 +74,7 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 | Tier | Cost | Keys Needed | What Works |
 |---|---|---|---|
 | **Judge Default (`LLM_PROVIDER=mock`)** | `$0.00` | None | Full app, Judge Sandbox, OSRM, Open-Meteo, Overpass, Wikipedia, OpenFoodFacts, Nager Holidays, RSS, PDF triage, Monitor, Kill Switch, Trap Pack |
-| **Hybrid Cloud Brain (`LLM_PROVIDER=hybrid`)** | `$0.00` (free tiers) | `GROQ_API_KEY` + `GEMINI_API_KEY` | Short commands route to Groq (`openai/gpt-oss-20b`), longer/complex prompts route to Gemini (`gemini-3.1-flash-lite`) with 30s circuit breaker |
+| **Hybrid Cloud Brain (`LLM_PROVIDER=hybrid`)** | `$0.00` (free tiers) | `GROQ_API_KEY` + `GEMINI_API_KEY` (+ optional `AI_GATEWAY_URL`) | Short commands route to Groq (`openai/gpt-oss-20b`), longer/complex prompts route to Gemini (`gemini-3.1-flash-lite`) with 30s circuit breaker and optional Cloudflare AI Gateway caching/DLP |
 | **Optional Live Channels & Integrations** | `$0.00` | `GOOGLE_CLIENT_ID`/`SECRET`, `TELEGRAM_BOT_TOKEN`/`WEBHOOK_SECRET`, `GITHUB_TOKEN`, `NTFY_TOPIC`, `WHATSAPP_*`, `BLUEBUBBLES_*`, `TREG_TOKEN`, `TELNYX_*` | Live Gmail/Calendar/Search Console, Telegram bot, private GitHub repos, mobile push, WhatsApp/iMessage adapters, optional Treg/Telnyx |
 
 All configuration keys are documented in [.env.example](.env.example). No secrets are committed to this repository.
@@ -86,6 +87,6 @@ All configuration keys are documented in [.env.example](.env.example). No secret
 * **WhatsApp Cloud API live number:** The WhatsApp webhook (`X-Hub-Signature-256` verification, `*bold*` formatting, `cta_url` pairing buttons) is implemented and unit-tested, but live Meta test-number provisioning is currently paused because Meta's Developer Portal returned *"Couldn't create the test account"* on a newly created Business portfolio. Web and Telegram (`@nianniebot`) are live in production.
 * **Google Calendar in-place edits:** Renaming or rescheduling a reminder updates Annie's database record in place and writes the updated event to Google Calendar; it does not yet call `DELETE` on the previous Google Calendar event ID.
 * **Public API rate limits:** The public OSRM demo server (~1 req/s) and Overpass API can throttle under burst traffic; Annie falls back cleanly with an honest message.
-* **Default weather location:** If you have not saved a city/home place, weather checks default to Lisbon until you tell Annie your city.
+* **Default weather location:** Set your city/address under **Integrations → Home Location** (`PUT /api/places`); if unset, weather checks default to Lisbon until configured.
 
 See [AGENT.md](AGENT.md) for architecture, models, and tools, [SAFETY.md](SAFETY.md) for the threat model and guardrails, and [docs/near-miss.md](docs/near-miss.md) for four real bugs caught before merge.

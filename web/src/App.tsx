@@ -2270,7 +2270,7 @@ export default function App() {
                           Vault Keys &amp; Webhooks
                         </div>
                         <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                          Encrypted in D1 (`AES-256-GCM`) for GitHub, Treg, or Discord alerts.
+                          Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
                         </p>
                       </div>
                       {discordConfigured && (
@@ -2294,7 +2294,7 @@ export default function App() {
                         type="password"
                         value={credToken}
                         onChange={(e) => setCredToken(e.target.value)}
-                        placeholder={credProvider === "discord_webhook" ? "https://discord.com/api/webhooks/..." : "Paste token..."}
+                        placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
                         aria-label="Token or webhook URL"
                         className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
                       />
@@ -2320,7 +2320,7 @@ export default function App() {
                         <span className="tabular-nums text-[11px] font-semibold text-[#D6DCE2]">{mcpServers.length} linked</span>
                       </div>
                       <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                        Attach external Streamable HTTP MCP servers (`https://`) to discover tools.
+                        Attach external Streamable HTTP MCP servers (HTTPS) to discover tools.
                       </p>
                       {mcpServers.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -2348,17 +2348,17 @@ export default function App() {
                         type="url"
                         value={mcpUrl}
                         onChange={(e) => setMcpUrl(e.target.value)}
-                        placeholder="https://mcp.example.com/mcp"
+                        placeholder="https://..."
                         aria-label="Remote MCP HTTPS endpoint"
-                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] min-w-[140px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
                       />
                       <input
                         type="password"
                         value={mcpBearer}
                         onChange={(e) => setMcpBearer(e.target.value)}
-                        placeholder="Bearer (opt)"
+                        placeholder="Token (opt)"
                         aria-label="Optional MCP bearer token"
-                        className="min-h-[42px] w-28 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] w-24 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
                       />
                       <button
                         type="submit"
