@@ -123,6 +123,7 @@ export function FloatingComposer({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recRef = useRef<InstanceType<SpeechRecCtor> | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
 
   const SpeechRec: SpeechRecCtor | undefined =
     typeof window !== "undefined"
@@ -130,6 +131,8 @@ export function FloatingComposer({
           .SpeechRecognition ||
         (window as unknown as { webkitSpeechRecognition?: SpeechRecCtor }).webkitSpeechRecognition)
       : undefined;
+  const canRecordAudio =
+    Boolean(SpeechRec) || (typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia));
 
   useEffect(() => {
     return () => {
@@ -199,34 +202,74 @@ export function FloatingComposer({
     inputRef.current?.focus();
   };
 
-  const toggleVoice = () => {
-    if (!SpeechRec || disabled) return;
+  const toggleVoice = async () => {
+    if (disabled) return;
     if (listening) {
       recRef.current?.stop();
+      if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+        mediaRecRef.current.stop();
+      }
       setListening(false);
       return;
     }
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.lang = navigator.language || "en-US";
-      const base = text.trim();
-      rec.onresult = (ev) => {
-        let spoken = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          spoken += ev.results[i]?.[0]?.transcript || "";
-        }
-        setText(base ? `${base} ${spoken.trim()}` : spoken.trim());
-      };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => {
+
+    // Fast zero-Neuron path when browser Web Speech API is supported
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.lang = navigator.language || "en-US";
+        const base = text.trim();
+        rec.onresult = (ev) => {
+          let spoken = "";
+          for (let i = 0; i < ev.results.length; i++) {
+            spoken += ev.results[i]?.[0]?.transcript || "";
+          }
+          setText(base ? `${base} ${spoken.trim()}` : spoken.trim());
+        };
+        rec.onerror = () => setListening(false);
+        rec.onend = () => {
+          setListening(false);
+          inputRef.current?.focus();
+        };
+        recRef.current = rec;
+        setListening(true);
+        rec.start();
+        return;
+      } catch {
         setListening(false);
-        inputRef.current?.focus();
+      }
+    }
+
+    // Universal fallback: record via MediaRecorder -> Workers AI @cf/deepgram/nova-3
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: BlobPart[] = [];
+      const mr = new MediaRecorder(stream);
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
-      recRef.current = rec;
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setListening(false);
+        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+        if (blob.size === 0) return;
+        const form = new FormData();
+        form.append("audio", blob, "voice.webm");
+        const res = await fetch("/api/voice/transcribe", { method: "POST", body: form }).catch(() => null);
+        if (res?.ok) {
+          const data = (await res.json().catch(() => ({}))) as { text?: string };
+          if (data.text) {
+            setText((cur) => (cur.trim() ? `${cur.trim()} ${data.text}` : data.text!));
+            inputRef.current?.focus();
+          }
+        }
+      };
+      mediaRecRef.current = mr;
       setListening(true);
-      rec.start();
+      mr.start();
     } catch {
       setListening(false);
     }
@@ -565,10 +608,10 @@ export function FloatingComposer({
               <Hash className="h-4 w-4" />
             </button>
 
-            {SpeechRec && (
+            {canRecordAudio && (
               <button
                 type="button"
-                onClick={toggleVoice}
+                onClick={() => void toggleVoice()}
                 disabled={disabled}
                 aria-label={listening ? "Stop voice input" : "Voice input"}
                 title={listening ? "Stop voice input" : "Dictate message"}
