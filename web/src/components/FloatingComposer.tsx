@@ -479,7 +479,7 @@ export function FloatingComposer({
           )}
         </AnimatePresence>
 
-        <div className="flex w-full items-center gap-2.5">
+        <div className="flex w-full min-w-0 items-center gap-1.5 sm:gap-2.5">
           <input
             ref={fileRef}
             type="file"
@@ -500,14 +500,14 @@ export function FloatingComposer({
             disabled={disabled}
             aria-label="Attach file or notice"
             title="Attach notice or file"
-            className="pointer-events-auto grid h-12 w-12 shrink-0 place-items-center rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] text-[#D6DCE2] shadow-xl transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#F4F6F8] hover:text-[#F4F6F8] active:scale-95 disabled:opacity-50"
+            className="pointer-events-auto grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] text-[#D6DCE2] shadow-xl transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#F4F6F8] hover:text-[#F4F6F8] active:scale-95 disabled:opacity-50 sm:h-12 sm:w-12"
           >
-            <Paperclip className="h-[19px] w-[19px]" />
+            <Paperclip className="h-[17px] w-[17px] sm:h-[19px] sm:w-[19px]" />
           </button>
 
           <form
             onSubmit={handleSubmit}
-            className="pointer-events-auto flex flex-1 items-center gap-1.5 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2.5 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8]"
+            className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8] sm:gap-1.5 sm:pl-2.5"
           >
             {showCat && (
               <motion.div layoutId="annie-mascot-hero" className="shrink-0 pl-1">
@@ -569,8 +569,8 @@ export function FloatingComposer({
                 }
                 aria-label="Message Annie"
                 disabled={disabled}
-                className={`min-w-[110px] flex-1 bg-transparent text-[15px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none ${
-                  showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2.5"
+                className={`min-w-0 flex-1 bg-transparent text-[14px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none sm:text-[15px] ${
+                  showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2"
                 }`}
               />
             </div>
@@ -588,7 +588,7 @@ export function FloatingComposer({
                   setText((cur) => (cur.startsWith("/") ? cur : `/${cur}`));
                   inputRef.current?.focus();
                 }}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
               >
                 <Slash className="h-4 w-4" />
               </button>
@@ -603,7 +603,7 @@ export function FloatingComposer({
                 setText((cur) => (cur.endsWith("#") ? cur : cur ? `${cur.trimEnd()} #` : "#"));
                 inputRef.current?.focus();
               }}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
             >
               <Hash className="h-4 w-4" />
             </button>
@@ -615,7 +615,7 @@ export function FloatingComposer({
                 disabled={disabled}
                 aria-label={listening ? "Stop voice input" : "Voice input"}
                 title={listening ? "Stop voice input" : "Dictate message"}
-                className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition disabled:opacity-40 ${
+                className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border transition disabled:opacity-40 sm:h-10 sm:w-10 ${
                   listening
                     ? "animate-pulse border-red-400/70 bg-red-500/20 text-red-300"
                     : "border-transparent text-[#A8B0B8] hover:border-[#A8B0B8]/25 hover:text-[#F4F6F8]"
@@ -628,7 +628,7 @@ export function FloatingComposer({
               type="submit"
               disabled={!canSend}
               aria-label="Send message"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#F4F6F8] text-[#0D0E11] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#F4F6F8] text-[#0D0E11] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40 sm:h-11 sm:w-11"
             >
               <ArrowRight className="h-[18px] w-[18px]" />
             </button>
