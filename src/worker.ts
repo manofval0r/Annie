@@ -49,6 +49,7 @@ import {
   runA2ANegotiation,
 } from "./tools/a2a.js";
 import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
+import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
 import {
   applyAutomationPatch,
@@ -367,6 +368,29 @@ interface CalendarEventCardItem {
   timeLabel: string;
   location?: string | null;
   source: "google" | "annie";
+}
+
+async function getCaldavAccountD1(
+  db: D1Database,
+  userId: string
+): Promise<{ serverUrl: string; username: string; password: string; calendarUrl: string | null; displayName: string | null } | null> {
+  const row = await db
+    .prepare("SELECT server_url, username, encrypted_password, calendar_url, display_name FROM caldav_accounts WHERE user_id = ?")
+    .bind(userId)
+    .first<{ server_url: string; username: string; encrypted_password: string; calendar_url: string | null; display_name: string | null }>()
+    .catch(() => null);
+  if (!row) return null;
+  try {
+    return {
+      serverUrl: row.server_url,
+      username: row.username,
+      password: decryptSecret(row.encrypted_password),
+      calendarUrl: row.calendar_url,
+      displayName: row.display_name,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchGoogleCalendarEventsD1(
@@ -1159,6 +1183,15 @@ async function runD1Pipeline(
       const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
       if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, title, eventAt, locationLabel);
     }
+    const caldavAcct = await getCaldavAccountD1(db, userId);
+    const caldavSync = caldavAcct?.calendarUrl
+      ? await createCaldavEvent(caldavAcct.calendarUrl, caldavAcct.username, caldavAcct.password, {
+          uid: reminderId,
+          title,
+          startIso: eventAt,
+          location: locationLabel,
+        })
+      : { created: false };
 
     await d1AppendAudit(db, {
       runId,
@@ -1304,7 +1337,8 @@ async function runD1Pipeline(
       rangeLabel = "Next 30 Days";
     }
 
-    const [gcalData, dbRems] = await Promise.all([
+    const caldavAcct = await getCaldavAccountD1(db, userId);
+    const [gcalData, dbRems, caldavEvents] = await Promise.all([
       fetchGoogleCalendarEventsD1(db, userId, startWindow.toISOString(), endWindow.toISOString(), now, timeZone),
       db
         .prepare(
@@ -1312,9 +1346,27 @@ async function runD1Pipeline(
         )
         .bind(userId, startWindow.toISOString(), endWindow.toISOString())
         .all<{ id: string; title: string; locationLabel: string | null; eventAt: string }>(),
+      caldavAcct?.calendarUrl
+        ? fetchCaldavEvents(caldavAcct.calendarUrl, caldavAcct.username, caldavAcct.password, startWindow.toISOString(), endWindow.toISOString())
+        : Promise.resolve([]),
     ]);
 
     const merged: CalendarEventCardItem[] = [...gcalData.events];
+    for (const ce of caldavEvents) {
+      const dup = merged.some(
+        (e) => e.title.toLowerCase() === ce.title.toLowerCase() && Math.abs(Date.parse(e.start) - Date.parse(ce.start)) < 120_000
+      );
+      if (!dup) {
+        merged.push({
+          id: ce.uid,
+          title: ce.title,
+          start: ce.start,
+          timeLabel: formatHumanDate(ce.start, now, timeZone),
+          location: ce.location ?? null,
+          source: "google",
+        });
+      }
+    }
     for (const r of dbRems.results) {
       const dup = merged.some(
         (e) => e.title.toLowerCase() === r.title.toLowerCase() && Math.abs(Date.parse(e.start) - Date.parse(r.eventAt)) < 120_000
@@ -1332,8 +1384,12 @@ async function runD1Pipeline(
     }
     merged.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 
-    const usedTools = gcalData.connected ? ["Google Calendar"] : ["Reminders"];
-    if (!gcalData.connected && merged.length === 0) {
+    const usedTools = [
+      ...(gcalData.connected ? ["Google Calendar"] : []),
+      ...(caldavAcct?.calendarUrl ? ["iCloud CalDAV"] : []),
+    ];
+    if (usedTools.length === 0) usedTools.push("Reminders");
+    if (!gcalData.connected && !caldavAcct?.calendarUrl && merged.length === 0) {
       const unlinked = buildUnlinkedGoogleResponse(
         msg.channel,
         userId,
@@ -6060,6 +6116,61 @@ app.delete("/api/mcp-clients/:id", async (c) => {
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
   const id = c.req.param("id");
   await db.prepare("DELETE FROM mcp_servers WHERE id = ? AND user_id = ?").bind(id, userId).run();
+  return c.json({ ok: true });
+});
+
+app.get("/api/caldav", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const row = await db
+    .prepare("SELECT server_url as serverUrl, username, calendar_url as calendarUrl, display_name as displayName FROM caldav_accounts WHERE user_id = ?")
+    .bind(userId)
+    .first<{ serverUrl: string; username: string; calendarUrl: string | null; displayName: string | null }>()
+    .catch(() => null);
+  return c.json({ connected: Boolean(row), account: row ?? null });
+});
+
+app.post("/api/caldav", async (c) => {
+  syncEnv(c.env);
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as {
+    serverUrl?: string;
+    username?: string;
+    appPassword?: string;
+  } | null;
+  const serverUrl = (body?.serverUrl || "https://caldav.icloud.com").trim();
+  const username = (body?.username || "").trim();
+  const appPassword = (body?.appPassword || "").trim();
+  if (!username || !appPassword) return c.json({ error: "Apple ID / username and app-specific password are required" }, 400);
+  const check = validateCaldavUrl(serverUrl);
+  if (!check.ok) return c.json({ error: check.error }, 400);
+
+  const disc = await discoverCaldavCalendar(check.url, username, appPassword);
+  if (!disc.ok) return c.json({ error: disc.error }, 400);
+
+  await db
+    .prepare(
+      `INSERT INTO caldav_accounts (user_id, server_url, username, encrypted_password, calendar_url, display_name, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET server_url = excluded.server_url, username = excluded.username, encrypted_password = excluded.encrypted_password, calendar_url = excluded.calendar_url, display_name = excluded.display_name, updated_at = excluded.updated_at`
+    )
+    .bind(userId, check.url, username, encryptSecret(appPassword), disc.calendarUrl, disc.displayName, new Date().toISOString())
+    .run();
+
+  return c.json({
+    ok: true,
+    account: { serverUrl: check.url, username, calendarUrl: disc.calendarUrl, displayName: disc.displayName },
+  });
+});
+
+app.delete("/api/caldav", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  await db.prepare("DELETE FROM caldav_accounts WHERE user_id = ?").bind(userId).run();
   return c.json({ ok: true });
 });
 
