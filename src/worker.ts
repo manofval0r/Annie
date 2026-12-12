@@ -1844,7 +1844,7 @@ async function runD1Pipeline(
           : /Lisbon/i.test(timeZone)
             ? "PT"
             : "NG";
-    const [rems, gcalData, weather, holidays, gmailToken] = await Promise.all([
+    const [rems, gcalData, weather, holidays, gmailToken, digestPrefsRes, pendingApprRow, spendRow] = await Promise.all([
       db
         .prepare("SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
         .bind(userId, dayStart.toISOString(), horizon)
@@ -1853,7 +1853,29 @@ async function runD1Pipeline(
       fetchOpenMeteoWeather(weatherLat, weatherLon),
       fetchUpcomingHolidays(holidayCountry, now),
       getGoogleTokenD1(db, userId, "google_gmail"),
+      db
+        .prepare("SELECT section, muted, snoozed_until as snoozedUntil FROM digest_preferences WHERE user_id = ?")
+        .bind(userId)
+        .all<{ section: string; muted: number; snoozedUntil: string | null }>()
+        .catch(() => ({ results: [] as Array<{ section: string; muted: number; snoozedUntil: string | null }> })),
+      db
+        .prepare("SELECT COUNT(*) as cnt FROM approvals WHERE user_id = ? AND used = 0")
+        .bind(userId)
+        .first<{ cnt: number }>()
+        .catch(() => ({ cnt: 0 })),
+      db
+        .prepare("SELECT SUM(amount_base) as total FROM expense_ledger WHERE user_id = ? AND occurred_at LIKE ?")
+        .bind(userId, `${now.toISOString().slice(0, 7)}%`)
+        .first<{ total: number | null }>()
+        .catch(() => ({ total: null })),
     ]);
+    const suppressedSections = new Set(
+      digestPrefsRes.results
+        .filter((p) => p.muted === 1 || (p.snoozedUntil && Date.parse(p.snoozedUntil) > now.getTime()))
+        .map((p) => p.section)
+    );
+    const pendingApprovalsCount = Number(pendingApprRow?.cnt ?? 0);
+    const monthlySpendUsd = spendRow?.total ? Number(spendRow.total) : null;
 
     let unreadCount: number | null = null;
     if (gmailToken && !gmailToken.startsWith("sandbox")) {
@@ -1910,10 +1932,16 @@ async function runD1Pipeline(
       usedTools,
       uiCard: {
         type: "briefing",
-        weather: weather ? { tempC: weather.tempC, rainProbability: weather.rainProbability, summary: weather.summary } : null,
-        events: events.slice(0, 5),
-        unreadCount,
-        holiday: holidays[0] ? { name: holidays[0].name, date: holidays[0].date } : null,
+        weather:
+          !suppressedSections.has("weather") && weather
+            ? { tempC: weather.tempC, rainProbability: weather.rainProbability, summary: weather.summary }
+            : null,
+        events: suppressedSections.has("schedule") ? [] : events.slice(0, 5),
+        unreadCount: suppressedSections.has("inbox") ? null : unreadCount,
+        holiday: !suppressedSections.has("holiday") && holidays[0] ? { name: holidays[0].name, date: holidays[0].date } : null,
+        pendingApprovalsCount,
+        monthlySpendUsd: suppressedSections.has("expenses") ? null : monthlySpendUsd,
+        mutedSections: [...suppressedSections],
       },
     });
   }
@@ -6424,6 +6452,51 @@ app.post("/api/expenses/sync-gmail", async (c) => {
     if (r.inserted) added++;
   }
   return c.json({ ok: true, scanned: (listData.messages ?? []).length, added });
+});
+
+const ALLOWED_DIGEST_SECTIONS = new Set(["weather", "inbox", "schedule", "holiday", "expenses"]);
+
+app.get("/api/digest/preferences", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const { results } = await db
+    .prepare("SELECT section, muted, snoozed_until as snoozedUntil FROM digest_preferences WHERE user_id = ?")
+    .bind(userId)
+    .all<{ section: string; muted: number; snoozedUntil: string | null }>()
+    .catch(() => ({ results: [] }));
+  return c.json({ preferences: results });
+});
+
+app.post("/api/digest/feedback", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as {
+    section?: string;
+    action?: "mute" | "unmute" | "snooze_2h" | "snooze_tomorrow";
+  } | null;
+  const section = (body?.section || "").trim().toLowerCase();
+  const action = body?.action;
+  if (!ALLOWED_DIGEST_SECTIONS.has(section) || !action) {
+    return c.json({ error: "Valid section and action (mute|unmute|snooze_2h|snooze_tomorrow) required" }, 400);
+  }
+  const now = new Date();
+  let muted = 0;
+  let snoozedUntil: string | null = null;
+  if (action === "mute") muted = 1;
+  else if (action === "snooze_2h") snoozedUntil = new Date(now.getTime() + 2 * 3600_000).toISOString();
+  else if (action === "snooze_tomorrow") snoozedUntil = new Date(now.getTime() + 24 * 3600_000).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO digest_preferences (user_id, section, muted, snoozed_until, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, section) DO UPDATE SET muted = excluded.muted, snoozed_until = excluded.snoozed_until, updated_at = excluded.updated_at`
+    )
+    .bind(userId, section, muted, snoozedUntil, now.toISOString())
+    .run();
+  return c.json({ ok: true, section, action, muted: Boolean(muted), snoozedUntil });
 });
 
 app.post("/mcp", async (c) => {
