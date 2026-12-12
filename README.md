@@ -34,7 +34,7 @@ Open `http://localhost:3000`:
 ```bash
 npm run build                                            # TypeScript typecheck (backend)
 npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
-npm test                                                 # 147 unit & HTTP integration tests (44 test files)
+npm test                                                 # 152 unit & HTTP integration tests (46 test files)
 npm run trap                                             # Run 30-case Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
@@ -46,7 +46,8 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 
 * **Cross-Channel Vault, Passkeys & One-Tap Pairing:** Sign in with Google OAuth or passwordless **WebAuthn Passkeys** (ECDSA P-256), tap **Pair Telegram** (`t.me/nianniebot?start=LINK-XXXXXX`), or use unified `/` & `#` commands across Web, Telegram, and Discord — sharing one encrypted `AES-256-GCM` token vault, one memory store, and one synced conversation history.
 * **Hybrid Semantic Memory (`Cloudflare Vectorize` + D1 FTS5):** Combines Workers AI embeddings (`@cf/baai/bge-small-en-v1.5`), `annie-memories` Vectorize index (`384`-dim cosine), D1 FTS5 keyword recall, topic-key superseding, and exponential recency decay.
-* **Google Workspace (OAuth 2.0):** Read/search Gmail by topic or category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`, `from:`), list upcoming Google Calendar events, create events directly on your primary calendar, and inspect Search Console metrics.
+* **Google Workspace & Apple iCloud / CalDAV:** Read/search Gmail by topic or category (`jobs`, `promotions`, `updates`, `social`, `starred`, `bills`, `from:`), list and create events on Google Calendar or any RFC 4791 **CalDAV / Apple iCloud** calendar (`PROPFIND`/`REPORT`/`PUT` with AES-256-GCM app-specific credentials), and inspect Search Console metrics.
+* **Expense & Receipt Radar + QuietPulse 3-Tier Briefings:** Zero-token multi-currency receipt extraction (`$`, `€`, `£`, `₦`, `CAD`, `AUD`) with Gmail sync, monthly category budgets (`80%`/`100%` alerts), and a 3-tier **QuietPulse** daily brief (Tier 1 Critical Decisions, Tier 2 Momentum & Prep with `Snooze 2h` / `Less` feedback + one-click `Restore`, Tier 3 collapsed Ambient Radar).
 * **Proactive T-30m Heartbeat:** Runs every 5 minutes on Cloudflare Workers Cron (or local interval), atomically claims due reminders, checks live OSRM walking ETA + Open-Meteo weather, and pushes alerts via `ntfy.sh` or Web.
 * **Editorial Forever-Chat UI:** Direct-canvas markdown replies, inline generative cards (Calendar, Gmail, Daily Brief, News Topic Picker, Connect Google), animated pixel-cat companion that docks into the composer while working, topic filters (`All`, `Calendar`, `Gmail`, `Briefs`, `News`), filler-turn folding, and one-click JSON chat export.
 * **Background Headless Browser (`Cloudflare Browser Rendering`):** Runs real headless Chromium on Cloudflare Workers (`[browser] binding = "MYBROWSER"`) to visit live public websites, extract sanitised content (quarantining page-level prompt injections), and return a live screenshot card inline in Chat.
@@ -65,7 +66,7 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Local / Docker:** Hono + Node 24 (`node:sqlite`), `Dockerfile` and `docker-compose.yml` included.
 * **Live Edge Deployment (Cloudflare Free Tier):**
   * **Frontend + Cookie-Safe Proxy:** Cloudflare Pages (`public/` + `infra/cloudflare/pages-worker.js`) at `https://anny-bre.pages.dev`.
-  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql` – `0013_passkeys.sql`) and Cloudflare Vectorize (`annie-memories`).
+  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql` – `0016_digest_prefs.sql`, 41 tables) and Cloudflare Vectorize (`annie-memories`).
 
 ---
 

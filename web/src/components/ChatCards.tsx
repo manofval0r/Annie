@@ -313,7 +313,9 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   const [approvalChoice, setApprovalChoice] = useState<"pending" | "approved" | "declined">("pending");
   const [ambientOpen, setAmbientOpen] = useState(false);
   const [digestFeedbackNote, setDigestFeedbackNote] = useState<string | null>(null);
-  const [localHiddenSections, setLocalHiddenSections] = useState<string[]>([]);
+  const [hiddenSections, setHiddenSections] = useState<string[]>(() =>
+    card.type === "briefing" && card.mutedSections ? card.mutedSections : []
+  );
 
   const sendDigestFeedback = async (section: string, action: "mute" | "unmute" | "snooze_2h" | "snooze_tomorrow") => {
     const res = await fetch("/api/digest/feedback", {
@@ -323,10 +325,10 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     }).catch(() => null);
     if (res?.ok) {
       if (action === "unmute") {
-        setLocalHiddenSections((prev) => prev.filter((s) => s !== section));
+        setHiddenSections((prev) => prev.filter((s) => s !== section));
         setDigestFeedbackNote(`Restored ${section} in future briefs.`);
       } else {
-        setLocalHiddenSections((prev) => (prev.includes(section) ? prev : [...prev, section]));
+        setHiddenSections((prev) => (prev.includes(section) ? prev : [...prev, section]));
         setDigestFeedbackNote(
           action === "mute" ? `Muted ${section} from future briefs.` : `Snoozed ${section} (${action === "snooze_2h" ? "2h" : "24h"}).`
         );
@@ -1141,11 +1143,11 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
-  const showWeather = Boolean(card.weather) && !localHiddenSections.includes("weather");
-  const showInbox = !localHiddenSections.includes("inbox");
-  const showSchedule = card.events.length > 0 && !localHiddenSections.includes("schedule");
-  const showHoliday = Boolean(card.holiday) && !localHiddenSections.includes("holiday");
-  const showSpend = typeof card.monthlySpendUsd === "number" && card.monthlySpendUsd > 0 && !localHiddenSections.includes("expenses");
+  const showWeather = Boolean(card.weather) && !hiddenSections.includes("weather");
+  const showInbox = !hiddenSections.includes("inbox");
+  const showSchedule = card.events.length > 0 && !hiddenSections.includes("schedule");
+  const showHoliday = Boolean(card.holiday) && !hiddenSections.includes("holiday");
+  const showSpend = typeof card.monthlySpendUsd === "number" && card.monthlySpendUsd > 0 && !hiddenSections.includes("expenses");
   const hasCritical = (card.pendingApprovalsCount ?? 0) > 0;
 
   return (
@@ -1245,7 +1247,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
       )}
 
       {/* Tier 3: Ambient Radar (Collapsed by Default) */}
-      {(showHoliday || showSpend || (card.mutedSections && card.mutedSections.length > 0)) && (
+      {(showHoliday || showSpend) && (
         <div className="rounded-lg border border-[#A8B0B8]/12 bg-[#14161A]/70">
           <button
             type="button"
@@ -1286,23 +1288,24 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                   </button>
                 </div>
               )}
-              {card.mutedSections && card.mutedSections.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px]">Hidden:</span>
-                  {card.mutedSections.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => void sendDigestFeedback(s, "unmute")}
-                      className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 text-[11px] text-[#D6DCE2] hover:border-[#F4F6F8]"
-                    >
-                      Restore {s}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           )}
+        </div>
+      )}
+
+      {hiddenSections.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[#A8B0B8]">
+          <span>Hidden:</span>
+          {hiddenSections.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => void sendDigestFeedback(s, "unmute")}
+              className="rounded-md border border-[#A8B0B8]/25 bg-[#14161A] px-2.5 py-1 text-[11px] font-semibold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+            >
+              Restore {s}
+            </button>
+          ))}
         </div>
       )}
 

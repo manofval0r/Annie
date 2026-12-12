@@ -1903,14 +1903,14 @@ export default function App() {
                     <div className="relative h-4 overflow-hidden">
                       <AnimatePresence mode="wait">
                         <motion.span
-                          key={busy ? workingStatus : activeTools[toolIndex] || "Annie"}
+                          key={busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
                           initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -8 }}
                           transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
                           className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
                         >
-                          {busy ? workingStatus : activeTools[toolIndex]}
+                          {busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
                         </motion.span>
                       </AnimatePresence>
                     </div>
@@ -2344,12 +2344,12 @@ export default function App() {
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <select
                         aria-label="Credential provider"
                         value={credProvider}
                         onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
-                        className="h-[42px] rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] font-semibold text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] shrink-0 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
                       >
                         <option value="github">GitHub PAT</option>
                         <option value="treg">Treg Token</option>
@@ -2361,12 +2361,12 @@ export default function App() {
                         onChange={(e) => setCredToken(e.target.value)}
                         placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
                         aria-label="Token or webhook URL"
-                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingCred || !credToken.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
                       >
                         {savingCred ? "Saving..." : "Save"}
                       </button>
