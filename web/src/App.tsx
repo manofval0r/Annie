@@ -395,6 +395,7 @@ export default function App() {
   const [mcpUrl, setMcpUrl] = useState("");
   const [mcpBearer, setMcpBearer] = useState("");
   const [savingMcp, setSavingMcp] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const handleSendRef = useRef<(text: string) => Promise<void> | void>(() => {});
 
@@ -613,6 +614,7 @@ export default function App() {
     const endpointUrl = mcpUrl.trim();
     if (!endpointUrl || savingMcp) return;
     setSavingMcp(true);
+    setMcpError(null);
     try {
       const res = await fetch("/api/mcp-clients", {
         method: "POST",
@@ -633,7 +635,9 @@ export default function App() {
         data.warning ? "error" : "info"
       );
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : "Could not add MCP server", "error");
+      const msg = err instanceof Error ? err.message : "Could not add MCP server";
+      setMcpError(msg);
+      showNotice(msg, "error");
     } finally {
       setSavingMcp(false);
     }
@@ -1931,7 +1935,7 @@ export default function App() {
                           );
                         })}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className={`flex items-center gap-2 ${busy || activeTools.length > 0 ? "md:pr-44" : ""}`}>
                         <button
                           type="button"
                           onClick={() => setHistoryRevealed(false)}
@@ -2284,7 +2288,7 @@ export default function App() {
                         aria-label="Credential provider"
                         value={credProvider}
                         onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
-                        className="min-h-[42px] rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] font-semibold text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] font-semibold text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
                       >
                         <option value="github">GitHub PAT</option>
                         <option value="treg">Treg Token</option>
@@ -2368,6 +2372,11 @@ export default function App() {
                         {savingMcp ? "Linking..." : "Add MCP"}
                       </button>
                     </div>
+                    {mcpError && (
+                      <div role="alert" className="text-[12px] font-semibold text-red-300">
+                        {mcpError}
+                      </div>
+                    )}
                   </form>
                 </div>
 
