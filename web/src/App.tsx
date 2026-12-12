@@ -396,6 +396,12 @@ export default function App() {
   const [mcpBearer, setMcpBearer] = useState("");
   const [savingMcp, setSavingMcp] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  const [caldavAccount, setCaldavAccount] = useState<{ serverUrl: string; username: string; displayName: string | null } | null>(null);
+  const [caldavServer, setCaldavServer] = useState("https://caldav.icloud.com");
+  const [caldavUser, setCaldavUser] = useState("");
+  const [caldavPass, setCaldavPass] = useState("");
+  const [savingCaldav, setSavingCaldav] = useState(false);
+  const [caldavError, setCaldavError] = useState<string | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const handleSendRef = useRef<(text: string) => Promise<void> | void>(() => {});
 
@@ -648,6 +654,61 @@ export default function App() {
     if (res.ok) await refreshMcpClients();
   };
 
+  const refreshCaldav = async () => {
+    try {
+      const res = await fetch("/api/caldav");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          connected?: boolean;
+          account?: { serverUrl: string; username: string; displayName: string | null } | null;
+        };
+        setCaldavAccount(data.connected ? data.account ?? null : null);
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
+  const handleConnectCaldav = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!caldavUser.trim() || !caldavPass.trim() || savingCaldav) return;
+    setSavingCaldav(true);
+    setCaldavError(null);
+    try {
+      const res = await fetch("/api/caldav", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serverUrl: caldavServer.trim() || "https://caldav.icloud.com",
+          username: caldavUser.trim(),
+          appPassword: caldavPass.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        account?: { serverUrl: string; username: string; displayName: string | null };
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setCaldavPass("");
+      setCaldavAccount(data.account ?? null);
+      showNotice(`Connected ${data.account?.displayName || "CalDAV Calendar"}`, "info");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not connect CalDAV";
+      setCaldavError(msg);
+      showNotice(msg, "error");
+    } finally {
+      setSavingCaldav(false);
+    }
+  };
+
+  const handleDisconnectCaldav = async () => {
+    const res = await fetch("/api/caldav", { method: "DELETE" });
+    if (res.ok) {
+      setCaldavAccount(null);
+      showNotice("Disconnected CalDAV calendar", "info");
+    }
+  };
+
   const refreshEvents = async () => {
     try {
       const res = await fetch("/api/events");
@@ -689,7 +750,7 @@ export default function App() {
   useEffect(() => {
     void (async () => {
       await refreshMe();
-      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshEvents()]);
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshCaldav(), refreshEvents()]);
     })();
 
     const params = new URLSearchParams(window.location.search);
@@ -1126,7 +1187,7 @@ export default function App() {
         return;
       }
       await refreshMe();
-      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshEvents()]);
+      await Promise.all([refreshMessages(), refreshReminders(), refreshConnections(), refreshPlaces(), refreshMcpClients(), refreshCaldav(), refreshEvents()]);
       showNotice("Signed in with Passkey", "info");
     } finally {
       setPasskeyBusy(false);
@@ -2231,8 +2292,8 @@ export default function App() {
                   </div>
                 </SpotlightCard>
 
-                {/* Quick Setup Strip: Home Location + Vault Keys + Remote MCP */}
-                <div className="mb-6 grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+                {/* Quick Setup Strip: 2x2 Balanced Grid */}
+                <div className="mb-6 grid gap-4 lg:grid-cols-2">
                   <form
                     onSubmit={(e) => void handleSaveHomePlace(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
@@ -2314,7 +2375,7 @@ export default function App() {
 
                   <form
                     onSubmit={(e) => void handleAddMcpClient(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4 lg:col-span-2 xl:col-span-1"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
@@ -2375,6 +2436,71 @@ export default function App() {
                     {mcpError && (
                       <div role="alert" className="text-[12px] font-semibold text-red-300">
                         {mcpError}
+                      </div>
+                    )}
+                  </form>
+
+                  <form
+                    onSubmit={(e) => void handleConnectCaldav(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                          Apple iCloud / CalDAV
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                          {caldavAccount
+                            ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
+                            : "Sync Apple Calendar events using an App-Specific Password."}
+                        </p>
+                      </div>
+                      {caldavAccount && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectCaldav()}
+                          className="rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]/50"
+                        >
+                          Disconnect
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="url"
+                        value={caldavServer}
+                        onChange={(e) => setCaldavServer(e.target.value)}
+                        placeholder="https://caldav.icloud.com"
+                        aria-label="CalDAV server URL"
+                        className="min-h-[42px] w-44 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <input
+                        type="text"
+                        value={caldavUser}
+                        onChange={(e) => setCaldavUser(e.target.value)}
+                        placeholder="Apple ID email"
+                        aria-label="CalDAV username or Apple ID"
+                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <input
+                        type="password"
+                        value={caldavPass}
+                        onChange={(e) => setCaldavPass(e.target.value)}
+                        placeholder="App password"
+                        aria-label="CalDAV app-specific password"
+                        className="min-h-[42px] w-32 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                      >
+                        {savingCaldav ? "Syncing..." : "Connect"}
+                      </button>
+                    </div>
+                    {caldavError && (
+                      <div role="alert" className="text-[12px] font-semibold text-red-300">
+                        {caldavError}
                       </div>
                     )}
                   </form>
