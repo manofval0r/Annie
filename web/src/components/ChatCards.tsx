@@ -42,6 +42,9 @@ export type UiCard =
       events: Array<{ id: string; title: string; timeLabel: string; location?: string | null }>;
       unreadCount: number | null;
       holiday: { name: string; date: string } | null;
+      pendingApprovalsCount?: number;
+      monthlySpendUsd?: number | null;
+      mutedSections?: string[];
     }
   | {
       type: "news_prefs";
@@ -308,6 +311,28 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   const [cookieDraft, setCookieDraft] = useState("");
   const [authStatus, setAuthStatus] = useState<string | null>(null);
   const [approvalChoice, setApprovalChoice] = useState<"pending" | "approved" | "declined">("pending");
+  const [ambientOpen, setAmbientOpen] = useState(false);
+  const [digestFeedbackNote, setDigestFeedbackNote] = useState<string | null>(null);
+  const [localHiddenSections, setLocalHiddenSections] = useState<string[]>([]);
+
+  const sendDigestFeedback = async (section: string, action: "mute" | "unmute" | "snooze_2h" | "snooze_tomorrow") => {
+    const res = await fetch("/api/digest/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ section, action }),
+    }).catch(() => null);
+    if (res?.ok) {
+      if (action === "unmute") {
+        setLocalHiddenSections((prev) => prev.filter((s) => s !== section));
+        setDigestFeedbackNote(`Restored ${section} in future briefs.`);
+      } else {
+        setLocalHiddenSections((prev) => (prev.includes(section) ? prev : [...prev, section]));
+        setDigestFeedbackNote(
+          action === "mute" ? `Muted ${section} from future briefs.` : `Snoozed ${section} (${action === "snooze_2h" ? "2h" : "24h"}).`
+        );
+      }
+    }
+  };
 
   if (card.type === "connect") {
     const href = safeHref(card.actionUrl);
@@ -1116,14 +1141,49 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
+  const showWeather = Boolean(card.weather) && !localHiddenSections.includes("weather");
+  const showInbox = !localHiddenSections.includes("inbox");
+  const showSchedule = card.events.length > 0 && !localHiddenSections.includes("schedule");
+  const showHoliday = Boolean(card.holiday) && !localHiddenSections.includes("holiday");
+  const showSpend = typeof card.monthlySpendUsd === "number" && card.monthlySpendUsd > 0 && !localHiddenSections.includes("expenses");
+  const hasCritical = (card.pendingApprovalsCount ?? 0) > 0;
+
   return (
     <div className="mt-3 space-y-2.5 rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11] p-4">
+      {/* Tier 1: Critical Decisions */}
+      {hasCritical && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2.5">
+          <div className="text-[12.5px] font-bold text-amber-200">
+            {card.pendingApprovalsCount} pending approval{card.pendingApprovalsCount === 1 ? "" : "s"} awaiting your decision
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSendPrompt("/autopilot")}
+            className="min-h-[32px] rounded-lg bg-[#F4F6F8] px-3 text-[11.5px] font-extrabold text-[#0D0E11] transition hover:bg-white disabled:opacity-40"
+          >
+            Review Now
+          </button>
+        </div>
+      )}
+
+      {/* Tier 2: Momentum & Prep */}
       <div className="grid grid-cols-2 gap-2.5">
-        {card.weather && (
+        {showWeather && card.weather && (
           <div className="rounded-lg border border-[#A8B0B8]/15 bg-[#1A1C20]/70 p-3">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[#A8B0B8]">
-              <CloudSun className="h-3.5 w-3.5" />
-              Weather
+            <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-[#A8B0B8]">
+              <span className="flex items-center gap-1.5">
+                <CloudSun className="h-3.5 w-3.5" />
+                Weather
+              </span>
+              <button
+                type="button"
+                onClick={() => void sendDigestFeedback("weather", "mute")}
+                className="text-[10.5px] text-[#A8B0B8]/80 hover:text-[#F4F6F8]"
+                title="Show less weather in briefs"
+              >
+                Less
+              </button>
             </div>
             <div className="mt-1 text-[17px] font-extrabold text-[#F4F6F8]">{card.weather.tempC}°C</div>
             <div className="text-[12px] text-[#D6DCE2]">
@@ -1131,24 +1191,48 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             </div>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => onSendPrompt("Check my unread emails")}
-          className="rounded-lg border border-[#A8B0B8]/15 bg-[#1A1C20]/70 p-3 text-left transition hover:border-[#D6DCE2]/40"
-        >
-          <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[#A8B0B8]">
-            <Mail className="h-3.5 w-3.5" />
-            Inbox
+        {showInbox && (
+          <div className="rounded-lg border border-[#A8B0B8]/15 bg-[#1A1C20]/70 p-3">
+            <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-[#A8B0B8]">
+              <span className="flex items-center gap-1.5">
+                <Mail className="h-3.5 w-3.5" />
+                Inbox
+              </span>
+              <button
+                type="button"
+                onClick={() => void sendDigestFeedback("inbox", "snooze_2h")}
+                className="text-[10.5px] text-[#A8B0B8]/80 hover:text-[#F4F6F8]"
+                title="Snooze inbox summary for 2 hours"
+              >
+                Snooze 2h
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSendPrompt("Check my unread emails")}
+              className="mt-1 block w-full text-left"
+            >
+              <div className="text-[17px] font-extrabold text-[#F4F6F8]">
+                {card.unreadCount !== null ? `${card.unreadCount} unread` : "Not linked"}
+              </div>
+              <div className="text-[12px] text-[#D6DCE2]">Tap to check mail</div>
+            </button>
           </div>
-          <div className="mt-1 text-[17px] font-extrabold text-[#F4F6F8]">
-            {card.unreadCount !== null ? `${card.unreadCount} unread` : "Not linked"}
-          </div>
-          <div className="text-[12px] text-[#D6DCE2]">Tap to check mail</div>
-        </button>
+        )}
       </div>
-      {card.events.length > 0 && (
+
+      {showSchedule && (
         <div className="rounded-lg border border-[#A8B0B8]/15 bg-[#1A1C20]/50 p-3">
-          <div className="text-[11.5px] font-bold text-[#A8B0B8]">Upcoming Schedule</div>
+          <div className="flex items-center justify-between text-[11.5px] font-bold text-[#A8B0B8]">
+            <span>Upcoming Schedule</span>
+            <button
+              type="button"
+              onClick={() => void sendDigestFeedback("schedule", "snooze_2h")}
+              className="text-[10.5px] hover:text-[#F4F6F8]"
+            >
+              Snooze 2h
+            </button>
+          </div>
           <div className="mt-1.5 space-y-1">
             {card.events.slice(0, 3).map((ev) => (
               <div key={ev.id} className="flex items-center justify-between gap-2 text-[13px]">
@@ -1159,9 +1243,72 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
           </div>
         </div>
       )}
-      {card.holiday && (
-        <div className="text-[12px] text-[#A8B0B8]">
-          Next public holiday: <strong className="text-[#D6DCE2]">{card.holiday.name}</strong> ({card.holiday.date})
+
+      {/* Tier 3: Ambient Radar (Collapsed by Default) */}
+      {(showHoliday || showSpend || (card.mutedSections && card.mutedSections.length > 0)) && (
+        <div className="rounded-lg border border-[#A8B0B8]/12 bg-[#14161A]/70">
+          <button
+            type="button"
+            onClick={() => setAmbientOpen((v) => !v)}
+            aria-expanded={ambientOpen}
+            className="flex w-full items-center justify-between px-3 py-2 text-[11.5px] font-bold text-[#A8B0B8] hover:text-[#F4F6F8]"
+          >
+            <span>Ambient Radar &amp; Digest Controls</span>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${ambientOpen ? "rotate-180" : ""}`} />
+          </button>
+          {ambientOpen && (
+            <div className="space-y-2 border-t border-[#A8B0B8]/10 px-3 py-2.5 text-[12px] text-[#A8B0B8]">
+              {showHoliday && card.holiday && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    Next holiday: <strong className="text-[#D6DCE2]">{card.holiday.name}</strong> ({card.holiday.date})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void sendDigestFeedback("holiday", "mute")}
+                    className="text-[11px] hover:text-[#F4F6F8]"
+                  >
+                    Less of this
+                  </button>
+                </div>
+              )}
+              {showSpend && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    Month spend: <strong className="text-[#D6DCE2]">${card.monthlySpendUsd!.toFixed(2)}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSendPrompt("My expenses this month")}
+                    className="text-[11px] font-bold text-[#D6DCE2] hover:text-[#F4F6F8]"
+                  >
+                    Breakdown
+                  </button>
+                </div>
+              )}
+              {card.mutedSections && card.mutedSections.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px]">Hidden:</span>
+                  {card.mutedSections.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => void sendDigestFeedback(s, "unmute")}
+                      className="rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 text-[11px] text-[#D6DCE2] hover:border-[#F4F6F8]"
+                    >
+                      Restore {s}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {digestFeedbackNote && (
+        <div role="status" className="text-[11.5px] font-semibold text-[#D6DCE2]">
+          {digestFeedbackNote}
         </div>
       )}
     </div>
