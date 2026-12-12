@@ -51,6 +51,7 @@ import {
 import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
 import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
+import { evaluateBudgetStatus, extractExpenseFromText } from "./tools/expenses.js";
 import {
   applyAutomationPatch,
   buildHolidayGreeting,
@@ -1197,16 +1198,24 @@ async function runD1Pipeline(
       runId,
       actor: "tool",
       type: "write_reminder",
-      summary: `Created reminder ${reminderId} (${title})${gcal.created ? " + synced to Google Calendar" : ""}; T-30m alert at ${notifyAt}`,
-      payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created },
+      summary: `Created reminder ${reminderId} (${title})${gcal.created ? " + synced to Google Calendar" : ""}${caldavSync.created ? " + synced to iCloud CalDAV" : ""}; T-30m alert at ${notifyAt}`,
+      payload: { reminderId, eventAt, notifyAt, locationLabel, googleCalendarSynced: gcal.created, caldavSynced: caldavSync.created },
     });
 
     await scheduleUserHubAlarm(extra.userHub, userId, notifyAt);
 
-    const syncNote = gcal.created ? " Synced directly to your **Google Calendar**." : "";
+    const syncedTargets = [
+      ...(gcal.created ? ["**Google Calendar**"] : []),
+      ...(caldavSync.created ? ["**iCloud CalDAV**"] : []),
+    ];
+    const syncNote = syncedTargets.length ? ` Synced directly to your ${syncedTargets.join(" & ")}.` : "";
     const whenText = formatHumanDate(eventAt, now, timeZone);
     const alertText = formatHumanDate(notifyAt, now, timeZone);
-    const usedTools = gcal.created ? ["Google Calendar"] : ["Reminders"];
+    const usedTools = [
+      ...(gcal.created ? ["Google Calendar"] : []),
+      ...(caldavSync.created ? ["iCloud CalDAV"] : []),
+    ];
+    if (usedTools.length === 0) usedTools.push("Reminders");
     return finish(
       parsed.intent,
       "completed",
@@ -3614,6 +3623,72 @@ async function runD1Pipeline(
       }
     }
     return finish(parsed.intent, "completed", `Could not fetch GitHub repo \`${repo}\`.`, { usedTools: ["GitHub"] });
+  }
+
+  // Round 45: Expense & Receipt Radar natural-language shortcuts
+  if (/\b(?:my\s+expenses|spending\s+summary|monthly\s+spend|how\s+much\s+did\s+i\s+spend)\b/i.test(sanitised.clean)) {
+    const ym = now.toISOString().slice(0, 7);
+    const { results: rows } = await db
+      .prepare(
+        "SELECT category, SUM(amount_base) as total, COUNT(*) as count FROM expense_ledger WHERE user_id = ? AND occurred_at LIKE ? GROUP BY category ORDER BY total DESC"
+      )
+      .bind(userId, `${ym}%`)
+      .all<{ category: string; total: number; count: number }>()
+      .catch(() => ({ results: [] as Array<{ category: string; total: number; count: number }> }));
+    if (rows.length === 0) {
+      return finish(
+        "triage_renewal",
+        "completed",
+        `No expenses logged for **${ym}** yet. Say *"Spent $18 on Uber"* or sync Gmail receipts to start tracking.`,
+        { usedTools: ["Expense Radar"] }
+      );
+    }
+    const grand = rows.reduce((s, r) => s + Number(r.total || 0), 0);
+    const lines = rows.map((r) => `- **${r.category}**: $${Number(r.total).toFixed(2)} (${r.count}x)`);
+    return finish(
+      "triage_renewal",
+      "completed",
+      `**${ym} Spend Summary ($${grand.toFixed(2)} USD equiv.):**\n${lines.join("\n")}`,
+      { usedTools: ["Expense Radar"] }
+    );
+  }
+
+  const budgetCmd = sanitised.clean.match(
+    /\b(?:set|cap|keep)\s+(?:my\s+)?(software|groceries|utilities|dining|transport|travel|entertainment|other)\s+budget\s+(?:to|under|at)\s+([$€£₦]?)\s*(\d+(?:\.\d{1,2})?)\s*(USD|EUR|GBP|NGN)?/i
+  );
+  if (budgetCmd) {
+    const cat = budgetCmd[1][0].toUpperCase() + budgetCmd[1].slice(1).toLowerCase();
+    const limit = Number(budgetCmd[3]);
+    const symMap: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP", "₦": "NGN" };
+    const cur = (budgetCmd[4] || symMap[budgetCmd[2]] || "USD").toUpperCase();
+    await db
+      .prepare(
+        `INSERT INTO expense_budgets (user_id, category, monthly_limit, currency, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, category) DO UPDATE SET monthly_limit = excluded.monthly_limit, currency = excluded.currency, updated_at = excluded.updated_at`
+      )
+      .bind(userId, cat, limit, cur, now.toISOString())
+      .run();
+    return finish(
+      "triage_renewal",
+      "completed",
+      `Set **${cat}** monthly budget to **${limit} ${cur}**. I'll alert you at 80% and 100%.`,
+      { usedTools: ["Expense Radar"] }
+    );
+  }
+
+  if (/\b(?:log\s+expense|i\s+spent|spent\s+[$€£₦\d]|debit\s+alert)\b/i.test(sanitised.clean)) {
+    const extracted = extractExpenseFromText(sanitised.clean, now);
+    if (extracted) {
+      const res = await recordExpenseAndCheckBudget(db, undefined, userId, `chat-${runId}`, extracted);
+      const alertSuffix = res.budgetAlert ? `\n\n⚠️ ${res.budgetAlert}` : "";
+      return finish(
+        "triage_renewal",
+        "completed",
+        `Logged **${extracted.vendor}** — **${extracted.amount} ${extracted.currency}** (*${extracted.category}*).${alertSuffix}`,
+        { usedTools: ["Expense Radar"] }
+      );
+    }
   }
 
   // Handle simple everyday conversation and general questions naturally via Hybrid LLM with full multi-turn context
@@ -6172,6 +6247,183 @@ app.delete("/api/caldav", async (c) => {
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
   await db.prepare("DELETE FROM caldav_accounts WHERE user_id = ?").bind(userId).run();
   return c.json({ ok: true });
+});
+
+async function recordExpenseAndCheckBudget(
+  db: D1Database,
+  env: WorkerEnv | undefined,
+  userId: string,
+  sourceId: string,
+  extracted: { vendor: string; amount: number; currency: string; category: string; occurredAt: string },
+  baseCurrency = "USD"
+): Promise<{ inserted: boolean; amountBase: number; budgetAlert?: string }> {
+  let amountBase = extracted.amount;
+  if (extracted.currency !== baseCurrency) {
+    const conv = await convertCurrency(extracted.amount, extracted.currency, baseCurrency).catch(() => null);
+    if (conv && typeof conv.converted === "number" && Number.isFinite(conv.converted)) {
+      amountBase = conv.converted;
+    }
+  }
+  const nowIso = new Date().toISOString();
+  const id = `exp-${randomBytes(4).toString("hex")}`;
+  const ins = await db
+    .prepare(
+      `INSERT OR IGNORE INTO expense_ledger (id, user_id, source_id, vendor, amount, currency, base_currency, amount_base, category, occurred_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(id, userId, sourceId, extracted.vendor, extracted.amount, extracted.currency, baseCurrency, amountBase, extracted.category, extracted.occurredAt, nowIso)
+    .run();
+  const inserted = Number(ins.meta?.changes ?? 0) > 0;
+
+  let budgetAlert: string | undefined;
+  const budget = await db
+    .prepare("SELECT monthly_limit, currency, warned_month, capped_month FROM expense_budgets WHERE user_id = ? AND category = ?")
+    .bind(userId, extracted.category)
+    .first<{ monthly_limit: number; currency: string; warned_month: string | null; capped_month: string | null }>()
+    .catch(() => null);
+
+  if (budget && budget.monthly_limit > 0) {
+    const ym = extracted.occurredAt.slice(0, 7);
+    const sumRow = await db
+      .prepare("SELECT SUM(amount_base) as spent FROM expense_ledger WHERE user_id = ? AND category = ? AND occurred_at LIKE ?")
+      .bind(userId, extracted.category, `${ym}%`)
+      .first<{ spent: number | null }>()
+      .catch(() => null);
+    let limitInBase = budget.monthly_limit;
+    if (budget.currency !== baseCurrency) {
+      const convLimit = await convertCurrency(budget.monthly_limit, budget.currency, baseCurrency).catch(() => null);
+      if (convLimit && typeof convLimit.converted === "number") limitInBase = convLimit.converted;
+    }
+    const spent = Number(sumRow?.spent ?? 0);
+    const evalRes = evaluateBudgetStatus(spent, limitInBase);
+    if (evalRes.status === "exceeded_100" && budget.capped_month !== ym) {
+      budgetAlert = `**${extracted.category}** budget reached **${evalRes.pct}%** ($${spent.toFixed(2)} / $${limitInBase.toFixed(2)}).`;
+      await db.prepare("UPDATE expense_budgets SET capped_month = ?, warned_month = ? WHERE user_id = ? AND category = ?").bind(ym, ym, userId, extracted.category).run();
+      if (env) {
+        await deliverAutomationNotification(env, userId, `Budget Cap Reached: ${extracted.category}`, budgetAlert, ["push", "telegram"], undefined, undefined, true);
+      }
+    } else if (evalRes.status === "warning_80" && budget.warned_month !== ym) {
+      budgetAlert = `**${extracted.category}** budget is at **${evalRes.pct}%** ($${spent.toFixed(2)} / $${limitInBase.toFixed(2)}).`;
+      await db.prepare("UPDATE expense_budgets SET warned_month = ? WHERE user_id = ? AND category = ?").bind(ym, userId, extracted.category).run();
+      if (env) {
+        await deliverAutomationNotification(env, userId, `Budget Warning: ${extracted.category}`, budgetAlert, ["push", "telegram"]);
+      }
+    }
+  }
+  return { inserted, amountBase, budgetAlert };
+}
+
+app.get("/api/expenses", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const ym = (c.req.query("month") || new Date().toISOString().slice(0, 7)).slice(0, 7);
+  const [byCat, recent, budgets] = await Promise.all([
+    db
+      .prepare("SELECT category, SUM(amount_base) as totalBase, COUNT(*) as count FROM expense_ledger WHERE user_id = ? AND occurred_at LIKE ? GROUP BY category ORDER BY totalBase DESC")
+      .bind(userId, `${ym}%`)
+      .all<{ category: string; totalBase: number; count: number }>()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare("SELECT id, vendor, amount, currency, base_currency as baseCurrency, amount_base as amountBase, category, occurred_at as occurredAt FROM expense_ledger WHERE user_id = ? ORDER BY occurred_at DESC LIMIT 25")
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare("SELECT category, monthly_limit as monthlyLimit, currency FROM expense_budgets WHERE user_id = ? ORDER BY category ASC")
+      .bind(userId)
+      .all()
+      .catch(() => ({ results: [] })),
+  ]);
+  const totalBase = byCat.results.reduce((s, r) => s + Number(r.totalBase || 0), 0);
+  return c.json({ month: ym, totalBase, byCategory: byCat.results, recent: recent.results, budgets: budgets.results });
+});
+
+app.post("/api/expenses", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as { text?: string; vendor?: string; amount?: number; currency?: string; category?: string } | null;
+  const extracted = body?.text
+    ? extractExpenseFromText(body.text)
+    : body?.vendor && typeof body.amount === "number" && body.amount > 0
+      ? {
+          vendor: body.vendor.trim().slice(0, 50),
+          amount: body.amount,
+          currency: (body.currency || "USD").toUpperCase().slice(0, 3),
+          category: (body.category || "Other").slice(0, 24),
+          occurredAt: new Date().toISOString(),
+        }
+      : null;
+  if (!extracted) return c.json({ error: "Provide receipt text with an amount or { vendor, amount }" }, 400);
+  const res = await recordExpenseAndCheckBudget(db, c.env, userId, `api-${Date.now()}-${randomBytes(3).toString("hex")}`, extracted);
+  return c.json({ ok: true, expense: extracted, ...res });
+});
+
+app.put("/api/expenses/budgets", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const body = (await c.req.json().catch(() => null)) as { category?: string; monthlyLimit?: number; currency?: string } | null;
+  const category = (body?.category || "").trim().slice(0, 30);
+  const limit = Number(body?.monthlyLimit ?? 0);
+  const currency = (body?.currency || "USD").trim().toUpperCase().slice(0, 3);
+  if (!category || !Number.isFinite(limit) || limit <= 0) return c.json({ error: "Valid category and positive monthlyLimit required" }, 400);
+  await db
+    .prepare(
+      `INSERT INTO expense_budgets (user_id, category, monthly_limit, currency, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, category) DO UPDATE SET monthly_limit = excluded.monthly_limit, currency = excluded.currency, updated_at = excluded.updated_at`
+    )
+    .bind(userId, category, limit, currency, new Date().toISOString())
+    .run();
+  return c.json({ ok: true, category, monthlyLimit: limit, currency });
+});
+
+app.post("/api/expenses/sync-gmail", async (c) => {
+  const db = c.env.DB;
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  let token = await getGoogleTokenD1(db, userId, "google_gmail");
+  if (!token || token.startsWith("sandbox")) {
+    return c.json({ error: "Connect Google Gmail first to sync receipts." }, 400);
+  }
+  const q = encodeURIComponent("subject:(receipt OR invoice OR payment OR debit OR order) newer_than:30d -category:promotions");
+  let listRes = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=10`, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "manual",
+  });
+  if (listRes.status === 401) {
+    const refreshed = await refreshGoogleTokenD1(db, userId, "google_gmail");
+    if (refreshed) {
+      token = refreshed;
+      listRes = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=10`, {
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: "manual",
+      });
+    }
+  }
+  if (!listRes.ok) return c.json({ error: `Gmail returned HTTP ${listRes.status}` }, 502);
+  const listData = (await listRes.json()) as { messages?: Array<{ id: string }> };
+  let added = 0;
+  for (const m of (listData.messages ?? []).slice(0, 10)) {
+    const msgRes = await fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`,
+      { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" }
+    ).catch(() => null);
+    if (!msgRes?.ok) continue;
+    const md = (await msgRes.json()) as { snippet?: string; internalDate?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
+    const hdr = (n: string) => md.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value || "";
+    const combined = `${hdr("subject")} ${hdr("from")} ${md.snippet || ""}`;
+    const ext = extractExpenseFromText(combined);
+    if (!ext) continue;
+    const rawDate = hdr("date");
+    const parsedTs = rawDate ? Date.parse(rawDate) : Number(md.internalDate || 0);
+    if (Number.isFinite(parsedTs) && parsedTs > 0) ext.occurredAt = new Date(parsedTs).toISOString();
+    const r = await recordExpenseAndCheckBudget(db, c.env, userId, `gmail-${m.id}`, ext);
+    if (r.inserted) added++;
+  }
+  return c.json({ ok: true, scanned: (listData.messages ?? []).length, added });
 });
 
 app.post("/mcp", async (c) => {
