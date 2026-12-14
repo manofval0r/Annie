@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseTelegramCallbackData } from "../../src/channels/telegram.js";
+import { enrichIntentParams, parseNonNegatedDate } from "../../src/llm/provider.js";
 import {
   buildTurnFollowUpActions,
   extractTurnContext,
@@ -73,5 +74,27 @@ describe("Round 48: Stateful Turn Continuity & One-Tap Follow-Up Actions", () =>
       kind: "turn_act",
       id: "rem_1",
     });
+  });
+
+  it("parses bare ordinal days ('on the 18th', 'Not tomorrrow 18th', next-month wrap) without defaulting to tomorrow", () => {
+    const now = new Date("2026-12-14T11:39:00Z");
+
+    const d1 = parseNonNegatedDate("Remind me of this on the 18th", now);
+    expect(d1?.toISOString().slice(0, 10)).toBe("2026-12-18");
+
+    const d2 = parseNonNegatedDate("Not tomorrrow\n18th", now);
+    expect(d2?.toISOString().slice(0, 10)).toBe("2026-12-18");
+
+    const d3 = parseNonNegatedDate("Move it to the 3rd at 6pm", now);
+    expect(d3?.toISOString()).toBe("2027-01-03T18:00:00.000Z");
+
+    const enriched = enrichIntentParams(
+      { intent: "schedule_reminder", confidence: 0.9, params: {} },
+      "Not tomorrrow\n18th",
+      now
+    );
+    expect(enriched.params.isUpdate).toBe(true);
+    expect(enriched.params.hasExplicitDate).toBe(true);
+    expect(String(enriched.params.eventAt).slice(0, 10)).toBe("2026-12-18");
   });
 });
