@@ -541,7 +541,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
   // 8. Smart Calendar + Proactive T-30m Reminder (natural-language dates via chrono-node)
   if (/\b(remind|schedule|calendar|go\s+to\s+school|appointment|meeting)\b/i.test(lower)) {
     const locationMatch = lower.match(/\b(school|work|office|gym|home|airport)\b/);
-    const chronoDate = chrono.parseDate(text, now, { forwardDate: true });
+    const chronoDate = parseNonNegatedDate(text, now);
     let eventDate: Date;
     if (chronoDate && Number.isFinite(chronoDate.getTime())) {
       eventDate = chronoDate;
@@ -774,16 +774,63 @@ function safeParseJsonObject(raw: string): unknown | null {
   }
 }
 
-function parseNonNegatedDate(rawText: string, now: Date): Date | null {
-  // Strip negated date words ("not tomorrow", "not today") so chrono picks the intended date ("december 6th")
+export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
+  // Strip negated date words ("not tomorrow", "not tomorrrow", "not today") so chrono picks the intended date
   const cleaned = rawText.replace(
-    /\bnot\s+(?:today|tomorrow|yesterday|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b,?/gi,
+    /\bnot\s+(?:today|tomor+ow|tmrw|yesterday|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b,?/gi,
     " "
   );
   const results = chrono.parse(cleaned, now, { forwardDate: true });
+  const hasBareOrdinal = /\b(?:on\s+(?:the\s+)?|for\s+(?:the\s+)?|to\s+(?:the\s+)?|the\s+)?([12]?\d|3[01])(?:st|nd|rd|th)\b/i.test(cleaned);
   if (results.length > 0) {
-    const last = results[results.length - 1].start.date();
-    if (Number.isFinite(last.getTime())) return last;
+    const lastRes = results[results.length - 1];
+    const hasExplicitDay =
+      lastRes.start.isCertain("day") || lastRes.start.isCertain("weekday") || lastRes.start.isCertain("month");
+    if (hasExplicitDay || !hasBareOrdinal) {
+      const last = lastRes.start.date();
+      if (Number.isFinite(last.getTime())) return last;
+    }
+  }
+
+  // Fallback for bare ordinal day-of-month ("on the 18th", "18th", "for the 25th") that chrono-node ignores
+  const ordMatches = Array.from(cleaned.matchAll(/\b(?:on\s+(?:the\s+)?|for\s+(?:the\s+)?|the\s+)?([12]?\d|3[01])(?:st|nd|rd|th)\b/gi));
+  if (ordMatches.length > 0) {
+    const day = Number(ordMatches[ordMatches.length - 1][1]);
+    if (day >= 1 && day <= 31) {
+      let year = now.getUTCFullYear();
+      let month = now.getUTCMonth();
+      if (day < now.getUTCDate()) {
+        month += 1;
+        if (month > 11) {
+          month = 0;
+          year += 1;
+        }
+      }
+      // If target month doesn't have `day` (e.g. Feb 30), advance to the next month that does
+      while (new Date(Date.UTC(year, month + 1, 0)).getUTCDate() < day) {
+        month += 1;
+        if (month > 11) {
+          month = 0;
+          year += 1;
+        }
+      }
+      let hour = 9;
+      let minute = 0;
+      const timeMatch = cleaned.match(/\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+      if (timeMatch) {
+        let h = Number(timeMatch[1]);
+        const m = Number(timeMatch[2] || 0);
+        const meridiem = timeMatch[3].toLowerCase();
+        if (meridiem === "pm" && h < 12) h += 12;
+        if (meridiem === "am" && h === 12) h = 0;
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          hour = h;
+          minute = m;
+        }
+      }
+      const resolved = new Date(Date.UTC(year, month, day, hour, minute, 0, 0));
+      if (Number.isFinite(resolved.getTime())) return resolved;
+    }
   }
   return null;
 }
@@ -870,17 +917,24 @@ export function enrichIntentParams(
     const rawEventAt = typeof params.eventAt === "string" ? params.eventAt : "";
     const llmMs = Date.parse(rawEventAt);
 
-    // Detect if the user is correcting/updating the previous reminder ("change the name/label to ...", "not tomorrow, december 6th")
-    const isUpdate = /\b(?:change\s+(?:the\s+)?(?:name|title|label|date|time)|rename|actually|not\s+(?:today|tomorrow)|move\s+it|update\s+(?:that|it|the\s+event))\b/i.test(
+    // Detect if the user is correcting/updating the previous reminder ("change the name/label to ...", "not tomorrow, december 6th", "not tomorrrow 18th")
+    const isUpdate = /\b(?:change\s+(?:the\s+)?(?:name|title|label|date|time)|rename|actually|not\s+(?:today|tomor+ow|tmrw)|move\s+it|update\s+(?:that|it|the\s+event))\b/i.test(
       rawText
     );
     if (isUpdate) params.isUpdate = true;
 
+    const isPureRename = /\b(?:change\s+(?:the\s+)?(?:name|title|label)|rename)\b/i.test(rawText);
     if (chronoDate && Number.isFinite(chronoDate.getTime())) {
       params.eventAt = chronoDate.toISOString();
       params.hasExplicitDate = true;
-    } else if (isUpdate) {
+    } else if (isUpdate && isPureRename) {
       // Keep existing event date when only renaming ("change the name to Dad's Birthday")
+      params.hasExplicitDate = false;
+      delete params.eventAt;
+    } else if (isUpdate && rawEventAt && Number.isFinite(llmMs) && llmMs >= now.getTime()) {
+      params.eventAt = new Date(llmMs).toISOString();
+      params.hasExplicitDate = true;
+    } else if (isUpdate) {
       params.hasExplicitDate = false;
       delete params.eventAt;
     } else if (!rawEventAt || !Number.isFinite(llmMs) || llmMs < now.getTime()) {
