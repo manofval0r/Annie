@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annie for Android: mockup</title>
+<style>
+  :root{--page:#08090b;--canvas:#0d0e11;--surface:#14161a;--raised:#1a1c20;--line:rgba(168,176,184,.18);
+    --text:#f4f6f8;--text2:#a8b0b8;--accent:#f4f6f8;--on-accent:#0d0e11;--warn:#fdd663;--bar:rgba(20,22,26,.78)}
+  :root[data-theme=light]{--page:#e6e8eb;--canvas:#fbfbfc;--surface:#f1f2f4;--raised:#fff;--line:rgba(40,48,58,.16);
+    --text:#14161a;--text2:#4b535c;--accent:#14161a;--on-accent:#fff;--warn:#7a5a00;--bar:rgba(251,251,252,.8)}
+  *{box-sizing:border-box;margin:0}
+  [hidden]{display:none!important}
+  body{background:var(--page);color:var(--text);font:15px/1.45 Roboto,"Segoe UI",system-ui,sans-serif;padding:24px 16px}
+  h1{font-size:18px;font-weight:600}
+  header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin-bottom:20px}
+  button{font:inherit;color:var(--text);background:none;border:0;cursor:pointer;min-height:44px}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .pill{border:1px solid var(--line);border-radius:99px;padding:0 16px;min-height:40px}
+  .stage{display:flex;flex-wrap:wrap;gap:32px;justify-content:center;align-items:flex-start}
+  figure{width:360px;max-width:100%}
+  figcaption{color:var(--text2);font-size:13px;text-align:center;padding:10px}
+  .phone{height:740px;border:1px solid var(--line);border-radius:36px;background:var(--canvas);overflow:hidden;position:relative;display:flex;flex-direction:column}
+  .status{display:flex;justify-content:space-between;padding:10px 22px 4px;font-size:12px;color:var(--text2)}
+  .title{padding:6px 20px 10px;font-size:20px;font-weight:600}
+  .screen{flex:1;overflow:auto;padding:4px 20px 16px;scrollbar-width:none}
+  .screen::-webkit-scrollbar{display:none}
+  .view{display:none}.view.on{display:block}
+  .me{margin:14px 0 14px 56px;background:var(--surface);padding:10px 14px;border-radius:18px 18px 4px 18px}
+  .annie{margin:14px 0}
+  .queued{display:block;text-align:right;color:var(--warn);font-size:12px;margin-top:-8px}
+  .card{border:1px solid var(--line);border-radius:20px;background:var(--raised);padding:14px 16px;margin:10px 0}
+  .card small,.muted{color:var(--text2);font-size:13px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .dock{background:var(--bar);backdrop-filter:blur(18px);border-top:1px solid var(--line);padding:10px 12px}
+  .step{display:flex;align-items:center;gap:10px;padding:0 4px 8px;font-size:13px;color:var(--text2)}
+  .dot{width:8px;height:8px;border-radius:2px;background:var(--accent);animation:p 1s infinite alternate}
+  @keyframes p{to{opacity:.25}}
+  @media (prefers-reduced-motion:reduce){.dot{animation:none}}
+  .step button{margin-left:auto}
+  .approve{border:1px solid var(--line);border-radius:22px;background:var(--raised);padding:14px;margin-bottom:10px}
+  .row{display:flex;gap:10px;margin-top:10px}
+  .row button{flex:1;border-radius:99px;border:1px solid var(--line)}
+  .row .yes{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:600}
+  .row button:disabled{opacity:.45;cursor:not-allowed}
+  .composer{display:flex;gap:8px;align-items:center}
+  .composer input{flex:1;min-width:0;height:48px;border-radius:99px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:0 18px;font:inherit}
+  .send{width:48px;height:48px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+  nav{display:flex;background:var(--bar);border-top:1px solid var(--line);padding:4px 8px 12px}
+  nav button{flex:1;font-size:12px;color:var(--text2)}
+  nav button[aria-selected=true]{color:var(--text);font-weight:600}
+  nav button[aria-selected=true]::before{content:"";display:block;width:36px;height:3px;border-radius:3px;background:var(--accent);margin:0 auto 6px}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .switch{width:46px;height:28px;min-height:28px;border-radius:99px;border:1px solid var(--line);background:var(--surface);position:relative;flex:none}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--text2)}
+  .switch[aria-checked=true]{background:var(--accent)}
+  .switch[aria-checked=true]::after{left:21px;background:var(--on-accent)}
+  .lock{justify-content:flex-start;align-items:center;background:linear-gradient(180deg,var(--surface),var(--canvas))}
+  .clock{font-size:72px;font-weight:300;margin-top:64px;letter-spacing:-2px}
+  .live{width:calc(100% - 28px);margin-top:40px}
+  .track{height:6px;border-radius:6px;background:var(--surface);margin:12px 0 4px;overflow:hidden}
+  .track i{display:block;height:100%;width:62%;background:var(--accent)}
+  #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);padding:8px 18px;border-radius:99px;font-size:13px;opacity:0;pointer-events:none}
+  #toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>Annie for Android</h1>
+  <button class="pill" id="theme">Light / dark</button>
+  <button class="pill" id="net" aria-pressed="false">Go offline</button>
+  <button class="pill" id="reset">Reset</button>
+</header>
+
+<main class="stage">
+<figure>
+  <div class="phone">
+    <div class="status"><span>9:41</span><span id="signal">Wi-Fi · 82%</span></div>
+    <div class="title" id="heading">Chat</div>
+
+    <div class="screen" id="screen">
+      <section class="view on" data-view="Chat" id="chat">
+        <div class="me">What does my morning look like?</div>
+        <div class="annie">You have two things that need you, and a free hour at 11.</div>
+        <div class="card"><strong>10:00 Design review</strong><br><small>Meet link · 4 people</small></div>
+        <div class="card"><strong>13:30 Dentist</strong><br><small>25 min away · leave by 12:55</small></div>
+        <div class="chips"><button class="pill" data-ask="Remind me to leave at 12:55">Remind me to leave</button><button class="pill" data-ask="Show my unread email">Unread email</button></div>
+        <div class="me">Tell Sam I can do Thursday</div>
+        <div class="annie">Here is the draft. Nothing is sent until you approve it.</div>
+        <div id="log" aria-live="polite"></div>
+      </section>
+
+      <section class="view" data-view="Autopilot">
+        <div class="card item"><span><strong>Morning brief</strong><br><small>Every day, 7:00</small></span><button class="switch" role="switch" aria-checked="true" aria-label="Morning brief"></button></div>
+        <div class="card item"><span><strong>Leave-now alerts</strong><br><small>30 minutes before travel</small></span><button class="switch" role="switch" aria-checked="true" aria-label="Leave-now alerts"></button></div>
+        <div class="card item"><span><strong>Price watch</strong><br><small>Checks every 5 minutes</small></span><button class="switch" role="switch" aria-checked="false" aria-label="Price watch"></button></div>
+        <div class="card"><strong>Quiet hours</strong><br><small>22:00 to 07:00 · alerts wait for the morning</small></div>
+      </section>
+
+      <section class="view" data-view="Integrations">
+        <div class="card item"><span><strong>Google</strong><br><small>Mail and Calendar</small></span><small>Connected</small></div>
+        <div class="card item"><span><strong>iCloud Calendar</strong><br><small>CalDAV</small></span><button class="pill">Connect</button></div>
+        <div class="card item"><span><strong>Telegram</strong><br><small>Chat and approvals</small></span><small>Connected</small></div>
+        <div class="card item"><span><strong>Activity log</strong><br><small>Everything Annie did</small></span><button class="pill">Open</button></div>
+      </section>
+    </div>
+
+    <div class="dock" id="dock">
+      <div class="step" id="step" hidden><span class="dot"></span><span id="stepName">Checking your calendar</span><button class="pill" id="stop">Stop</button></div>
+      <div class="approve" id="approve">
+        <strong>Send email to Sam?</strong><br>
+        <span class="muted">"Thursday works for me. Does 2pm suit you?"</span>
+        <div class="row"><button id="no">Decline</button><button class="yes" id="yes">Approve</button></div>
+        <div class="muted" id="why" hidden>Reconnect to approve. Approvals are never sent later.</div>
+      </div>
+      <form class="composer" id="form">
+        <input id="msg" placeholder="Message Annie" aria-label="Message Annie" autocomplete="off">
+        <button class="send" aria-label="Send">&#8593;</button>
+      </form>
+    </div>
+
+    <nav role="tablist">
+      <button role="tab" aria-selected="true">Chat</button>
+      <button role="tab" aria-selected="false">Autopilot</button>
+      <button role="tab" aria-selected="false">Integrations</button>
+    </nav>
+  </div>
+  <figcaption>Tap around: send, stop, approve, switch tabs, go offline.</figcaption>
+</figure>
+
+<figure>
+  <div class="phone lock">
+    <div class="clock">12:41</div>
+    <div class="muted">Monday, 14 December</div>
+    <div class="card live">
+      <div class="item"><strong>Leave in 14 min</strong><small>Annie</small></div>
+      <small>Dentist 13:30 · 25 min by car</small>
+      <div class="track"><i></i></div>
+      <div class="row"><button>Snooze 5 min</button><button class="yes">Directions</button></div>
+    </div>
+  </div>
+  <figcaption>Lock screen countdown (Android 16 Live Update).</figcaption>
+</figure>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let offline = false, timers = [], queued = [];
+const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+const add = (cls, text) => {
+  const el = document.createElement('div');
+  el.className = cls; el.textContent = text;
+  $('log').append(el); $('screen').scrollTop = 1e6; return el;
+};
+const buzz = text => {
+  $('toast').textContent = text; $('toast').className = 'on';
+  navigator.vibrate?.(20);
+  setTimeout(() => $('toast').className = '', 1400);
+};
+function reply() {
+  $('step').hidden = false;
+  ['Reading your request', 'Checking your calendar', 'Writing the reply'].forEach((s, i) => later(() => $('stepName').textContent = s, i * 1100));
+  later(() => {
+    const el = add('annie', ''), words = 'Done. I set a reminder for 12:55 and will count it down on your lock screen.'.split(' ');
+    words.forEach((w, i) => later(() => { el.textContent += w + ' '; $('screen').scrollTop = 1e6; if (i === words.length - 1) $('step').hidden = true; }, i * 80));
+  }, 3300);
+}
+function send(text) {
+  const el = add('me', text);
+  if (offline) { queued.push(add('queued', 'Waiting to send')); return el; }
+  reply();
+}
+$('form').onsubmit = e => { e.preventDefault(); const t = $('msg').value.trim(); if (t) { $('msg').value = ''; send(t); } };
+document.querySelectorAll('[data-ask]').forEach(b => b.onclick = () => send(b.dataset.ask));
+$('stop').onclick = () => { timers.forEach(clearTimeout); timers = []; $('step').hidden = true; add('annie muted', 'Stopped.'); };
+$('yes').onclick = () => { $('approve').hidden = true; add('annie', 'Sent to Sam.'); buzz('Approved'); };
+$('no').onclick = () => { $('approve').hidden = true; add('annie', 'Not sent. The draft is discarded.'); buzz('Declined'); };
+$('net').onclick = () => {
+  offline = !offline;
+  $('net').textContent = offline ? 'Go online' : 'Go offline';
+  $('net').setAttribute('aria-pressed', offline);
+  $('signal').textContent = offline ? 'Offline · 82%' : 'Wi-Fi · 82%';
+  $('yes').disabled = $('no').disabled = offline;
+  $('why').hidden = !offline;
+  if (!offline && queued.length) { queued.forEach(q => q.remove()); queued = []; reply(); }
+};
+$('theme').onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? '' : 'light'; };
+$('reset').onclick = () => location.reload();
+document.querySelectorAll('[role=tab]').forEach(tab => tab.onclick = () => {
+  const name = tab.textContent;
+  document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', t === tab));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.dataset.view === name));
+  $('heading').textContent = name;
+  $('dock').hidden = name !== 'Chat';
+});
+document.querySelectorAll('.switch').forEach(s => s.onclick = () => s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true'));
+</script>
+</body>
+</html>
