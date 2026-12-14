@@ -672,6 +672,13 @@ async function resolveHttpUserId(
   return linked === "usr-sandbox" ? linked : `web:${senderId}`;
 }
 
+/** Operator-only actions. A session is not enough: anyone can get a guest one. */
+function hasOperatorSecret(authorization: string | undefined): boolean {
+  const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  const given = Buffer.from((authorization || "").replace(/^Bearer\s+/i, "").trim());
+  return Boolean(secret) && given.length === Buffer.byteLength(secret) && timingSafeEqual(given, Buffer.from(secret));
+}
+
 function escapeIcsText(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 }
@@ -3969,13 +3976,14 @@ async function dispatchUserWebPush(
   return sent;
 }
 
-async function runD1Heartbeat(db: D1Database, now = new Date()) {
+/** Cron and alarms run everyone's; an HTTP caller passes `onlyUserId`. */
+async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: string | null = null) {
   const { results: due } = await db
     .prepare(
       `SELECT id, user_id, run_id, title, location_label, event_at, channel, sender_id
-       FROM reminders WHERE status = 'scheduled' AND notify_at <= ?`
+       FROM reminders WHERE status = 'scheduled' AND notify_at <= ?1 AND (?2 IS NULL OR user_id = ?2)`
     )
-    .bind(now.toISOString())
+    .bind(now.toISOString(), onlyUserId)
     .all<{
       id: string;
       user_id: string;
@@ -4087,10 +4095,11 @@ async function runD1Heartbeat(db: D1Database, now = new Date()) {
     .prepare(
       `SELECT id, user_id, vendor, amount, currency, cadence, next_renewal_at
        FROM subscriptions
-       WHERE next_renewal_at IS NOT NULL AND next_renewal_at >= ? AND next_renewal_at <= ? AND notified_at IS NULL
+       WHERE next_renewal_at IS NOT NULL AND next_renewal_at >= ?1 AND next_renewal_at <= ?2 AND notified_at IS NULL
+         AND (?3 IS NULL OR user_id = ?3)
        LIMIT 10`
     )
-    .bind(now.toISOString(), threeDaysIso)
+    .bind(now.toISOString(), threeDaysIso, onlyUserId)
     .all<{ id: string; user_id: string; vendor: string; amount: number; currency: string; cadence: string; next_renewal_at: string }>()
     .catch(() => ({ results: [] }));
 
@@ -5226,13 +5235,7 @@ async function syncPeerEventToCalendars(
 
 app.post("/api/admin/sync-commands", async (c) => {
   syncEnv(c.env);
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const adminSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-  const authHeader = (c.req.header("authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  const secretOk = Boolean(adminSecret && authHeader && authHeader.length === adminSecret.length && timingSafeEqual(Buffer.from(authHeader), Buffer.from(adminSecret)));
-  if (!sessionUid && !secretOk) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
+  if (!hasOperatorSecret(c.req.header("authorization"))) return c.json({ error: "Unauthorized" }, 401);
   const results: Record<string, unknown> = {};
   const tgToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
   if (tgToken) {
@@ -5339,7 +5342,9 @@ app.put("/api/places", async (c) => {
     displayAddress = geo.displayName ? geo.displayName.split(",").slice(0, 2).join(",").trim() : address;
   }
 
-  const placeId = `pl-${label}-${userId.slice(-8)}`;
+  const placeId = `pl-${label}-${userId}`;
+  // Rows saved under older id schemes would otherwise sit beside the new one.
+  await db.prepare("DELETE FROM saved_places WHERE user_id = ? AND label = ? AND id != ?").bind(userId, label, placeId).run();
   await db
     .prepare(
       `INSERT INTO saved_places (id, user_id, label, address, lat, lon)
@@ -5872,7 +5877,7 @@ app.post("/api/credentials", async (c) => {
     if (!isValidDiscordWebhookUrl(token)) return c.json({ error: "Invalid Discord webhook URL" }, 400);
     await db
       .prepare("INSERT OR REPLACE INTO notification_channels (id, user_id, channel, label, target, created_at) VALUES (?, ?, 'discord_webhook', 'Discord Webhook', ?, ?)")
-      .bind(`nc-disc-${userId.slice(-8)}`, userId, token, new Date().toISOString())
+      .bind(`nc-disc-${userId}`, userId, token, new Date().toISOString())
       .run();
     return c.json({ ok: true, provider });
   }
@@ -5887,7 +5892,7 @@ app.post("/api/credentials", async (c) => {
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_access_token = excluded.encrypted_access_token`
     )
-    .bind(`oc-${provider}-${userId.slice(-8)}`, userId, provider, encryptSecret(token), scopes, new Date().toISOString())
+    .bind(`oc-${provider}-${userId}`, userId, provider, encryptSecret(token), scopes, new Date().toISOString())
     .run();
   return c.json({ ok: true, provider });
 });
@@ -6063,7 +6068,8 @@ app.post("/kill/:runId", async (c) => {
 app.post("/api/debug/tick", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { nowOverride?: string };
   const now = body.nowOverride ? new Date(body.nowOverride) : new Date(Date.now() + 8 * 24 * 3600_000);
-  return c.json(await runD1Heartbeat(c.env.DB, now));
+  const userId = await resolveHttpUserId(c, "web-sandbox");
+  return c.json(await runD1Heartbeat(c.env.DB, now, userId));
 });
 
 app.post("/api/voice-escalate", async (c) => {
@@ -6071,6 +6077,10 @@ app.post("/api/voice-escalate", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { toNumber?: string; message?: string };
   const message = String(body.message || "").trim();
   if (!message) return c.json({ error: "message is required" }, 400);
+  // Without a number this is the browser speech fallback; dialling one spends money and rings a stranger.
+  if (body.toNumber && !hasOperatorSecret(c.req.header("authorization"))) {
+    return c.json({ error: "Placing a phone call requires the operator secret" }, 401);
+  }
   const result = await triggerVoiceReminder({ toNumber: body.toNumber, message });
   return c.json(result);
 });
@@ -6986,12 +6996,18 @@ app.post("/a2a", async (c) => {
   if (!body || body.jsonrpc !== "2.0") {
     return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } }, 400);
   }
+  // No user is named in the request, so only a signed session says whose calendar this is.
+  // Friends' agents use the HMAC-signed /a2a/peer/:handle instead.
+  const userId = getSessionUserId(c.req.header("cookie"));
+  if (!userId) {
+    return c.json({ jsonrpc: "2.0", id: body.id ?? null, error: { code: -32001, message: "Authentication required; paired agents use /a2a/peer/:handle" } }, 401);
+  }
   const now = new Date();
   const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
   const { results } = await c.env.DB.prepare(
-    "SELECT event_at FROM reminders WHERE status = 'scheduled' AND event_at >= ? AND event_at <= ? LIMIT 20"
+    "SELECT event_at FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? LIMIT 20"
   )
-    .bind(now.toISOString(), horizon)
+    .bind(userId, now.toISOString(), horizon)
     .all<{ event_at: string }>()
     .catch(() => ({ results: [] }));
   // Privacy-preserving free/busy only (never leaks titles or locations to external agents)
