@@ -381,6 +381,7 @@
       if (S.zoom) return at(S.zoom.s, S.zoom.legs % 2 ? surfs[S.zoom.s].x1 : surfs[S.zoom.s].x2, 'zoom');
       const now = performance.now();
       if (S.prey && (now - S.prey.t > 8000 || !surfs[S.prey.surf])) S.prey = null;
+      if (S.linger > now && surfs[S.surf] && S.mode !== 'carried') return { s: S.surf, x: S.x, behav: 'sit' };
       if (S.prey) return { s: S.prey.surf, x: clamp(S.prey.x, surfs[S.prey.surf].x1 + 4 * Pc, surfs[S.prey.surf].x2 - 4 * Pc), behav: 'hunt' };
       if (S.visit && now > S.visit.until) S.visit = null;
       if (S.visit && surfs[S.visit.id]) { const v = surfs[S.visit.id]; return at(v.id, (v.x1 + v.x2) / 2, 'visit'); }   // waits for it to scroll into view
@@ -496,7 +497,7 @@
       if (impact > 700 * Pc / 2) spawn('dust', 3 + Math.round(S.landHard * 4));
       if (S.landHard > 0.65) S.shake = 0.55;
       if (S.jump && S.jump.pounce && S.prey) {            // caught it
-        S.prey = null; S.happy = 1.1; S.landT = Math.max(S.landT, 0.28);
+        S.prey = null; S.happy = 1.6; S.landT = Math.max(S.landT, 0.28); S.linger = performance.now() + 1800;   // savour it
         spawn('spark', 2); haptic(10);
       }
       S.jump = null;
