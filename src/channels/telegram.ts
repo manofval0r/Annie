@@ -13,9 +13,58 @@ interface TelegramUpdate {
   };
 }
 
-function markdownToTelegramHtml(md: string): string {
+/** Converts Markdown pipe tables into mobile-friendly bullet lines for chat apps that don't render tables. */
+export function flattenMarkdownTables(md: string): string {
+  const lines = md.split(/\r?\n/);
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    const isTableHeader =
+      line.trim().startsWith("|") &&
+      line.trim().endsWith("|") &&
+      typeof next === "string" &&
+      /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(next);
+    if (!isTableHeader) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    i += 2; // skip header + separator
+    while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+      const cells = lines[i]
+        .trim()
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      if (cells.length === 1) {
+        out.push(`• **${cells[0].replace(/\*\*/g, "")}**`);
+      } else if (cells.length === 2) {
+        out.push(`• **${cells[0].replace(/\*\*/g, "")}** — ${cells[1]}`);
+      } else if (cells.length >= 3) {
+        const [c1, c2, ...rest] = cells;
+        // If first column is a short date (e.g. "Dec 18") and second is the title, put title first
+        const firstIsDate = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{4}-\d{2}-\d{2})/i.test(c1);
+        if (firstIsDate) {
+          out.push(`• **${c2.replace(/\*\*/g, "")}** (${c1}) — ${rest.join(" · ")}`);
+        } else {
+          out.push(`• **${c1.replace(/\*\*/g, "")}** (${c2}) — ${rest.join(" · ")}`);
+        }
+      }
+      i += 1;
+    }
+  }
+  return out.join("\n");
+}
+
+export function markdownToTelegramHtml(md: string): string {
+  const normalized = flattenMarkdownTables(md)
+    .replace(/^#{1,4}\s+(.+)$/gm, "**$1**")
+    .replace(/^[-*]\s+/gm, "• ");
   // Escape HTML first, then convert safe Markdown constructs to Telegram HTML
-  const escaped = md
+  const escaped = normalized
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
@@ -27,7 +76,9 @@ function markdownToTelegramHtml(md: string): string {
 }
 
 function stripMarkdownPlain(md: string): string {
-  return md
+  return flattenMarkdownTables(md)
+    .replace(/^#{1,4}\s+/gm, "")
+    .replace(/^[-*]\s+/gm, "• ")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1 ($2)")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
