@@ -1447,6 +1447,38 @@ export interface GroundedSearchResult {
   provider: string;
 }
 
+function formatReadableDate(isoDate?: string): { iso: string; human: string } {
+  const iso = isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : new Date().toISOString().slice(0, 10);
+  const d = new Date(`${iso}T12:00:00Z`);
+  const human = Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+  return { iso, human };
+}
+
+function buildGroundedSearchSystemPrompt(ctx?: ConversationContext): string {
+  const { iso, human } = formatReadableDate(ctx?.currentDate);
+  const dateNote =
+    ` TODAY'S EXACT DATE: ${human} (${iso}, ${ctx?.timeZone || "UTC"}).` +
+    ` STRICT TEMPORAL RULE: Any event, movie release, or date strictly BEFORE ${iso} has ALREADY PASSED — NEVER recommend or list past months/dates as "upcoming", "soon", or "coming out".`;
+  const locationNote = ctx?.location
+    ? ` User's location: ${ctx.location}. Tailor local recommendations (cinemas, showtimes, venues, events) to this area when relevant.`
+    : "";
+  const channelNote = ctx?.channel ? ` Active channel: ${ctx.channel}.` : "";
+  return (
+    `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote} ` +
+    "Use live web search to give a direct, current, genuinely helpful answer. " +
+    "When the user asks for recommendations (such as upcoming movies, things to do, restaurants, or events), provide 4 to 6 concrete, varied picks with exact upcoming release/event dates (on or after today) and a sharp 1-line reason why each is worth checking out. " +
+    "Finish with one short, natural follow-up question offering a concrete next step (such as checking local showtimes, booking a ticket, or setting a reminder)."
+  );
+}
+
 const LOCAL_OR_TEMPORAL_QUERY_RE =
   /\b(soon|upcoming|coming\s+out|in\s+theaters?|theatres?|cinemas?|movies?|near\s+me|nearby|tonight|this\s+weekend|today|latest|open\s+now|restaurants?|concerts?|events?|showtimes?)\b/i;
 
@@ -1481,31 +1513,28 @@ export function enrichLocalSearchQuery(query: string, ctx?: ConversationContext)
 export async function searchWithGeminiGrounding(
   userQuery: string,
   ctx?: ConversationContext,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  diagOut?: string[]
 ): Promise<GroundedSearchResult | null> {
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (!geminiKey || isCoolingDown("gemini")) return null;
+  if (!geminiKey) {
+    diagOut?.push("gemini:no_key");
+    return null;
+  }
+  if (isCoolingDown("gemini")) {
+    diagOut?.push("gemini:cooldown");
+    return null;
+  }
 
   const primaryModel =
     (process.env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
     "gemini-2.5-flash";
-  const fallbackModel =
+  const configuredModel =
     (process.env.GEMINI_MODEL || "gemini-3.1-flash-lite").trim().replace(/[^a-zA-Z0-9._-]/g, "") ||
     "gemini-3.1-flash-lite";
-  const models = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
+  const models = Array.from(new Set([primaryModel, "gemini-2.5-flash-lite", configuredModel]));
 
-  const dateNote = ctx?.currentDate
-    ? ` Today is ${ctx.currentDate} (${ctx.timeZone || "UTC"}).`
-    : ` Today is ${new Date().toISOString().slice(0, 10)} (UTC).`;
-  const locationNote = ctx?.location
-    ? ` User's home location: ${ctx.location}. Prefer results relevant to this location when the question is local or about cinemas, events, weather, or places.`
-    : "";
-  const channelNote = ctx?.channel ? ` Active channel: ${ctx.channel}.` : "";
-  const systemPrompt =
-    `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote} ` +
-    "Use Google Search to give a direct, up-to-date, helpful answer with concrete recommendations (specific titles, dates, venues, or details). " +
-    "Close with one short, natural follow-up question offering a concrete next step when relevant (e.g., checking showtimes, booking a ticket, or setting a reminder).";
-
+  const systemPrompt = buildGroundedSearchSystemPrompt(ctx);
   const recentHistory = (ctx?.history ?? []).slice(-6);
   const contents = [
     ...recentHistory.map((t) => ({
@@ -1526,12 +1555,15 @@ export async function searchWithGeminiGrounding(
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents,
           tools: [{ googleSearch: {} }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 1200 },
+          generationConfig: { temperature: 0.3, maxOutputTokens: 1400 },
         }),
         signal: signal ?? AbortSignal.timeout(15_000),
         redirect: "manual",
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        diagOut?.push(`gemini:${model}:${res.status}`);
+        continue;
+      }
 
       const data = (await res.json()) as {
         candidates?: Array<{
@@ -1547,7 +1579,10 @@ export async function searchWithGeminiGrounding(
         .map((p) => p.text || "")
         .join("")
         .trim();
-      if (!text) continue;
+      if (!text) {
+        diagOut?.push(`gemini:${model}:empty`);
+        continue;
+      }
 
       const rawChunks = candidate?.groundingMetadata?.groundingChunks ?? [];
       const sources: GroundedSearchSource[] = [];
@@ -1579,10 +1614,80 @@ export async function searchWithGeminiGrounding(
         provider: `Gemini Grounding (${model})`,
       };
     } catch {
-      // try fallback model
+      diagOut?.push(`gemini:${model}:err`);
     }
   }
   return null;
+}
+
+/**
+ * Secondary live web search using Groq's built-in `browser_search` server-side tool on `openai/gpt-oss-20b`.
+ * Zero extra API keys (uses existing `GROQ_API_KEY`) and runs live web browsing server-side on Groq.
+ */
+export async function searchWithGroqBrowserSearch(
+  userQuery: string,
+  ctx?: ConversationContext,
+  signal?: AbortSignal,
+  diagOut?: string[]
+): Promise<GroundedSearchResult | null> {
+  const groqKey = process.env.GROQ_API_KEY;
+  if (!groqKey) {
+    diagOut?.push("groq_search:no_key");
+    return null;
+  }
+  if (isCoolingDown("groq")) {
+    diagOut?.push("groq_search:cooldown");
+    return null;
+  }
+
+  const url = resolveAiGatewayUrl("groq", "openai/v1/chat/completions");
+  if (!isUrlAllowed(url).allowed) return null;
+
+  const model = "openai/gpt-oss-20b";
+  const systemPrompt = buildGroundedSearchSystemPrompt(ctx);
+  const recentHistory = (ctx?.history ?? []).slice(-6);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          ...recentHistory.map((t) => ({ role: t.role, content: t.text.slice(0, 900) })),
+          { role: "user", content: userQuery.slice(0, 1200) },
+        ],
+        tools: [{ type: "browser_search" }],
+        tool_choice: "required",
+        reasoning_effort: "low",
+        temperature: 0.4,
+        max_completion_tokens: 1800,
+      }),
+      signal: signal ?? AbortSignal.timeout(18_000),
+      redirect: "manual",
+    });
+    if (!res.ok) {
+      diagOut?.push(`groq_search:${res.status}`);
+      return null;
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      diagOut?.push("groq_search:empty");
+      return null;
+    }
+    return {
+      text,
+      sources: [],
+      queries: [userQuery.slice(0, 120)],
+      provider: "Groq Live Search",
+    };
+  } catch {
+    diagOut?.push("groq_search:err");
+    return null;
+  }
 }
 
 const AUTOMATION_COMPILER_PROMPT =

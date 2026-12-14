@@ -202,6 +202,45 @@ export async function searchWebOpen(
     }
   }
 
+  // 2.5. Google News RSS Search (free, zero-key, last-30-days fresh dated results, never blocked on CF Workers)
+  if (results.length < 4) {
+    const gnewsUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}+when%3A30d&hl=en&gl=US&ceid=US:en`;
+    if (isUrlAllowed(gnewsUrl).allowed) {
+      try {
+        const r = await fetch(gnewsUrl, {
+          headers: { "User-Agent": "AnnieLifeAdmin/1.0", Accept: "application/rss+xml, application/xml, text/xml" },
+          signal: signal ?? AbortSignal.timeout(6_000),
+          redirect: "manual",
+        });
+        if (r.ok) {
+          const xml = (await r.text()).slice(0, 180_000);
+          const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+          let m: RegExpExecArray | null;
+          while ((m = itemRe.exec(xml)) && results.length < 8) {
+            const block = m[1];
+            const rawTitle = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i)?.[1] || "";
+            const rawLink = block.match(/<link>([\s\S]*?)<\/link>/i)?.[1]?.trim() || "";
+            const rawPubDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1]?.trim() || "";
+            const rawSource = block.match(/<source[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/source>/i)?.[1] || "";
+            if (!rawTitle || !/^https?:\/\//i.test(rawLink)) continue;
+            if (results.some((x) => x.url === rawLink)) continue;
+            const title = sanitiseExternalData(decodeEntities(rawTitle)).clean.slice(0, 150);
+            const sourceName = sanitiseExternalData(decodeEntities(rawSource)).clean.slice(0, 60) || "Google News";
+            const dateTag = rawPubDate ? rawPubDate.slice(0, 16) : "";
+            results.push({
+              title,
+              url: rawLink,
+              domain: sourceName,
+              snippet: [dateTag, sourceName, title].filter(Boolean).join(" · ").slice(0, 240),
+            });
+          }
+        }
+      } catch {
+        // fall through to Wiki / HN
+      }
+    }
+  }
+
   // 3. Fallback: Wikipedia Search + HN Algolia (never rate-limited on Cloudflare Edge IPs)
   if (results.length < 3) {
     const [wikiRes, hnRes] = await Promise.all([

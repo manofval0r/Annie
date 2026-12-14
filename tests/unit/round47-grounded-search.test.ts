@@ -1,15 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enrichLocalSearchQuery, searchWithGeminiGrounding } from "../../src/llm/provider.js";
+import {
+  enrichLocalSearchQuery,
+  searchWithGeminiGrounding,
+  searchWithGroqBrowserSearch,
+} from "../../src/llm/provider.js";
 
 describe("Round 47: Grounded Local Web Search & Date/Location Injection", () => {
   const originalFetch = globalThis.fetch;
   const originalGeminiKey = process.env.GEMINI_API_KEY;
+  const originalGroqKey = process.env.GROQ_API_KEY;
   const originalSearchModel = process.env.GEMINI_SEARCH_MODEL;
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
     if (originalGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = originalGeminiKey;
+    if (originalGroqKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = originalGroqKey;
     if (originalSearchModel === undefined) delete process.env.GEMINI_SEARCH_MODEL;
     else process.env.GEMINI_SEARCH_MODEL = originalSearchModel;
     vi.restoreAllMocks();
@@ -106,5 +113,43 @@ describe("Round 47: Grounded Local Web Search & Date/Location Injection", () => 
     expect(res!.sources.length).toBe(2);
     expect(res!.sources[0].domain).toBe("Filmhouse Cinemas Lagos");
     expect(res!.sources[1].domain).toBe("imdb.com");
+  });
+
+  it("falls back to Groq browser_search with strict future-only date prompt and 4-6 recommendation guidance", async () => {
+    process.env.GROQ_API_KEY = "test-groq-key";
+    let capturedBody: any = null;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = init?.body ? JSON.parse(String(init.body)) : {};
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  "Here are 4 movies opening soon in Lagos:\n- **Dune: Part Three** (Dec 18, 2026)\n- **Avengers: Doomsday** (Dec 18, 2026)\n\nWant me to check showtimes near you?",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const diags: string[] = [];
+    const res = await searchWithGroqBrowserSearch(
+      "Any good movies coming out to theaters soon?",
+      { currentDate: "2026-12-14", timeZone: "Africa/Lagos", location: "Lagos" },
+      undefined,
+      diags
+    );
+
+    expect(capturedBody.model).toBe("openai/gpt-oss-20b");
+    expect(capturedBody.tools).toEqual([{ type: "browser_search" }]);
+    expect(capturedBody.tool_choice).toBe("required");
+    expect(capturedBody.messages[0].content).toContain("December 14, 2026");
+    expect(capturedBody.messages[0].content).toContain("BEFORE 2026-12-14");
+    expect(capturedBody.messages[0].content).toContain("4 to 6");
+    expect(res?.provider).toBe("Groq Live Search");
+    expect(res?.text).toContain("Dune: Part Three");
   });
 });

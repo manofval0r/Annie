@@ -45,6 +45,7 @@ import {
   generateQuickReply,
   parseIntent,
   searchWithGeminiGrounding,
+  searchWithGroqBrowserSearch,
 } from "./llm/provider.js";
 import {
   buildAnnieAgentCard,
@@ -1024,7 +1025,13 @@ async function runD1Pipeline(
     connectedProviders = connRes.results.map((r) => r.provider);
     activeWatchers = watchRes.results ?? [];
     upcomingReminders = remRes.results ?? [];
-    if (homeRes?.address?.trim()) homeLocation = homeRes.address.trim();
+    if (homeRes?.address?.trim()) {
+      homeLocation = homeRes.address.trim();
+    } else if (timeZone && timeZone.includes("/") && timeZone !== "UTC") {
+      // Fallback city hint from IANA timezone (e.g. "Africa/Lagos" -> "Lagos") when home place isn't saved yet
+      const tzCity = timeZone.split("/").pop()?.replace(/_/g, " ").trim();
+      if (tzCity && tzCity.length >= 3) homeLocation = tzCity;
+    }
   } catch {
     // non-fatal
   }
@@ -2716,23 +2723,26 @@ async function runD1Pipeline(
       }
     }
 
-    // 2. Primary: Gemini native Google Search Grounding (live Google index, date + home location aware, ~0ms Worker CPU)
-    const grounded = await searchWithGeminiGrounding(sanitised.clean, conversationCtx);
+    // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
+    const searchDiags: string[] = [];
+    const grounded =
+      (await searchWithGeminiGrounding(sanitised.clean, conversationCtx, undefined, searchDiags)) ??
+      (await searchWithGroqBrowserSearch(sanitised.clean, conversationCtx, undefined, searchDiags));
     if (grounded) {
       await d1AppendAudit(db, {
         runId,
         actor: "web_search",
         type: "search_completed",
-        summary: `Grounded search "${grounded.queries[0] || query}" -> ${grounded.sources.length} sources (${grounded.provider})`,
+        summary: `Grounded search "${grounded.queries[0] || query}" -> ${grounded.sources.length} sources (${grounded.provider}${searchDiags.length ? `; fallback: ${searchDiags.join(",")}` : ""})`,
       });
       return finish(parsed.intent, "completed", grounded.text, {
-        usedTools: ["Google Search", grounded.provider],
+        usedTools: ["Live Web Search", grounded.provider],
         ...(grounded.sources.length > 0
           ? {
               card: {
                 type: "search",
                 query: grounded.queries[0] || query,
-                source: "Google Search Grounding",
+                source: grounded.provider,
                 results: grounded.sources,
               },
             }
@@ -2740,19 +2750,29 @@ async function runD1Pipeline(
       });
     }
 
-    // 3. Fallback: Open-Source Web Search enriched with current month/year + saved home location
+    // 3. Fallback: Open-Source Web Search (DDG + Google News RSS 30d + Wiki/HN) enriched with date + location
     const enrichedQuery = enrichLocalSearchQuery(query, conversationCtx);
     const searchRes = await searchWebOpen(enrichedQuery);
+    const diagSuffix = searchDiags.length > 0 ? ` [${searchDiags.join(",")}]` : "";
     await d1AppendAudit(db, {
       runId,
       actor: "web_search",
       type: "search_completed",
-      summary: `Searched "${enrichedQuery}" -> ${searchRes.results.length} results (${searchRes.source})`,
+      summary: `Searched "${enrichedQuery}" -> ${searchRes.results.length} results (${searchRes.source})${diagSuffix}`,
+    });
+
+    const todayIso = now.toISOString().slice(0, 10);
+    const todayHuman = now.toLocaleDateString("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
     });
 
     if (searchRes.results.length === 0 && !searchRes.abstract) {
       const helpful = await generateQuickReply(
-        `The user asked: "${sanitised.clean}". Live fallback search returned 0 hits for "${enrichedQuery}". Answer as helpfully as you can without inventing unverified facts or exposing internal tool names, and offer a concrete next step (such as checking a specific venue or setting a reminder).`,
+        `Today is ${todayHuman} (${todayIso}). The user asked: "${sanitised.clean}". Live fallback search returned 0 hits for "${enrichedQuery}". Answer as helpfully as you can without inventing unverified facts, never list past dates before ${todayIso} as upcoming, never expose internal tool names, and offer a concrete next step.`,
         conversationCtx
       );
       return finish(
@@ -2766,13 +2786,13 @@ async function runD1Pipeline(
 
     const contextBlock = [
       searchRes.abstract ? `Summary: ${searchRes.abstract}` : "",
-      ...searchRes.results.slice(0, 5).map((r, i) => `${i + 1}. ${r.title} (${r.domain}): ${r.snippet}`),
+      ...searchRes.results.slice(0, 8).map((r, i) => `${i + 1}. ${r.title} (${r.domain}): ${r.snippet}`),
     ]
       .filter(Boolean)
       .join("\n");
 
     const synth = await generateQuickReply(
-      `The user asked: "${sanitised.clean}".\nAnswer cleanly using ONLY facts present in the live search results below (do not invent dates, titles, or stats). Give concrete recommendations if available, close with one short natural follow-up question offering a helpful next step, and never mention internal tool names.\nLive search results:\n${contextBlock}`,
+      `TODAY'S EXACT DATE: ${todayHuman} (${todayIso}).\nThe user asked: "${sanitised.clean}".\nSTRICT RULES:\n1. NEVER recommend or list any movie, release, or event dated BEFORE ${todayIso} as "upcoming" or "coming soon" — past months (like earlier in ${now.getUTCFullYear()}) have ALREADY PASSED and must be skipped.\n2. Use only verified facts from the results below; when recommending options, give 4 to 6 varied upcoming picks if present.\n3. Close with one short, natural follow-up question offering a concrete next step (e.g. checking showtimes or booking).\n4. Never mention internal tools or say "in the live search results".\nSearch results:\n${contextBlock}`,
       conversationCtx,
       extra.onDelta
     );
