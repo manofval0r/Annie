@@ -1,0 +1,3 @@
+# Commits git blame should skip (formatting only).
+# chore: convert all text files from CRLF to LF
+743ab83729e50964ed46df7674bbb75a07006adb
