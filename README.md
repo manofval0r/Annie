@@ -34,7 +34,7 @@ Open `http://localhost:3000`:
 ```bash
 npm run build                                            # TypeScript typecheck (backend)
 npm run build:web                                        # Build React 19 + Vite 6 + Tailwind v4 UI -> public/
-npm test                                                 # 152 unit & HTTP integration tests (46 test files)
+npm test                                                 # 166 unit & HTTP integration tests (50 test files)
 npm run trap                                             # Run 30-case Agentware Trap Pack -> tests/trap-pack/RESULTS.md
 npm run msg -- "Remind me to go to school Tuesday 6pm"   # Mock CLI channel
 npm run replay -- <runId>                                # Verify SHA-256 hash chain & replay trace
@@ -50,7 +50,8 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Expense & Receipt Radar + QuietPulse 3-Tier Briefings:** Zero-token multi-currency receipt extraction (`$`, `€`, `£`, `₦`, `CAD`, `AUD`) with Gmail sync, monthly category budgets (`80%`/`100%` alerts), and a 3-tier **QuietPulse** daily brief (Tier 1 Critical Decisions, Tier 2 Momentum & Prep with `Snooze 2h` / `Less` feedback + one-click `Restore`, Tier 3 collapsed Ambient Radar).
 * **Proactive T-30m Heartbeat:** Runs every 5 minutes on Cloudflare Workers Cron (or local interval), atomically claims due reminders, checks live OSRM walking ETA + Open-Meteo weather, and pushes alerts via `ntfy.sh` or Web.
 * **Editorial Forever-Chat UI:** Direct-canvas markdown replies, inline generative cards (Calendar, Gmail, Daily Brief, News Topic Picker, Connect Google), animated pixel-cat companion that docks into the composer while working, topic filters (`All`, `Calendar`, `Gmail`, `Briefs`, `News`), filler-turn folding, and one-click JSON chat export.
-* **Background Headless Browser (`Cloudflare Browser Rendering`):** Runs real headless Chromium on Cloudflare Workers (`[browser] binding = "MYBROWSER"`) to visit live public websites, extract sanitised content (quarantining page-level prompt injections), and return a live screenshot card inline in Chat.
+* **Grounded Local Web Search & Stateful Turn Continuity:** Uses Gemini native Google Search Grounding (`tools: [{ googleSearch: {} }]`) with automatic failover to Groq `browser_search` (`openai/gpt-oss-20b`) and 30-day Google News RSS, injecting today's date + saved Home Location, flattening tables into mobile bullets on Telegram, and persisting 30-minute `turn_context` so short follow-ups (*"the second one for Friday"*, 1-tap buttons) resolve without re-asking.
+* **Interactive Multi-Step Browser Agent (`Cloudflare Browser Rendering` + Open-Source CDP Overflow):** Executes bounded 5-step `Observe → Act → Verify` tasks (`click`, `type`, `select`, `scroll`, `goto`) over compact interactive element maps, hard-stops with a **Take Over in Browser** handoff card at checkout (`ALLOW_PAYMENTS=false`) or CAPTCHAs, and overflows automatically to a self-hosted open-source CDP browser (`BROWSER_CDP_URL` — Steel `steel-browser`, Lightpanda, or Browserless OSS) when Cloudflare's 10 min/day free cap is reached.
 * **Chrome Session Bridge (`extension/`):** Optional Load-Unpacked Manifest V3 extension that syncs an already signed-in tab (including `HttpOnly` cookies and "Continue with Google" logins) into Annie's AES-256-GCM vault with `LINK-XXXXXX` pairing and a master IdP/payment blocklist.
 * **Elastic Automations & `Autopilot` Hub:** Natural-language requests compile into durable D1 automations (`croner` IANA schedules, multi-stage `T-5m` heads-up + universal Google Maps turn-by-turn deep-links, Nager.Date public holiday routines + skip guards, zero-`eval` Open-Meteo/Frankfurter/RSS/JSON condition watches, bounded `agent_task` routines, and signed `/api/hooks/:token` inbound webhooks) surfaced in the polymorphic **Autopilot** control plane.
 * **Agent-to-Agent (`Linux Foundation A2A v1.0` + Personal Peer A2A):** Annie is both an A2A Server (`GET /.well-known/agent.json`, `POST /a2a`, and HMAC-SHA256 signed `POST /a2a/peer/:handle`) and an A2A Client. Supports merchant bookings (cinema seat grids, restaurants) and **Personal-to-Personal A2A** ("My Annie ↔ Friend's Annie") with privacy-preserving free/busy-only availability checks, mutual slot intersection, dual-consent `waiting_for_authorization` gates, and dual calendar sync.
@@ -66,7 +67,7 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 * **Local / Docker:** Hono + Node 24 (`node:sqlite`), `Dockerfile` and `docker-compose.yml` included.
 * **Live Edge Deployment (Cloudflare Free Tier):**
   * **Frontend + Cookie-Safe Proxy:** Cloudflare Pages (`public/` + `infra/cloudflare/pages-worker.js`) at `https://anny-bre.pages.dev`.
-  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql` – `0016_digest_prefs.sql`, 41 tables) and Cloudflare Vectorize (`annie-memories`).
+  * **Backend API + 5-Min Cron + Database:** Cloudflare Workers (`src/worker.ts` + `wrangler.toml`) backed by Cloudflare D1 (`migrations/0001_init.sql` – `0017_turn_context.sql`, 42 tables) and Cloudflare Vectorize (`annie-memories`).
 
 ---
 
@@ -76,7 +77,7 @@ npm run replay -- <runId>                                # Verify SHA-256 hash c
 |---|---|---|---|
 | **Judge Default (`LLM_PROVIDER=mock`)** | `$0.00` | None | Full app, Judge Sandbox, OSRM, Open-Meteo, Overpass, Wikipedia, OpenFoodFacts, Nager Holidays, RSS, PDF triage, Monitor, Kill Switch, Trap Pack |
 | **Hybrid Cloud Brain (`LLM_PROVIDER=hybrid`)** | `$0.00` (free tiers) | `GROQ_API_KEY` + `GEMINI_API_KEY` (+ optional `AI_GATEWAY_URL`) | Short commands route to Groq (`openai/gpt-oss-20b`), longer/complex prompts route to Gemini (`gemini-3.1-flash-lite`) with 30s circuit breaker and optional Cloudflare AI Gateway caching/DLP |
-| **Optional Live Channels & Integrations** | `$0.00` | `GOOGLE_CLIENT_ID`/`SECRET`, `TELEGRAM_BOT_TOKEN`/`WEBHOOK_SECRET`, `GITHUB_TOKEN`, `NTFY_TOPIC`, `WHATSAPP_*`, `BLUEBUBBLES_*`, `TREG_TOKEN`, `TELNYX_*` | Live Gmail/Calendar/Search Console, Telegram bot, private GitHub repos, mobile push, WhatsApp/iMessage adapters, optional Treg/Telnyx |
+| **Optional Live Channels & Integrations** | `$0.00` | `GOOGLE_CLIENT_ID`/`SECRET`, `TELEGRAM_BOT_TOKEN`/`WEBHOOK_SECRET`, `GITHUB_TOKEN`, `NTFY_TOPIC`, `WHATSAPP_*`, `BLUEBUBBLES_*`, `TREG_TOKEN`, `TELNYX_*`, `BROWSER_CDP_URL` | Live Gmail/Calendar/Search Console, Telegram bot, private GitHub repos, mobile push, WhatsApp/iMessage adapters, optional Treg/Telnyx, self-hosted OSS CDP browser (Steel/Lightpanda) |
 
 All configuration keys are documented in [.env.example](.env.example). No secrets are committed to this repository.
 
