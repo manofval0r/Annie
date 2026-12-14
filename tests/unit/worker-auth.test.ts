@@ -100,9 +100,13 @@ describe("worker: unsigned HTTP callers never resolve to a linked user", () => {
     expect(await (await call("/api/watchers")).json()).toEqual({ watchers: [] });
   });
 
-  it("no route falls back to an unsigned identity lookup", () => {
+  it("only bearer-protected /mcp still looks up a caller-named identity", () => {
     const src = readFileSync("src/worker.ts", "utf8");
-    expect(src.match(/sessionUid \?\? \(await resolveUserId|cookie"\)\) \?\? \(await resolveUserId/g)).toBeNull();
+    expect(src.match(/sessionUid \?\? \(await resolveUserId|cookie"\)\) \?\? \(await resolveUserId/g)).toHaveLength(1);
+  });
+
+  it("/mcp stays closed without its token", async () => {
+    expect((await call("/mcp?senderId=victim-web", { method: "POST", body: {} })).status).toBe(401);
   });
 
   it("signed sessions, guests and the judge sandbox keep working", async () => {

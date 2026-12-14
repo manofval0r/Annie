@@ -45,7 +45,7 @@ import {
   createGuestUserId,
   getSessionUserId,
 } from "./core/session.js";
-import { ChannelSchema, NormalizedMessageSchema, type IntentName } from "./core/types.js";
+import { NormalizedMessageSchema, type IntentName } from "./core/types.js";
 import {
   compileAutomationWithLlm,
   enrichLocalSearchQuery,
@@ -655,6 +655,21 @@ async function resolveUserId(db: D1Database, channel: string, senderId: string):
     .bind(channel, senderId)
     .first<{ user_id: string }>();
   return row ? row.user_id : `${channel}:${senderId}`;
+}
+
+/**
+ * Identity for an HTTP caller. A senderId from an unsigned request is just a string the caller
+ * typed, so it can never name a real account: it gets a `web:` guest bucket (or the shared judge
+ * sandbox). Linked chat identities are only trusted from signature-verified webhooks.
+ */
+async function resolveHttpUserId(
+  c: { req: { header: (name: string) => string | undefined }; env: { DB: D1Database } },
+  senderId: string
+): Promise<string> {
+  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  if (sessionUid) return sessionUid;
+  const linked = await resolveUserId(c.env.DB, "web", senderId);
+  return linked === "usr-sandbox" ? linked : `web:${senderId}`;
 }
 
 function escapeIcsText(s: string): string {
@@ -4714,13 +4729,14 @@ app.post("/message", async (c) => {
   const sessionUid = getSessionUserId(c.req.header("cookie"));
   const tz = typeof raw?.timeZone === "string" && raw.timeZone.length <= 64 ? raw.timeZone : "UTC";
   const parsed = NormalizedMessageSchema.safeParse({
-    channel: raw?.channel ?? "web",
+    channel: "web",
     senderId: sessionUid ?? raw?.senderId ?? "web-sandbox",
     text: raw?.text ?? "",
     messageId: raw?.messageId ?? `msg-${Date.now()}-${randomBytes(3).toString("hex")}`,
     timestamp: raw?.timestamp ?? new Date().toISOString(),
   });
   if (!parsed.success) return c.json({ error: "Invalid message payload" }, 400);
+  const userId = await resolveHttpUserId(c, parsed.data.senderId);
   const forwardedHost = c.req.header("x-forwarded-host");
   const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
 
@@ -4732,7 +4748,7 @@ app.post("/message", async (c) => {
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
         };
         try {
-          const result = await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
+          const result = await runD1Pipeline(c.env.DB, parsed.data, userId, tz, {
             browserBinding: c.env.MYBROWSER,
             aiBinding: c.env.AI,
             vectorizeBinding: c.env.VECTORIZE,
@@ -4757,7 +4773,7 @@ app.post("/message", async (c) => {
   }
 
   return c.json(
-    await runD1Pipeline(c.env.DB, parsed.data, sessionUid ?? undefined, tz, {
+    await runD1Pipeline(c.env.DB, parsed.data, userId, tz, {
       browserBinding: c.env.MYBROWSER,
       aiBinding: c.env.AI,
       vectorizeBinding: c.env.VECTORIZE,
@@ -4803,7 +4819,7 @@ app.post("/api/upload-pdf", async (c) => {
       messageId: `pdf-${Date.now()}-${randomBytes(3).toString("hex")}`,
       timestamp: new Date().toISOString(),
     },
-    sessionUid ?? undefined,
+    await resolveHttpUserId(c, senderId),
     "UTC",
     {
       browserBinding: c.env.MYBROWSER,
@@ -4931,8 +4947,7 @@ app.post("/api/sandbox", async (c) => {
 app.post("/api/link-code", async (c) => {
   const db = c.env.DB;
   const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", body.senderId || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, body.senderId || "web-sandbox");
   const linkCode = `LINK-${Math.floor(100000 + Math.random() * 900000)}`;
   const exp = new Date(Date.now() + 15 * 60_000).toISOString();
   await db
@@ -4944,8 +4959,7 @@ app.post("/api/link-code", async (c) => {
 
 app.get("/api/devices", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results } = await db
     .prepare(
       "SELECT id, channel, sender_id as senderId, verified_at as verifiedAt FROM channel_identities WHERE user_id = ? AND channel != 'web' ORDER BY verified_at DESC LIMIT 30"
@@ -4972,8 +4986,7 @@ app.get("/api/devices", async (c) => {
 app.delete("/api/devices/:id", async (c) => {
   const db = c.env.DB;
   const id = c.req.param("id");
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const existing = await db
     .prepare("SELECT id, channel FROM channel_identities WHERE id = ? AND user_id = ?")
     .bind(id, userId)
@@ -4991,8 +5004,7 @@ app.delete("/api/devices/:id", async (c) => {
 app.get("/api/push/config", async (c) => {
   const db = c.env.DB;
   const publicKey = (process.env.VAPID_PUBLIC_KEY || "").trim() || null;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const row = await db
     .prepare("SELECT COUNT(*) as cnt FROM push_subscriptions WHERE user_id = ?")
     .bind(userId)
@@ -5003,7 +5015,6 @@ app.get("/api/push/config", async (c) => {
 
 app.post("/api/push/subscribe", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
   const body = (await c.req.json().catch(() => null)) as {
     senderId?: string;
     subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
@@ -5012,7 +5023,7 @@ app.post("/api/push/subscribe", async (c) => {
   if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth || !isValidPushEndpoint(sub.endpoint)) {
     return c.json({ error: "Invalid push subscription payload" }, 400);
   }
-  const userId = sessionUid ?? (await resolveUserId(db, "web", body?.senderId || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, body?.senderId || "web-sandbox");
   const id = `ps-${randomBytes(5).toString("hex")}`;
   const ua = (c.req.header("user-agent") || "").slice(0, 140);
   await db
@@ -5028,9 +5039,8 @@ app.post("/api/push/subscribe", async (c) => {
 
 app.delete("/api/push/subscribe", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
   const body = (await c.req.json().catch(() => ({}))) as { endpoint?: string; senderId?: string };
-  const userId = sessionUid ?? (await resolveUserId(db, "web", body?.senderId || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, body?.senderId || "web-sandbox");
   if (body?.endpoint) {
     await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(userId, body.endpoint).run();
   } else {
@@ -5041,8 +5051,7 @@ app.delete("/api/push/subscribe", async (c) => {
 
 app.get("/api/reminders", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results: reminders } = await db
     .prepare(
       `SELECT id, title, location_label as locationLabel, event_at as eventAt, notify_at as notifyAt,
@@ -5063,8 +5072,7 @@ app.get("/api/reminders", async (c) => {
 
 app.get("/api/autopilot", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
 
   // Auto-sync browser IANA timezone on session load without overwriting Quiet Hours
   const tzParam = c.req.query("tz");
@@ -5258,8 +5266,7 @@ app.post("/api/admin/sync-commands", async (c) => {
 
 app.get("/api/preferences/quiet-hours", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const row = await db
     .prepare("SELECT timezone, quiet_enabled as quietEnabled, quiet_start as quietStart, quiet_end as quietEnd FROM user_preferences WHERE user_id = ?")
     .bind(userId)
@@ -5275,8 +5282,7 @@ app.get("/api/preferences/quiet-hours", async (c) => {
 
 app.put("/api/preferences/quiet-hours", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as {
     timezone?: string;
     quietEnabled?: boolean;
@@ -5300,8 +5306,7 @@ app.put("/api/preferences/quiet-hours", async (c) => {
 
 app.get("/api/places", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results } = await db
     .prepare("SELECT id, label, address, lat, lon FROM saved_places WHERE user_id = ? ORDER BY label ASC")
     .bind(userId)
@@ -5312,8 +5317,7 @@ app.get("/api/places", async (c) => {
 
 app.put("/api/places", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as {
     label?: string;
     address?: string;
@@ -5398,8 +5402,7 @@ async function recordPeerHistoryD1(
 
 app.get("/api/peers", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const profile = await ensurePeerProfile(db, userId);
   const [contacts, proposals, history] = await Promise.all([
     db
@@ -5445,8 +5448,7 @@ app.get("/api/peers", async (c) => {
 
 app.post("/api/peers", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as {
     friendName?: string;
     peerHandle?: string;
@@ -5471,8 +5473,7 @@ app.post("/api/peers", async (c) => {
 
 app.delete("/api/peers/:id", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const existing = await db
     .prepare("SELECT friend_name, peer_handle, peer_endpoint FROM peer_contacts WHERE id = ? AND user_id = ?")
     .bind(c.req.param("id"), userId)
@@ -5487,8 +5488,7 @@ app.delete("/api/peers/:id", async (c) => {
 
 app.post("/api/peers/rotate", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const profile = await ensurePeerProfile(db, userId);
   const newSecret = generatePeerSecret();
   await db.prepare("UPDATE peer_profiles SET peer_secret = ? WHERE user_id = ?").bind(newSecret, userId).run();
@@ -5498,8 +5498,7 @@ app.post("/api/peers/rotate", async (c) => {
 app.post("/api/peers/proposals/:id/respond", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   const body = (await c.req.json().catch(() => null)) as { decision?: "approved" | "declined" } | null;
   const decision = body?.decision === "approved" ? "approved" : "declined";
@@ -5750,8 +5749,7 @@ app.post("/a2a/peer/:handle", async (c) => {
 
 app.post("/api/automations/:id/toggle", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   const row = await db.prepare("SELECT * FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).first<AutomationRow>();
   if (!row) return c.json({ error: "Automation not found" }, 404);
@@ -5774,8 +5772,7 @@ app.post("/api/automations/:id/toggle", async (c) => {
 app.post("/api/automations/:id/run", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   const row = await db.prepare("SELECT * FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).first<AutomationRow>();
   if (!row) return c.json({ error: "Automation not found" }, 404);
@@ -5790,8 +5787,7 @@ app.post("/api/automations/:id/run", async (c) => {
 
 app.delete("/api/automations/:id", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   await db.prepare("DELETE FROM automations WHERE id = ? AND user_id = ?").bind(id, userId).run();
   return c.json({ ok: true });
@@ -5844,8 +5840,7 @@ app.get("/calendar/:tokenFile", async (c) => {
 });
 
 app.get("/api/connections", async (c) => {
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results: connections } = await c.env.DB.prepare("SELECT id, provider, scopes FROM oauth_connections WHERE user_id = ?")
     .bind(userId)
     .all();
@@ -5867,8 +5862,7 @@ app.get("/api/connections", async (c) => {
 app.post("/api/credentials", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as { provider?: string; token?: string } | null;
   const provider = (body?.provider || "").trim().toLowerCase();
   const token = (body?.token || "").trim();
@@ -5900,8 +5894,7 @@ app.post("/api/credentials", async (c) => {
 
 app.delete("/api/credentials/:provider", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const provider = c.req.param("provider").trim().toLowerCase();
   if (provider === "discord_webhook") {
     await db.prepare("DELETE FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook'").bind(userId).run();
@@ -5919,8 +5912,7 @@ app.get("/auth/google", async (c) => {
       message: "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET via wrangler secret put.",
     });
   }
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const origin = new URL(c.req.url).origin;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
   const returnTo = c.req.query("returnTo") === "chat" ? "CHAT-" : "";
@@ -6031,8 +6023,7 @@ app.get("/auth/google/callback", async (c) => {
 });
 
 app.get("/api/events", async (c) => {
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results: events } = await c.env.DB.prepare(
     `SELECT e.run_id as runId, e.seq, e.ts, e.actor, e.type, e.summary,
             e.payload_hash as payloadHash, e.prev_hash as prevHash, e.hash
@@ -6046,8 +6037,7 @@ app.get("/api/events", async (c) => {
 
 app.get("/api/runs/:runId/verify", async (c) => {
   const runId = c.req.param("runId");
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
   if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
   return c.json({ runId, ...(await d1VerifyChain(c.env.DB, runId)) });
@@ -6061,10 +6051,8 @@ app.get("/monitor", (c) =>
 
 app.post("/kill/:runId", async (c) => {
   const runId = c.req.param("runId");
-  const body = (await c.req.json().catch(() => ({}))) as { channel?: string; senderId?: string };
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const ch = ChannelSchema.safeParse(body.channel ?? "web");
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, ch.success ? ch.data : "web", body.senderId ?? "web-sandbox"));
+  const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
+  const userId = await resolveHttpUserId(c, body.senderId ?? "web-sandbox");
   const row = await c.env.DB.prepare("SELECT user_id FROM runs WHERE id = ?").bind(runId).first<{ user_id: string }>();
   if (!row || row.user_id !== userId) return c.json({ error: "Run not found for caller" }, 404);
   await c.env.DB.prepare("INSERT OR REPLACE INTO kill_flags (run_id, killed_at) VALUES (?, ?)").bind(runId, new Date().toISOString()).run();
@@ -6346,8 +6334,7 @@ app.post("/webhooks/discord", async (c) => {
 
 app.get("/api/mcp-clients", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results } = await db
     .prepare(
       "SELECT id, name, endpoint_url as endpointUrl, tools_json as toolsJson, last_synced_at as lastSyncedAt, created_at as createdAt FROM mcp_servers WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"
@@ -6370,8 +6357,7 @@ app.get("/api/mcp-clients", async (c) => {
 app.post("/api/mcp-clients", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as { name?: string; endpointUrl?: string; bearerToken?: string } | null;
   const rawUrl = (body?.endpointUrl || "").trim();
   const check = validateMcpEndpoint(rawUrl);
@@ -6411,8 +6397,7 @@ app.post("/api/mcp-clients", async (c) => {
 app.post("/api/mcp-clients/:id/call", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   const row = await db
     .prepare("SELECT endpoint_url, encrypted_bearer FROM mcp_servers WHERE id = ? AND user_id = ?")
@@ -6431,8 +6416,7 @@ app.post("/api/mcp-clients/:id/call", async (c) => {
 
 app.delete("/api/mcp-clients/:id", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const id = c.req.param("id");
   await db.prepare("DELETE FROM mcp_servers WHERE id = ? AND user_id = ?").bind(id, userId).run();
   return c.json({ ok: true });
@@ -6440,8 +6424,7 @@ app.delete("/api/mcp-clients/:id", async (c) => {
 
 app.get("/api/caldav", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const row = await db
     .prepare("SELECT server_url as serverUrl, username, calendar_url as calendarUrl, display_name as displayName FROM caldav_accounts WHERE user_id = ?")
     .bind(userId)
@@ -6453,8 +6436,7 @@ app.get("/api/caldav", async (c) => {
 app.post("/api/caldav", async (c) => {
   syncEnv(c.env);
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as {
     serverUrl?: string;
     username?: string;
@@ -6487,8 +6469,7 @@ app.post("/api/caldav", async (c) => {
 
 app.delete("/api/caldav", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   await db.prepare("DELETE FROM caldav_accounts WHERE user_id = ?").bind(userId).run();
   return c.json({ ok: true });
 });
@@ -6559,8 +6540,7 @@ async function recordExpenseAndCheckBudget(
 
 app.get("/api/expenses", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const ym = (c.req.query("month") || new Date().toISOString().slice(0, 7)).slice(0, 7);
   const [byCat, recent, budgets] = await Promise.all([
     db
@@ -6585,8 +6565,7 @@ app.get("/api/expenses", async (c) => {
 
 app.post("/api/expenses", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as { text?: string; vendor?: string; amount?: number; currency?: string; category?: string } | null;
   const extracted = body?.text
     ? extractExpenseFromText(body.text)
@@ -6606,8 +6585,7 @@ app.post("/api/expenses", async (c) => {
 
 app.put("/api/expenses/budgets", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as { category?: string; monthlyLimit?: number; currency?: string } | null;
   const category = (body?.category || "").trim().slice(0, 30);
   const limit = Number(body?.monthlyLimit ?? 0);
@@ -6626,8 +6604,7 @@ app.put("/api/expenses/budgets", async (c) => {
 
 app.post("/api/expenses/sync-gmail", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   let token = await getGoogleTokenD1(db, userId, "google_gmail");
   if (!token || token.startsWith("sandbox")) {
     return c.json({ error: "Connect Google Gmail first to sync receipts." }, 400);
@@ -6674,8 +6651,7 @@ const ALLOWED_DIGEST_SECTIONS = new Set(["weather", "inbox", "schedule", "holida
 
 app.get("/api/digest/preferences", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const { results } = await db
     .prepare("SELECT section, muted, snoozed_until as snoozedUntil FROM digest_preferences WHERE user_id = ?")
     .bind(userId)
@@ -6686,8 +6662,7 @@ app.get("/api/digest/preferences", async (c) => {
 
 app.post("/api/digest/feedback", async (c) => {
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const body = (await c.req.json().catch(() => null)) as {
     section?: string;
     action?: "mute" | "unmute" | "snooze_2h" | "snooze_tomorrow";
@@ -6894,7 +6869,7 @@ async function resolveBrowserSessionUserId(c: { req: { header: (name: string) =>
       .catch(() => null);
     return row?.user_id ?? null;
   }
-  return getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  return resolveHttpUserId(c, "web-user");
 }
 
 app.options("/api/extension/pair", (c) => c.body(null, 204, getExtensionCorsHeaders(c.req.raw)));
@@ -6973,7 +6948,7 @@ app.delete("/api/browser-session/:domain", async (c) => {
 
 // Background Watchers API (Monitor tab)
 app.get("/api/watchers", async (c) => {
-  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const uid = await resolveHttpUserId(c, "web-user");
   const { results } = await c.env.DB.prepare(
     "SELECT id, url, label, status, last_hash as lastHash, last_snippet as lastSnippet, last_checked_at as lastCheckedAt, change_count as changeCount, created_at as createdAt FROM background_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"
   )
@@ -6984,7 +6959,7 @@ app.get("/api/watchers", async (c) => {
 });
 
 app.post("/api/watchers/:id/check", async (c) => {
-  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const uid = await resolveHttpUserId(c, "web-user");
   const id = c.req.param("id");
   const owned = await c.env.DB.prepare("SELECT id FROM background_tasks WHERE id = ? AND user_id = ?").bind(id, uid).first();
   if (!owned) return c.json({ error: "Watcher not found" }, 404);
@@ -6993,7 +6968,7 @@ app.post("/api/watchers/:id/check", async (c) => {
 });
 
 app.delete("/api/watchers/:id", async (c) => {
-  const uid = getSessionUserId(c.req.header("cookie")) ?? (await resolveUserId(c.env.DB, "web", "web-user"));
+  const uid = await resolveHttpUserId(c, "web-user");
   const id = c.req.param("id");
   await c.env.DB.prepare("UPDATE background_tasks SET status = 'stopped' WHERE id = ? AND user_id = ?").bind(id, uid).run().catch(() => {});
   return c.json({ ok: true, id, status: "stopped" });
@@ -7081,8 +7056,7 @@ app.get("/ws", async (c) => {
   if (c.req.header("upgrade")?.toLowerCase() !== "websocket") {
     return c.text("Expected WebSocket upgrade", 426);
   }
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
-  const userId = sessionUid ?? (await resolveUserId(c.env.DB, "web", c.req.query("senderId") || "web-sandbox"));
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const stub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId));
   return stub.fetch(c.req.raw);
 });
