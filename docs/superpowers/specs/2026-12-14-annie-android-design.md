@@ -1,6 +1,6 @@
 # Annie for Android: design
 
-Status: **awaiting approval**. Date: 2026-12-14.
+Status: **approved** 2026-12-14.
 Replaces the UI and toolchain parts of [mobile-handoff-plan.md](../../mobile-handoff-plan.md). Its backend inventory (routes, cards, safety rules) still applies.
 
 ## Intent
