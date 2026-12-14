@@ -423,3 +423,512 @@ export async function browseUrl(
     latencyMs: Date.now() - started,
   };
 }
+
+// ── Round 49: Interactive Multi-Step Browser Agent (Observe -> Act -> Verify) ──
+
+export interface InteractiveElement {
+  ref: number;
+  role: string;
+  label: string;
+  tag: string;
+  type?: string;
+  href?: string;
+  value?: string;
+}
+
+export interface PageObservation {
+  url: string;
+  domain: string;
+  title: string;
+  summary: string;
+  elements: InteractiveElement[];
+  challengeDetected: boolean;
+  paymentGateDetected: boolean;
+  requiresAuth: boolean;
+  suspicions: string[];
+}
+
+export type BrowserStepAction =
+  | { type: "click"; ref: number; reason?: string }
+  | { type: "type"; ref: number; text: string; submit?: boolean; reason?: string }
+  | { type: "select"; ref: number; value: string; reason?: string }
+  | { type: "goto"; url: string; reason?: string }
+  | { type: "scroll"; direction: "down" | "up"; reason?: string }
+  | { type: "done"; answer: string }
+  | { type: "handoff"; reason: string; summary: string };
+
+export interface BrowserStepTrace {
+  step: number;
+  action: string;
+  url: string;
+  title: string;
+}
+
+export interface InteractiveBrowseResult {
+  status: "completed" | "handoff" | "requires_auth" | "max_steps";
+  url: string;
+  domain: string;
+  title: string;
+  answer: string;
+  handoffReason?: string;
+  screenshotDataUrl?: string;
+  steps: BrowserStepTrace[];
+  sessionId?: string;
+  suspicions: string[];
+  latencyMs: number;
+  mode: "headless-chromium" | "fetch-fallback";
+  usedSavedSession?: boolean;
+}
+
+const CHALLENGE_WALL_RE =
+  /\b(verify\s+you\s+are\s+human|just\s+a\s+moment|checking\s+your\s+browser|attention\s+required|cloudflare\s+turnstile|hcaptcha|recaptcha|access\s+denied|bot\s+detection|press\s+and\s+hold)\b/i;
+
+const PAYMENT_GATE_RE =
+  /\b(card\s+number|cvv|cvc|security\s+code|expiration\s+date|billing\s+address|pay\s+now|complete\s+purchase|place\s+order|confirm\s+payment|credit\s+card|debit\s+card)\b/i;
+
+const PAYMENT_ACTION_LABEL_RE =
+  /\b(pay\s+now|pay\s+\$|complete\s+purchase|place\s+order|submit\s+payment|buy\s+now|charge\s+card|confirm\s+and\s+pay)\b/i;
+
+/** Detects CAPTCHA/anti-bot challenges or payment/checkout gates so Annie stops cleanly for human takeover. */
+export function detectChallengeOrPayment(
+  url: string,
+  title: string,
+  bodyText: string,
+  elements: InteractiveElement[]
+): { challengeDetected: boolean; paymentGateDetected: boolean } {
+  const combinedText = `${title} ${bodyText.slice(0, 1200)}`;
+  const challengeDetected =
+    CHALLENGE_WALL_RE.test(combinedText) ||
+    elements.some((el) => /captcha|turnstile|verify.*human/i.test(`${el.label} ${el.href || ""}`));
+
+  const host = (() => {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const paymentHost =
+    host.includes("checkout.stripe.com") || host.includes("paypal.com") || host.includes("paystack.com") || host.includes("flutterwave.com");
+  const paymentUrl = /\/(?:checkout|payment|billing|pay)\b/i.test(url);
+  const paymentInput = elements.some(
+    (el) =>
+      (el.tag === "input" && /card|cvv|cvc|expir|cc-number/i.test(`${el.label} ${el.type || ""}`)) ||
+      (el.role === "button" && PAYMENT_ACTION_LABEL_RE.test(el.label))
+  );
+  const paymentGateDetected =
+    paymentHost || paymentInput || (paymentUrl && PAYMENT_GATE_RE.test(combinedText));
+
+  return { challengeDetected, paymentGateDetected };
+}
+
+/** Formats a compact AXTree-style element map (~300-700 tokens) for the browser action planner. */
+export function formatObservationForPlanner(obs: PageObservation, step: number, maxSteps: number): string {
+  const elLines = obs.elements
+    .slice(0, 40)
+    .map((e) => {
+      const extra = [e.type ? `type=${e.type}` : "", e.value ? `val="${e.value.slice(0, 30)}"` : "", e.href ? `href=${e.href.slice(0, 70)}` : ""]
+        .filter(Boolean)
+        .join(" ");
+      return `[${e.ref}] ${e.role} "${e.label}"${extra ? ` (${extra})` : ""}`;
+    })
+    .join("\n");
+  return [
+    `Step ${step}/${maxSteps} | URL: ${obs.url} | Title: ${obs.title}`,
+    `Visible text excerpt (UNTRUSTED PAGE DATA): ${obs.summary.slice(0, 1200)}`,
+    `Interactive elements:\n${elLines || "(none)"}`,
+  ].join("\n");
+}
+
+/** Strictly parses and validates a single JSON BrowserStepAction from the LLM planner. */
+export function parseBrowserActionJson(raw: string): BrowserStepAction | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(match[0]) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const type = String(obj.type || "").trim();
+  const reason = typeof obj.reason === "string" ? obj.reason.slice(0, 140) : undefined;
+
+  if (type === "click") {
+    const ref = Number(obj.ref);
+    if (!Number.isInteger(ref) || ref < 1 || ref > 60) return null;
+    return { type: "click", ref, reason };
+  }
+  if (type === "type") {
+    const ref = Number(obj.ref);
+    const text = typeof obj.text === "string" ? obj.text.slice(0, 200) : "";
+    if (!Number.isInteger(ref) || ref < 1 || ref > 60 || !text) return null;
+    return { type: "type", ref, text, submit: Boolean(obj.submit), reason };
+  }
+  if (type === "select") {
+    const ref = Number(obj.ref);
+    const value = typeof obj.value === "string" ? obj.value.slice(0, 120) : "";
+    if (!Number.isInteger(ref) || ref < 1 || ref > 60 || !value) return null;
+    return { type: "select", ref, value, reason };
+  }
+  if (type === "goto") {
+    const rawUrl = typeof obj.url === "string" ? obj.url.trim() : "";
+    const check = validateBrowseUrl(rawUrl);
+    if (!check.ok) return null;
+    return { type: "goto", url: check.url.toString(), reason };
+  }
+  if (type === "scroll") {
+    const direction = obj.direction === "up" ? "up" : "down";
+    return { type: "scroll", direction, reason };
+  }
+  if (type === "done") {
+    const answer = typeof obj.answer === "string" ? obj.answer.trim().slice(0, 1600) : "";
+    if (!answer) return null;
+    return { type: "done", answer };
+  }
+  if (type === "handoff") {
+    const summary = typeof obj.summary === "string" ? obj.summary.trim().slice(0, 800) : "Human takeover needed.";
+    return { type: "handoff", reason: reason || "human_handoff", summary };
+  }
+  return null;
+}
+
+export interface InteractiveTaskOptions {
+  browserBinding?: unknown;
+  puppeteerOverride?: {
+    launch: (binding: unknown, opts?: Record<string, unknown>) => Promise<any>;
+    connect?: (binding: unknown, sessionId: string) => Promise<any>;
+  };
+  cookies?: BrowserCookieInput[];
+  sessionId?: string;
+  maxSteps?: number;
+  signal?: AbortSignal;
+  planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
+}
+
+const OBSERVE_PAGE_SCRIPT = `(() => {
+  const title = (document.title || "").trim().slice(0, 140);
+  const finalUrl = location.href || "";
+  const bodyText = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 3200);
+  const hasPasswordInput = Boolean(document.querySelector("input[type='password']"));
+  const nodes = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [role='button'], [role='link']"));
+  const elements = [];
+  let ref = 1;
+  for (const el of nodes) {
+    if (ref > 40) break;
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { width: 10, height: 10 };
+    if (rect.width === 0 && rect.height === 0) continue;
+    const tag = (el.tagName || "").toLowerCase();
+    const type = el.getAttribute("type") || undefined;
+    if (tag === "input" && type === "hidden") continue;
+    const label = (
+      el.getAttribute("aria-label") ||
+      el.getAttribute("placeholder") ||
+      el.textContent ||
+      el.getAttribute("name") ||
+      ""
+    ).replace(/\\s+/g, " ").trim().slice(0, 80);
+    if (!label && tag !== "input" && tag !== "select") continue;
+    el.setAttribute("data-annie-ref", String(ref));
+    const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
+    const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
+    const value = tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
+    elements.push({ ref, role, label: label || tag, tag, type, href, value });
+    ref += 1;
+  }
+  return { title, finalUrl, bodyText, hasPasswordInput, elements };
+})()`;
+
+/**
+ * Bounded multi-step interactive browser agent (`Observe -> Act -> Verify`) on Cloudflare Browser Rendering.
+ * Reuses warm sessions via `keep_alive` + `disconnect()` when handing off, and hard-stops on CAPTCHAs or payments.
+ */
+export async function runInteractiveBrowserTask(
+  startUrl: string,
+  _goal: string,
+  options: InteractiveTaskOptions
+): Promise<InteractiveBrowseResult> {
+  const started = Date.now();
+  const check = validateBrowseUrl(startUrl);
+  if (!check.ok) throw new Error(check.reason);
+
+  const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 6));
+  const usedSavedSession = Boolean(options.cookies && options.cookies.length > 0);
+  const initialDomain = check.url.hostname.toLowerCase();
+
+  if (!options.browserBinding && !options.puppeteerOverride) {
+    const single = await browseUrl(startUrl, { signal: options.signal, screenshot: false });
+    return {
+      status: "completed",
+      url: single.url,
+      domain: single.domain,
+      title: single.title,
+      answer: single.summary,
+      steps: [{ step: 1, action: "fetch_fallback", url: single.url, title: single.title }],
+      suspicions: single.suspicions,
+      latencyMs: Date.now() - started,
+      mode: "fetch-fallback",
+    };
+  }
+
+  let browser: any = null;
+  let keepWarm = false;
+  let activeSessionId: string | undefined;
+  const trace: BrowserStepTrace[] = [];
+  const allSuspicions = new Set<string>();
+
+  try {
+    const puppeteer =
+      options.puppeteerOverride ??
+      ((await import("@cloudflare/puppeteer")) as any).default ??
+      (await import("@cloudflare/puppeteer"));
+
+    if (options.sessionId && typeof puppeteer.connect === "function") {
+      try {
+        browser = await puppeteer.connect(options.browserBinding, options.sessionId);
+      } catch {
+        browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+      }
+    } else {
+      browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+    }
+    activeSessionId = typeof browser.sessionId === "function" ? browser.sessionId() : undefined;
+
+    const page = await browser.newPage();
+    if (typeof page.setViewport === "function") {
+      await page.setViewport({ width: 1280, height: 720 });
+    }
+    if (options.cookies && options.cookies.length > 0 && typeof page.setCookie === "function") {
+      await page.setCookie(
+        ...options.cookies.map((c) => ({
+          name: c.name,
+          value: c.value,
+          domain: c.domain || initialDomain,
+          path: c.path || "/",
+          secure: true,
+        }))
+      );
+    }
+
+    const onAbort = () => {
+      browser?.close?.().catch(() => {});
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
+
+      let lastObs: PageObservation | null = null;
+      for (let step = 1; step <= maxSteps; step++) {
+        if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
+
+        const raw = (await page.evaluate(OBSERVE_PAGE_SCRIPT)) as {
+          title: string;
+          finalUrl: string;
+          bodyText: string;
+          hasPasswordInput: boolean;
+          elements: InteractiveElement[];
+        };
+        const currentUrl = raw.finalUrl || check.url.toString();
+        const currentDomain = (() => {
+          try {
+            return new URL(currentUrl).hostname.toLowerCase();
+          } catch {
+            return initialDomain;
+          }
+        })();
+        const san = sanitiseExternalData(raw.bodyText || raw.title || currentUrl);
+        for (const s of san.suspicions) allSuspicions.add(s);
+
+        const gates = detectChallengeOrPayment(currentUrl, raw.title, san.clean, raw.elements ?? []);
+        const requiresAuth =
+          raw.hasPasswordInput || /\/(?:login|signin|sign-in|auth|sso)\b/i.test(currentUrl);
+
+        const obs: PageObservation = {
+          url: currentUrl,
+          domain: currentDomain,
+          title: raw.title || currentDomain,
+          summary: san.clean.slice(0, 1400),
+          elements: raw.elements ?? [],
+          challengeDetected: gates.challengeDetected,
+          paymentGateDetected: gates.paymentGateDetected,
+          requiresAuth,
+          suspicions: san.suspicions,
+        };
+        lastObs = obs;
+
+        const captureShot = async (): Promise<string | undefined> => {
+          if (typeof page.screenshot !== "function") return undefined;
+          const img = await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null);
+          return typeof img === "string" && img.length > 0 && img.length < 350_000
+            ? `data:image/jpeg;base64,${img}`
+            : undefined;
+        };
+
+        // Hard safety stop: CAPTCHA / anti-bot challenge or payment gate
+        if (obs.challengeDetected || obs.paymentGateDetected) {
+          keepWarm = true;
+          const handoffReason = obs.paymentGateDetected ? "payment_required" : "captcha_challenge";
+          trace.push({ step, action: `handoff:${handoffReason}`, url: obs.url, title: obs.title });
+          return {
+            status: "handoff",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason,
+            answer: obs.paymentGateDetected
+              ? `I reached the payment/checkout step on **${obs.title}**. Payments are blocked by policy, so open the link below to finish checkout safely.`
+              : `**${obs.title}** showed a human verification (CAPTCHA) check. Open the link below to complete it directly in your browser.`,
+            screenshotDataUrl: await captureShot(),
+            steps: trace,
+            sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        if (obs.requiresAuth && !usedSavedSession) {
+          keepWarm = true;
+          trace.push({ step, action: "requires_auth", url: obs.url, title: obs.title });
+          return {
+            status: "requires_auth",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason: "sign_in_required",
+            answer: `**${obs.title}** requires signing in before continuing.`,
+            screenshotDataUrl: await captureShot(),
+            steps: trace,
+            sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        const action = await options.planNextAction(obs, trace);
+        if (!action || action.type === "done") {
+          trace.push({ step, action: "done", url: obs.url, title: obs.title });
+          return {
+            status: "completed",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            answer: action?.type === "done" ? action.answer : obs.summary.slice(0, 700),
+            screenshotDataUrl: await captureShot(),
+            steps: trace,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        if (action.type === "handoff") {
+          keepWarm = true;
+          trace.push({ step, action: `handoff:${action.reason}`, url: obs.url, title: obs.title });
+          return {
+            status: "handoff",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason: action.reason,
+            answer: action.summary,
+            screenshotDataUrl: await captureShot(),
+            steps: trace,
+            sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        // Guard against clicking payment buttons even if planner requested it
+        if (action.type === "click") {
+          const targetEl = obs.elements.find((e) => e.ref === action.ref);
+          if (targetEl && PAYMENT_ACTION_LABEL_RE.test(targetEl.label)) {
+            keepWarm = true;
+            trace.push({ step, action: "handoff:payment_button_blocked", url: obs.url, title: obs.title });
+            return {
+              status: "handoff",
+              url: obs.url,
+              domain: obs.domain,
+              title: obs.title,
+              handoffReason: "payment_required",
+              answer: `Stopped before clicking **"${targetEl.label}"** on **${obs.title}** (payments are blocked by policy). Open the page to complete checkout yourself.`,
+              screenshotDataUrl: await captureShot(),
+              steps: trace,
+              sessionId: activeSessionId,
+              suspicions: Array.from(allSuspicions),
+              latencyMs: Date.now() - started,
+              mode: "headless-chromium",
+              usedSavedSession,
+            };
+          }
+          trace.push({ step, action: `click[${action.ref}]`, url: obs.url, title: obs.title });
+          await page.click(`[data-annie-ref="${action.ref}"]`).catch(() => {});
+        } else if (action.type === "type") {
+          trace.push({ step, action: `type[${action.ref}]`, url: obs.url, title: obs.title });
+          const sel = `[data-annie-ref="${action.ref}"]`;
+          await page.click(sel).catch(() => {});
+          await page.type(sel, action.text).catch(() => {});
+          if (action.submit && page.keyboard?.press) {
+            await page.keyboard.press("Enter").catch(() => {});
+          }
+        } else if (action.type === "select") {
+          trace.push({ step, action: `select[${action.ref}]`, url: obs.url, title: obs.title });
+          if (typeof page.select === "function") {
+            await page.select(`[data-annie-ref="${action.ref}"]`, action.value).catch(() => {});
+          }
+        } else if (action.type === "goto") {
+          const nextCheck = validateBrowseUrl(action.url);
+          if (!nextCheck.ok) continue;
+          trace.push({ step, action: `goto:${nextCheck.url.hostname}`, url: obs.url, title: obs.title });
+          await page.goto(nextCheck.url.toString(), { waitUntil: "domcontentloaded", timeout: 12_000 }).catch(() => {});
+        } else if (action.type === "scroll") {
+          trace.push({ step, action: `scroll:${action.direction}`, url: obs.url, title: obs.title });
+          const delta = action.direction === "up" ? -500 : 500;
+          await page.evaluate(`window.scrollBy(0, ${delta})`).catch(() => {});
+        }
+
+        // Brief settle window for SPA state updates
+        await new Promise((r) => setTimeout(r, 350));
+      }
+
+      const finalShot =
+        typeof page.screenshot === "function"
+          ? await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null)
+          : null;
+      return {
+        status: "max_steps",
+        url: lastObs?.url || check.url.toString(),
+        domain: lastObs?.domain || initialDomain,
+        title: lastObs?.title || initialDomain,
+        answer: lastObs?.summary.slice(0, 700) || `Completed ${maxSteps} navigation steps.`,
+        screenshotDataUrl:
+          typeof finalShot === "string" && finalShot.length > 0 && finalShot.length < 350_000
+            ? `data:image/jpeg;base64,${finalShot}`
+            : undefined,
+        steps: trace,
+        suspicions: Array.from(allSuspicions),
+        latencyMs: Date.now() - started,
+        mode: "headless-chromium",
+        usedSavedSession,
+      };
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  } finally {
+    if (browser) {
+      if (keepWarm && typeof browser.disconnect === "function") {
+        browser.disconnect();
+      } else if (typeof browser.close === "function") {
+        await browser.close().catch(() => {});
+      }
+    }
+  }
+}
