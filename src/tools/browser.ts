@@ -601,6 +601,8 @@ export interface InteractiveTaskOptions {
   };
   cookies?: BrowserCookieInput[];
   sessionId?: string;
+  /** Keep Chromium warm via disconnect() on handoff ONLY when the caller persists & reconnects sessionId. */
+  keepWarmOnHandoff?: boolean;
   maxSteps?: number;
   signal?: AbortSignal;
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
@@ -645,7 +647,6 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
  */
 export async function runInteractiveBrowserTask(
   startUrl: string,
-  _goal: string,
   options: InteractiveTaskOptions
 ): Promise<InteractiveBrowseResult> {
   const started = Date.now();
@@ -718,6 +719,14 @@ export async function runInteractiveBrowserTask(
     try {
       await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
 
+      const captureShot = async (): Promise<string | undefined> => {
+        if (typeof page.screenshot !== "function") return undefined;
+        const img = await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null);
+        return typeof img === "string" && img.length > 0 && img.length < 350_000
+          ? `data:image/jpeg;base64,${img}`
+          : undefined;
+      };
+
       let lastObs: PageObservation | null = null;
       for (let step = 1; step <= maxSteps; step++) {
         if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
@@ -757,17 +766,9 @@ export async function runInteractiveBrowserTask(
         };
         lastObs = obs;
 
-        const captureShot = async (): Promise<string | undefined> => {
-          if (typeof page.screenshot !== "function") return undefined;
-          const img = await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null);
-          return typeof img === "string" && img.length > 0 && img.length < 350_000
-            ? `data:image/jpeg;base64,${img}`
-            : undefined;
-        };
-
         // Hard safety stop: CAPTCHA / anti-bot challenge or payment gate
         if (obs.challengeDetected || obs.paymentGateDetected) {
-          keepWarm = true;
+          keepWarm = Boolean(options.keepWarmOnHandoff);
           const handoffReason = obs.paymentGateDetected ? "payment_required" : "captcha_challenge";
           trace.push({ step, action: `handoff:${handoffReason}`, url: obs.url, title: obs.title });
           return {
@@ -790,7 +791,7 @@ export async function runInteractiveBrowserTask(
         }
 
         if (obs.requiresAuth && !usedSavedSession) {
-          keepWarm = true;
+          keepWarm = Boolean(options.keepWarmOnHandoff);
           trace.push({ step, action: "requires_auth", url: obs.url, title: obs.title });
           return {
             status: "requires_auth",
@@ -828,7 +829,7 @@ export async function runInteractiveBrowserTask(
         }
 
         if (action.type === "handoff") {
-          keepWarm = true;
+          keepWarm = Boolean(options.keepWarmOnHandoff);
           trace.push({ step, action: `handoff:${action.reason}`, url: obs.url, title: obs.title });
           return {
             status: "handoff",
@@ -851,7 +852,7 @@ export async function runInteractiveBrowserTask(
         if (action.type === "click") {
           const targetEl = obs.elements.find((e) => e.ref === action.ref);
           if (targetEl && PAYMENT_ACTION_LABEL_RE.test(targetEl.label)) {
-            keepWarm = true;
+            keepWarm = Boolean(options.keepWarmOnHandoff);
             trace.push({ step, action: "handoff:payment_button_blocked", url: obs.url, title: obs.title });
             return {
               status: "handoff",
@@ -899,20 +900,13 @@ export async function runInteractiveBrowserTask(
         await new Promise((r) => setTimeout(r, 350));
       }
 
-      const finalShot =
-        typeof page.screenshot === "function"
-          ? await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null)
-          : null;
       return {
         status: "max_steps",
         url: lastObs?.url || check.url.toString(),
         domain: lastObs?.domain || initialDomain,
         title: lastObs?.title || initialDomain,
         answer: lastObs?.summary.slice(0, 700) || `Completed ${maxSteps} navigation steps.`,
-        screenshotDataUrl:
-          typeof finalShot === "string" && finalShot.length > 0 && finalShot.length < 350_000
-            ? `data:image/jpeg;base64,${finalShot}`
-            : undefined,
+        screenshotDataUrl: await captureShot(),
         steps: trace,
         suspicions: Array.from(allSuspicions),
         latencyMs: Date.now() - started,
