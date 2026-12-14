@@ -63,6 +63,8 @@ export type UiCard =
       suspicions?: string[];
       requiresAuth?: boolean;
       usedSavedSession?: boolean;
+      handoffReason?: string;
+      stepsCount?: number;
     }
   | {
       type: "a2a";
@@ -561,6 +563,32 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
           </div>
         )}
         <div className="space-y-2 p-3.5">
+          {card.handoffReason && browserHref && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#F4F6F8]/25 bg-[#1A1C20] px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-extrabold text-[#F4F6F8]">
+                  {card.handoffReason === "payment_required"
+                    ? "Paused at Checkout (Payments Blocked)"
+                    : card.handoffReason === "captcha_challenge"
+                      ? "Human Verification Required"
+                      : "Take Over in Browser"}
+                </div>
+                <div className="text-[11.5px] text-[#A8B0B8]">
+                  {card.stepsCount ? `Completed ${card.stepsCount} step${card.stepsCount === 1 ? "" : "s"} · ` : ""}
+                  Continue directly on {card.domain} to finish safely.
+                </div>
+              </div>
+              <a
+                href={browserHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[#F4F6F8] px-3.5 py-1.5 text-[12px] font-extrabold text-[#0D0E11] transition hover:bg-white"
+              >
+                Finish in Browser
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          )}
           {card.suspicions && card.suspicions.length > 0 && (
             <div className="flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[12px] font-semibold text-amber-200">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />

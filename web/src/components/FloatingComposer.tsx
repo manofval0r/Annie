@@ -404,7 +404,7 @@ export function FloatingComposer({
                 No matching {trigger.mode === "slash" ? "commands" : "tags"} for &ldquo;{trigger.query}&rdquo;.
               </div>
             ) : (
-              <div className="max-h-64 overflow-y-auto py-1">
+              <div className="annie-scroll max-h-64 overflow-y-auto py-1 pr-1">
                 {filteredItems.map((item, idx) => {
                   const isSel = idx === selectedIdx;
                   if (trigger.mode === "slash") {

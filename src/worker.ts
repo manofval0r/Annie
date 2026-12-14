@@ -188,6 +188,7 @@ interface WorkerEnv {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   SEARXNG_URL?: string;
+  BROWSER_CDP_URL?: string;
 }
 
 const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
@@ -221,6 +222,7 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "VAPID_SUBJECT",
   "SEARXNG_URL",
   "AI_GATEWAY_URL",
+  "BROWSER_CDP_URL",
 ];
 
 function syncEnv(env: WorkerEnv): void {
@@ -2968,7 +2970,7 @@ async function runD1Pipeline(
         recentText
       );
       const wantsInteractiveTask =
-        Boolean(extra.browserBinding) &&
+        Boolean(extra.browserBinding || process.env.BROWSER_CDP_URL) &&
         /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
           sanitised.clean
         );
@@ -2976,6 +2978,7 @@ async function runD1Pipeline(
       if (wantsInteractiveTask) {
         const taskRes = await runInteractiveBrowserTask(rawUrl, {
           browserBinding: extra.browserBinding,
+          cdpUrl: process.env.BROWSER_CDP_URL,
           cookies: savedCookies,
           maxSteps: 5,
           planNextAction: (obs, trace) => planBrowserAction(sanitised.clean, obs, trace, 5),
@@ -3010,6 +3013,8 @@ async function runD1Pipeline(
             suspicions: taskRes.suspicions,
             requiresAuth: taskRes.status === "requires_auth",
             usedSavedSession: taskRes.usedSavedSession,
+            handoffReason: taskRes.handoffReason,
+            stepsCount: taskRes.steps.length,
           },
         });
       }

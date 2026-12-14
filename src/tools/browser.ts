@@ -593,11 +593,36 @@ export function parseBrowserActionJson(raw: string): BrowserStepAction | null {
   return null;
 }
 
+export function validateCdpEndpoint(rawUrl: string): { ok: true; url: string } | { ok: false; reason: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { ok: false, reason: "Empty CDP URL" };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: "Invalid CDP URL" };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  if (parsed.protocol === "wss:") {
+    if (isPrivateHost(host) && !isLoopback) {
+      return { ok: false, reason: `Private CDP host blocked: ${host}` };
+    }
+    return { ok: true, url: parsed.toString() };
+  }
+  if (parsed.protocol === "ws:" && isLoopback) {
+    return { ok: true, url: parsed.toString() };
+  }
+  return { ok: false, reason: `CDP endpoint requires wss:// (or ws://localhost), got ${parsed.protocol}` };
+}
+
 export interface InteractiveTaskOptions {
   browserBinding?: unknown;
+  /** Optional open-source CDP browser WebSocket endpoint (Steel, Lightpanda, Browserless OSS) for unlimited/overflow browsing. */
+  cdpUrl?: string;
   puppeteerOverride?: {
     launch: (binding: unknown, opts?: Record<string, unknown>) => Promise<any>;
-    connect?: (binding: unknown, sessionId: string) => Promise<any>;
+    connect?: (...args: any[]) => Promise<any>;
   };
   cookies?: BrowserCookieInput[];
   sessionId?: string;
@@ -656,8 +681,11 @@ export async function runInteractiveBrowserTask(
   const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 6));
   const usedSavedSession = Boolean(options.cookies && options.cookies.length > 0);
   const initialDomain = check.url.hostname.toLowerCase();
+  const rawCdp = (options.cdpUrl ?? process.env.BROWSER_CDP_URL ?? "").trim();
+  const validCdp = rawCdp ? validateCdpEndpoint(rawCdp) : null;
+  const cdpEndpoint = validCdp?.ok ? validCdp.url : undefined;
 
-  if (!options.browserBinding && !options.puppeteerOverride) {
+  if (!options.browserBinding && !options.puppeteerOverride && !cdpEndpoint) {
     const single = await browseUrl(startUrl, { signal: options.signal, screenshot: false });
     return {
       status: "completed",
@@ -684,14 +712,27 @@ export async function runInteractiveBrowserTask(
       ((await import("@cloudflare/puppeteer")) as any).default ??
       (await import("@cloudflare/puppeteer"));
 
-    if (options.sessionId && typeof puppeteer.connect === "function") {
+    // Primary: Cloudflare Browser Rendering (MYBROWSER); Automatic overflow: Open-Source CDP (Steel / Lightpanda / Browserless)
+    if (options.browserBinding || (options.puppeteerOverride && !cdpEndpoint)) {
       try {
-        browser = await puppeteer.connect(options.browserBinding, options.sessionId);
-      } catch {
-        browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+        if (options.sessionId && typeof puppeteer.connect === "function") {
+          try {
+            browser = await puppeteer.connect(options.browserBinding, options.sessionId);
+          } catch {
+            browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+          }
+        } else {
+          browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+        }
+      } catch (cfErr) {
+        if (cdpEndpoint && typeof puppeteer.connect === "function") {
+          browser = await puppeteer.connect({ browserWSEndpoint: cdpEndpoint });
+        } else {
+          throw cfErr;
+        }
       }
-    } else {
-      browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+    } else if (cdpEndpoint && typeof puppeteer.connect === "function") {
+      browser = await puppeteer.connect({ browserWSEndpoint: cdpEndpoint });
     }
     activeSessionId = typeof browser.sessionId === "function" ? browser.sessionId() : undefined;
 
