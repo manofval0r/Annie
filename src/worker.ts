@@ -39,7 +39,13 @@ import {
   getSessionUserId,
 } from "./core/session.js";
 import { ChannelSchema, NormalizedMessageSchema, type IntentName } from "./core/types.js";
-import { compileAutomationWithLlm, generateQuickReply, parseIntent } from "./llm/provider.js";
+import {
+  compileAutomationWithLlm,
+  enrichLocalSearchQuery,
+  generateQuickReply,
+  parseIntent,
+  searchWithGeminiGrounding,
+} from "./llm/provider.js";
 import {
   buildAnnieAgentCard,
   buildCinemaAgentCard,
@@ -979,9 +985,10 @@ async function runD1Pipeline(
   let connectedProviders: string[] = [];
   let activeWatchers: Array<{ id: string; url: string; label: string; lastSnippet?: string; lastCheckedAt?: string; changeCount?: number }> = [];
   let upcomingReminders: Array<{ id: string; title: string; eventAt: string }> = [];
+  let homeLocation: string | undefined;
   try {
     await ensureChatTable(db);
-    const [histRes, connRes, watchRes, remRes] = await Promise.all([
+    const [histRes, connRes, watchRes, remRes, homeRes] = await Promise.all([
       db
         .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
         .bind(userId)
@@ -1004,6 +1011,11 @@ async function runD1Pipeline(
         .bind(userId, now.toISOString())
         .all<{ id: string; title: string; eventAt: string }>()
         .catch(() => ({ results: [] })),
+      db
+        .prepare("SELECT address FROM saved_places WHERE user_id = ? AND label = 'home'")
+        .bind(userId)
+        .first<{ address: string }>()
+        .catch(() => null),
     ]);
     recentHistory = histRes.results.reverse().map((r) => ({
       role: r.role === "user" ? "user" : "assistant",
@@ -1012,6 +1024,7 @@ async function runD1Pipeline(
     connectedProviders = connRes.results.map((r) => r.provider);
     activeWatchers = watchRes.results ?? [];
     upcomingReminders = remRes.results ?? [];
+    if (homeRes?.address?.trim()) homeLocation = homeRes.address.trim();
   } catch {
     // non-fatal
   }
@@ -1021,6 +1034,9 @@ async function runD1Pipeline(
     connectedProviders,
     activeWatchers,
     upcomingReminders,
+    location: homeLocation,
+    currentDate: now.toISOString().slice(0, 10),
+    timeZone,
   };
 
   const parsed = extra.forcedIntent
@@ -2700,25 +2716,50 @@ async function runD1Pipeline(
       }
     }
 
-    // 2. Open-Source Web Search (DuckDuckGo HTML + Instant Answer API)
-    const searchRes = await searchWebOpen(query);
+    // 2. Primary: Gemini native Google Search Grounding (live Google index, date + home location aware, ~0ms Worker CPU)
+    const grounded = await searchWithGeminiGrounding(sanitised.clean, conversationCtx);
+    if (grounded) {
+      await d1AppendAudit(db, {
+        runId,
+        actor: "web_search",
+        type: "search_completed",
+        summary: `Grounded search "${grounded.queries[0] || query}" -> ${grounded.sources.length} sources (${grounded.provider})`,
+      });
+      return finish(parsed.intent, "completed", grounded.text, {
+        usedTools: ["Google Search", grounded.provider],
+        ...(grounded.sources.length > 0
+          ? {
+              card: {
+                type: "search",
+                query: grounded.queries[0] || query,
+                source: "Google Search Grounding",
+                results: grounded.sources,
+              },
+            }
+          : {}),
+      });
+    }
+
+    // 3. Fallback: Open-Source Web Search enriched with current month/year + saved home location
+    const enrichedQuery = enrichLocalSearchQuery(query, conversationCtx);
+    const searchRes = await searchWebOpen(enrichedQuery);
     await d1AppendAudit(db, {
       runId,
       actor: "web_search",
       type: "search_completed",
-      summary: `Searched "${query}" -> ${searchRes.results.length} results (${searchRes.source})`,
+      summary: `Searched "${enrichedQuery}" -> ${searchRes.results.length} results (${searchRes.source})`,
     });
 
     if (searchRes.results.length === 0 && !searchRes.abstract) {
       const helpful = await generateQuickReply(
-        `The user asked: "${sanitised.clean}". Live open web search returned 0 exact hits for "${query}". Answer helpfully using conversation context — explain clearly what you know, suggest concrete official sites/URLs they can ask you to browse with Headless Chromium (e.g. Fandango, AMC, or the official site), and do NOT say a robotic error.`,
+        `The user asked: "${sanitised.clean}". Live fallback search returned 0 hits for "${enrichedQuery}". Answer as helpfully as you can without inventing unverified facts or exposing internal tool names, and offer a concrete next step (such as checking a specific venue or setting a reminder).`,
         conversationCtx
       );
       return finish(
         parsed.intent,
         "completed",
         helpful?.text ||
-          `I couldn't find live web results for **"${query}"** right now. Give me a specific URL (like \`https://www.fandango.com\`) and I'll open it in headless Chromium for you.`,
+          `I couldn't pull live listings for **"${query}"** right now. Tell me a specific cinema, city, or site you prefer and I'll check it directly.`,
         { usedTools: ["Open Web Search"] }
       );
     }
@@ -2731,7 +2772,7 @@ async function runD1Pipeline(
       .join("\n");
 
     const synth = await generateQuickReply(
-      `The user asked: "${sanitised.clean}".\nSTRICT GROUNDING RULE: Answer using ONLY facts explicitly present in the live search results below. NEVER invent or guess dates, CEOs, funding rounds, product releases, or statistics that are not in the results. If the results are sparse or outdated, say so plainly and offer to open a specific URL with Headless Chromium.\nLive search results:\n${contextBlock}`,
+      `The user asked: "${sanitised.clean}".\nAnswer cleanly using ONLY facts present in the live search results below (do not invent dates, titles, or stats). Give concrete recommendations if available, close with one short natural follow-up question offering a helpful next step, and never mention internal tool names.\nLive search results:\n${contextBlock}`,
       conversationCtx,
       extra.onDelta
     );
@@ -2741,10 +2782,10 @@ async function runD1Pipeline(
       "completed",
       synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`,
       {
-        usedTools: ["Open Web Search", "DuckDuckGo"],
+        usedTools: ["Open Web Search", searchRes.source],
         card: {
           type: "search",
-          query,
+          query: enrichedQuery,
           source: searchRes.source,
           results: searchRes.results,
         },
