@@ -1,5 +1,17 @@
 //! Annie's mobile core: everything the app does that is not drawing a screen.
 
+uniffi::setup_scaffolding!();
+
+/// Proves the Kotlin -> Rust path works: names the core version and, if given, the person.
+#[uniffi::export]
+pub fn greeting(name: String) -> String {
+    let ready = concat!("Annie core ", env!("CARGO_PKG_VERSION"), " ready");
+    match name.trim() {
+        "" => ready.to_string(),
+        name => format!("{ready}, {name}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
