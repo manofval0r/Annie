@@ -71,6 +71,7 @@
   const TAIL = {
     up: [[0, 0], [-1, -1], [-2, -2], [-2, -3], [-2, -4], [-2, -5], [-1, -6], [0, -7], [1, -7]],
     up2: [[0, 0], [-1, -1], [-2, -2], [-3, -3], [-3, -4], [-3, -5], [-2, -6], [-1, -7], [0, -8]],
+    up3: [[0, 0], [-1, -1], [-1, -2], [-2, -3], [-2, -4], [-1, -5], [0, -6], [1, -7], [2, -7]],
     low: [[0, 1], [-1, 2], [-2, 3], [-3, 4], [-4, 4], [-5, 4], [-6, 3]],
     low2: [[0, 1], [-1, 2], [-2, 3], [-3, 3], [-4, 3], [-5, 2], [-6, 1]],
     back: [[0, 0], [-1, 0], [-2, 0], [-3, -1], [-4, -1], [-5, -1], [-6, -2], [-7, -2]],
@@ -105,7 +106,15 @@
       }
     }
     // 1px leg like the web art's tail (the rim makes it 3px), with a 2px paw
-    function leg(x0, y0, x1, y1, far) { line(x0, y0, x1, y1, far ? 'S' : 'B', false); put(x1, y1, 'M'); put(x1 + 1, y1, 'M'); }
+    function leg(x0, y0, x1, y1, far, bend) {
+      const c = far ? 'S' : 'B';
+      if (bend) {                                    // lifted leg: wrist or hock folds, the way a real paw tucks
+        const jx = Math.round((x0 + x1) / 2) + bend, jy = Math.round((y0 + y1) / 2);
+        line(x0, y0, jx, jy, c, false); line(jx, jy, x1, y1, c, false);
+      } else line(x0, y0, x1, y1, c, false);
+      if (far) put(x1 + 1, y1, c);                  // far paws stay in shadow so pairs read apart
+      else { put(x1, y1, 'M'); put(x1 + 1, y1, 'M'); }
+    }
     function tail(key, bx, by) {
       const pts = TAIL[key];
       for (let i = 0; i < pts.length; i++) put(bx + pts[i][0], by + pts[i][1], i >= pts.length - 2 ? 'H' : i > 2 ? 'S' : 'B');
@@ -144,22 +153,28 @@
       const lift = a.base === 'leap' || a.base === 'fall' ? 3 : 0;
       const tx = CX - Math.floor(tw / 2) - 3, ty = GY - 1 - legLen - top - lift - (a.bob || 0);
       const legY = ty + top, ground = GY - 1;
-      const hipN = tx + 2, hipF = tx + 5, shN = tx + tw - 6, shF = tx + tw - 3;
+      const wig = a.wiggle === 2 ? 1 : 0;           // rear wiggle before a pounce: hips shift, head stays put
+      const hipN = tx + 2 + wig, hipF = tx + 6 + wig, shN = tx + tw - 7, shF = tx + tw - 3;
       const feet = { fn: [shN, ground], ff: [shF, ground], hn: [hipN, ground], hf: [hipF, ground] };
-      if (a.base === 'walk' || a.base === 'stand' || a.base === 'turn') {
-        if (a.base === 'walk') {
-          const off = { fn: 0.25, ff: 0.75, hn: 0, hf: 0.5 }, duty = 0.6, stride = 4;
-          for (const k in feet) {
-            const q = (a.phase + off[k]) % 1;
-            let dx, up = 0;
-            if (q < duty) dx = stride * (0.5 - q / duty); else { const s2 = (q - duty) / (1 - duty); dx = stride * (-0.5 + s2); up = s2 > 0.15 && s2 < 0.85 ? 1 : 0; }
-            feet[k][0] += Math.round(dx); feet[k][1] -= up;
-          }
+      const bend = { fn: 0, ff: 0, hn: 0, hf: 0 };
+      const q8 = Math.floor(a.phase * 8) / 8;
+      if (a.base === 'walk') {
+        // four-beat walk: hind, fore on the same side, then the other pair; 8 held frames
+        const off = { fn: 0.25, ff: 0.75, hn: 0, hf: 0.5 }, duty = 0.62, stride = 5;
+        for (const k in feet) {
+          const q = (q8 + off[k]) % 1;
+          let dx, up = 0;
+          if (q < duty) dx = stride * (0.5 - q / duty);
+          else { const s2 = (q - duty) / (1 - duty); dx = stride * (-0.5 + s2); up = Math.round(2 * Math.sin(Math.PI * s2)); }
+          feet[k][0] += Math.round(dx); feet[k][1] -= up;
+          if (up) bend[k] = k[0] === 'f' ? 1 : -1;     // fore wrist folds forward, hind hock back
         }
       } else if (a.base === 'run') {
-        const ext = a.phase < 0.5;
-        feet.fn = [shN + (ext ? 3 : -1), ground - (ext ? 1 : 0)]; feet.ff = [shF + (ext ? 2 : -2), ground];
-        feet.hn = [hipN + (ext ? -3 : 2), ground]; feet.hf = [hipF + (ext ? -2 : 2), ground - (ext ? 1 : 0)];
+        const f = Math.floor(a.phase * 4) % 4;       // gather, push, stretch, reach
+        const F = [[-1, 0, 3, 0], [2, 0, -2, 0], [4, 1, -4, 1], [3, 0, -1, 1]][f];
+        feet.fn = [shN + F[0], ground - F[1]]; feet.ff = [shF + F[0] - 1, ground - (f === 2 ? 2 : F[1])];
+        feet.hn = [hipN + F[2], ground - F[3]]; feet.hf = [hipF + F[2] + 1, ground - (f === 0 ? 1 : F[3])];
+        if (f === 0) { bend.fn = -1; bend.hn = 1; }
       } else if (a.base === 'leap') {
         feet.fn = [shN + 5, legY + 2]; feet.ff = [shF + 4, legY + 3]; feet.hn = [hipN - 5, legY + 3]; feet.hf = [hipF - 4, legY + 4];
       } else if (a.base === 'fall') {
@@ -167,13 +182,15 @@
       } else if (a.base === 'crouch' || a.base === 'land') {
         feet.fn[0] += 1; feet.hn[0] -= 1;
       }
-      leg(hipF, legY, feet.hf[0], feet.hf[1], true);
-      leg(shF, legY, feet.ff[0], feet.ff[1], true);
-      const tk = a.base === 'run' || a.base === 'leap' ? 'back' : a.base === 'fall' ? 'up' : a.base === 'walk' ? (a.phase % 0.5 < 0.25 ? 'up' : 'up2') : a.base === 'crouch' || a.base === 'land' ? 'low' : (a.tail % 2 ? 'low' : 'low2');
-      tail(tk, tx + 1, ty + 2);
-      stamp(T, tx, ty);
-      leg(hipN, legY, feet.hn[0], feet.hn[1], false);
-      leg(shN, legY, feet.fn[0], feet.fn[1], false);
+      leg(hipF, legY, feet.hf[0], feet.hf[1], true, bend.hf);
+      leg(shF, legY, feet.ff[0], feet.ff[1], true, bend.ff);
+      const tk = a.base === 'run' || a.base === 'leap' ? 'back' : a.base === 'fall' ? 'up'
+        : a.base === 'walk' ? ['up', 'up2', 'up3', 'up2'][Math.floor(a.phase * 4) % 4]
+        : a.base === 'crouch' ? (a.wiggle ? (a.wiggle === 2 ? 'low' : 'low2') : 'low') : a.base === 'land' ? 'low' : (a.tail % 2 ? 'low' : 'low2');
+      tail(tk, tx + 1 + wig, ty + 2);
+      stamp(T, tx + wig, ty);
+      leg(hipN, legY, feet.hn[0], feet.hn[1], false, bend.hn);
+      leg(shN, legY, feet.fn[0], feet.fn[1], false, bend.fn);
       const front = a.base === 'turn';
       const hx = front ? tx + Math.floor((tw - 14) / 2) + 2 : tx + tw - 7;
       const hy = ty - 9 + (a.base === 'land' ? 2 : a.base === 'crouch' ? 1 : 0) + (a.headDy || 0);
@@ -362,10 +379,18 @@
       const c = ctx;
       const at = (id, x, behav, extra) => surfs[id] ? Object.assign({ s: id, x: clamp(x, surfs[id].x1 + 14 * Pc, surfs[id].x2 - 14 * Pc), behav }, extra) : null;
       if (S.zoom) return at(S.zoom.s, S.zoom.legs % 2 ? surfs[S.zoom.s].x1 : surfs[S.zoom.s].x2, 'zoom');
+      const now = performance.now();
+      if (S.prey && (now - S.prey.t > 8000 || !surfs[S.prey.surf])) S.prey = null;
+      if (S.prey) return { s: S.prey.surf, x: clamp(S.prey.x, surfs[S.prey.surf].x1 + 4 * Pc, surfs[S.prey.surf].x2 - 4 * Pc), behav: 'hunt' };
+      if (S.visit && now > S.visit.until) S.visit = null;
+      if (S.visit && surfs[S.visit.id]) { const v = surfs[S.visit.id]; return at(v.id, (v.x1 + v.x2) / 2, 'visit'); }   // waits for it to scroll into view
       if (c.tab && c.tab !== 'chat') return at('perch', c.homeX, 'home');
       if (!surfs.dock) return at('perch', c.homeX, 'home');
       if (c.offline) return at('dock', surfs.dock.x1 + 30 * Pc, 'sleep');
-      if (c.working && !c.streaming) return at('dock', (surfs.dock.x1 + surfs.dock.x2) / 2, 'pace');
+      if (c.working && !c.streaming) {
+        const w = c.workEl && surfs[idOf(c.workEl)];        // pace on top of the 'Working' card while Annie thinks
+        return w ? at(w.id, (w.x1 + w.x2) / 2, 'pace') : at('dock', (surfs.dock.x1 + surfs.dock.x2) / 2, 'pace');
+      }
       if (c.streaming) return at('dock', S.surf === 'dock' ? S.x : PW * 0.4, 'watch');
       if (c.typing) return at('dock', c.caretX - 8 * Pc, 'follow');
       if (c.approval) return at('dock', c.approveX, 'approval');
@@ -380,14 +405,24 @@
       const now = performance.now();
       switch (name) {
         case 'activity': activity(); break;
-        case 'sent': activity(); glanceAt(data, 1.4); break;
+        case 'sent': activity(); glanceAt(data, 1.4); if (data && data.el) S.visit = { id: idOf(data.el), until: now + 4500 }; break;
         case 'reply': S.earTw = 0.9; break;
         case 'stopped': activity(); startle(); break;
         case 'approved': activity(); S.happy = 1.6; hopInPlace(5.5 * Pc * 40); spawn('heart', 1); break;
         case 'declined': activity(); S.sad = 1.2; break;
         case 'online': activity(); break;
         case 'offline': break;
-        case 'tap': activity(); if (data && !overCat(data.x, data.y)) glanceAt(data, 1.2); break;
+        case 'tap': {
+          activity();
+          if (!data || overCat(data.x, data.y)) break;
+          glanceAt(data, 1.2);
+          if (!data.empty || S.mode === 'carried' || reduce.matches) break;
+          // a tap on empty space is something to catch: she stalks it and pounces
+          let under = null;
+          for (const sf of Object.values(surfs)) if (sf.kind !== 'floor' && data.x >= sf.x1 && data.x <= sf.x2 && sf.y >= data.y - 6 && (!under || sf.y < under.y)) under = sf;
+          if (under) { S.prey = { x: data.x, y: under.y, surf: under.id, t: now }; S.visit = null; }
+          break;
+        }
         case 'hover': if (data) { S.look = data; S.lookUntil = now + 900; } break;
       }
     }
@@ -444,7 +479,7 @@
       const to = surfs[S.jump.to];
       if (!to) { S.mode = 'ground'; return; }
       const G = 2500 * Pc / 2, x0 = S.x, y0 = S.y, x1 = S.jump.lx, y1 = to.y;
-      const apex = Math.min(y0, y1) - (14 + 0.12 * Math.abs(x1 - x0) / Pc) * Pc;
+      const apex = Math.min(y0, y1) - (S.jump.pounce ? 7 + 0.1 * Math.abs(x1 - x0) / Pc : 14 + 0.12 * Math.abs(x1 - x0) / Pc) * Pc;
       const vy0 = -Math.sqrt(2 * G * (y0 - apex));
       const T = -vy0 / G + Math.sqrt(2 * Math.max(1, y1 - apex) / G);
       S.vy = vy0; S.vx = (x1 - x0) / T; S.mode = 'air'; S.airT = 0; S.jump.T = T;
@@ -460,6 +495,10 @@
       S.vx *= 0.25;
       if (impact > 700 * Pc / 2) spawn('dust', 3 + Math.round(S.landHard * 4));
       if (S.landHard > 0.65) S.shake = 0.55;
+      if (S.jump && S.jump.pounce && S.prey) {            // caught it
+        S.prey = null; S.happy = 1.1; S.landT = Math.max(S.landT, 0.28);
+        spawn('spark', 2); haptic(10);
+      }
       S.jump = null;
       if (opts.onLand) opts.onLand(S.landHard);
     }
@@ -508,7 +547,7 @@
       const s = surfs[S.surf];
       if (!s) { startFall(); return false; }
       const dy = s.y - S.y;
-      if (dy > 3) { startFall(); return false; }
+      if (dy > 48 * Math.max(1, Pc / 1.6)) { startFall(); return false; }   // small reflows: ride the surface as it moves
       S.y = s.y;
       if (!S.exiting && (S.x < s.x1 - 4 || S.x > s.x2 + 4)) {
         if (s.kind === 'bar' || s.kind === 'floor') S.x = clamp(S.x, s.x1, s.x2);
@@ -558,6 +597,18 @@
         }
       }
       if (gl.behav === 'follow' && Math.abs(gl.x - S.x) < 7 * Pc && S.vx === 0) tx = S.x;
+      if (gl.behav === 'pace') { const sf = surfs[gl.s], room = (sf.x2 - sf.x1) / 2 - 16 * Pc; if (room < 26 * Pc) tx = clamp(tx, gl.x - Math.max(0, room), gl.x + Math.max(0, room)); }
+      if (gl.behav === 'hunt') {
+        const dx = gl.x - S.x, d = Math.abs(dx);
+        if (d <= 70 * Pc) {
+          const want = Math.sign(dx) || S.dir;
+          if (want !== S.dir && d > 3 * Pc) { S.vx = 0; beginTurn(want); return; }
+          S.mode = 'crouch'; S.crouchT = 0.6; S.crouch0 = 0.6; S.vx = 0;      // wiggle, then go
+          S.jump = { to: gl.s, lx: gl.x, from: S.surf, pounce: true };
+          return;
+        }
+        tx = gl.x - Math.sign(dx) * 55 * Pc;
+      }
       if (gl.behav === 'zoom' && Math.abs(S.x - gl.x) < 4) { S.zoom.legs--; if (S.zoom.legs <= 0) { S.zoom = null; S.groom = 2.2; } }
       const arrived = walkTo(tx, dt);
       if (S.mode !== 'ground') return;
@@ -606,7 +657,7 @@
       if (S.y < 8 * Pc) { S.y = 8 * Pc; S.vy = Math.abs(S.vy) * 0.2; }
       if (S.vy > 0) {
         let best = null;
-        const from = S.jump && !S.jump.small ? S.jump.from : null;
+        const from = S.jump && !S.jump.small && S.jump.to !== S.jump.from ? S.jump.from : null;
         for (const s of Object.values(surfs)) {
           if (s.id === from || S.x < s.x1 - 4 || S.x > s.x2 + 4) continue;
           if (prevY <= s.y + 0.5 && S.y >= s.y && (!best || s.y < best.y)) best = s;
@@ -663,10 +714,12 @@
       }
       if (S.mode === 'ground' && sp > 1) S.gait = (S.gait + dt * (base === 'run' ? 2.6 : 1.1 + sp / 40)) % 1;
       A.base = base; A.phase = S.gait;
-      A.bob = base === 'walk' ? ((S.gait * 2) % 1 < 0.5 ? 0 : 1) : base === 'run' ? (S.gait < 0.5 ? 1 : 0) : 0;
+      const q8 = Math.floor(S.gait * 8) / 8;
+      A.bob = base === 'walk' ? ((q8 * 2) % 1 >= 0.5 ? 1 : 0) : base === 'run' ? [0, 1, 2, 1][Math.floor(S.gait * 4) % 4] : 0;
+      A.wiggle = S.mode === 'crouch' && S.jump && S.jump.pounce ? 1 + (Math.floor(S.t * 14) % 2) : 0;
       A.lick = base === 'groom' && S.sub % 2 === 1;
       A.tongue = A.lick;
-      A.headDy = S.purr > 0 ? -1 : A.lick ? 1 : 0;
+      A.headDy = S.purr > 0 ? -1 : A.lick ? 1 : base === 'walk' && (q8 * 2) % 1 < 0.25 ? 1 : 0;   // head nods on each footfall
       A.breath = base === 'sleep' ? (Math.sin(S.t * 1.7) > 0 ? 1 : 0) : 0;
       A.swing = S.theta || 0;
       A.ears = S.startle > 0 || S.sad > 0 || S.mode === 'carried' ? 'back' : S.earTw > 0.5 ? 'twitch' : 'up';
@@ -699,7 +752,7 @@
       let eyes = 'open';
       if (base === 'sleep' || base === 'groom') eyes = 'closed';
       else if (S.purr > 0 || S.happy > 0) eyes = 'happy';
-      else if (S.startle > 0 || S.zoom || S.mode === 'carried') eyes = 'wide';
+      else if (S.startle > 0 || S.zoom || S.mode === 'carried' || S.prey) eyes = 'wide';
       else if (S.behav === 'home' && S.idle > 22) eyes = 'sleepy';
       if (S.blink > 0 && eyes !== 'happy') eyes = 'closed';
       A.eyes = eyes;
@@ -735,6 +788,11 @@
     }
     function drawParticles(light, K) {
       const snap = (v) => Math.round(v * dpr / K) * K;
+      if (S.prey) {                                    // the thing she's after: a small twinkling light
+        const a = 0.55 + 0.45 * Math.sin(S.t * 9), x = snap(S.prey.x) - K, y = snap(S.prey.y) - 3 * K;
+        g.fillStyle = light ? `rgba(40,46,56,${a})` : `rgba(244,246,248,${a})`;
+        g.fillRect(x + K, y, K, 3 * K); g.fillRect(x, y + K, 3 * K, K);
+      }
       for (const q of parts) {
         const a = 1 - q.t / q.life;
         if (q.type === 'dust') { g.fillStyle = light ? `rgba(90,99,111,${a * 0.6})` : `rgba(156,166,180,${a * 0.55})`; g.fillRect(snap(q.x), snap(q.y), K, K); continue; }

@@ -459,7 +459,7 @@ function send(text) {
   if (running) { toast('Annie is still working. Stop it first.'); return false; }
   const bubble = el('me', esc(text));
   const br = bubble.getBoundingClientRect(), pr = $('app').getBoundingClientRect();
-  cat.emit('sent', { x: br.left - pr.left + br.width / 2, y: br.top - pr.top });
+  cat.emit('sent', { x: br.left - pr.left + br.width / 2, y: br.top - pr.top, el: bubble });
   const meta = el('meta', offline ? 'Waiting to send' : 'Sent');
   haptic(8);
   if (offline) { meta.classList.add('wait'); queued.push({ text, meta }); syncLabel(); return true; }
@@ -590,14 +590,20 @@ const cat = AnnieCat.create({
       pace: lastAnnie && { x: relRect(lastAnnie).cx, y: relRect(lastAnnie).cy },
     };
     return {
-      ...catCtx, offline, homeX: perch.cx, tabX: tab ? relRect(tab).cx : undefined,
+      ...catCtx, offline, homeX: perch.cx, workEl: running && running.skel && running.skel.isConnected ? running.skel : null, tabX: tab ? relRect(tab).cx : undefined,
       typing, caretX: typing ? caretX() : 0, approval: !!approve, approveX: approve ? approve.cx : 0, gaze,
     };
   },
 });
 window.annieCat = cat;
 input.addEventListener('focus', () => cat.emit('activity'));
-app.addEventListener('pointerdown', (e) => { if (e.target.closest('#catHit')) return; const r = app.getBoundingClientRect(); cat.emit('tap', { x: e.clientX - r.left, y: e.clientY - r.top }); });
+app.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('#catHit')) return;
+  const r = app.getBoundingClientRect();
+  // empty = not a control: she may pounce there
+  const empty = !e.target.closest('button, input, select, a, label, [data-ask], .switch, form, .dock, nav, header, .sheet');
+  cat.emit('tap', { x: e.clientX - r.left, y: e.clientY - r.top, empty });
+});
 app.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; const r = app.getBoundingClientRect(); cat.emit('hover', { x: e.clientX - r.left, y: e.clientY - r.top }); });
 scroll.addEventListener('scroll', () => cat.emit('activity'), { passive: true });
 
@@ -617,7 +623,7 @@ $('poses').onclick = () => {
     ['Sit', { base: 'sit' }], ['Looking around', { base: 'sit', gaze: 1, anim: 'tail' }], ['Blink', { base: 'sit', eyes: 'closed' }],
     ['Purr', { base: 'sit', eyes: 'happy', headDy: -1 }], ['Sleepy', { base: 'sit', eyes: 'sleepy' }], ['Startled', { base: 'sit', eyes: 'wide', ears: 'back' }],
     ['Groom', { base: 'groom', eyes: 'closed', anim: 'lick' }], ['Stand', { base: 'stand', anim: 'tail' }], ['Walk', { base: 'walk', anim: 'walk' }],
-    ['Run', { base: 'run', anim: 'run' }], ['Turn to you', { base: 'turn' }], ['Crouch', { base: 'crouch' }],
+    ['Run', { base: 'run', anim: 'run' }], ['Turn to you', { base: 'turn' }], ['Crouch, about to pounce', { base: 'crouch', eyes: 'wide', anim: 'wiggle' }],
     ['Leap', { base: 'leap', eyes: 'wide' }], ['Falling', { base: 'fall' }], ['Land', { base: 'land' }],
     ['Sleep', { base: 'sleep', eyes: 'closed', anim: 'breath' }], ['Picked up', { base: 'dangle', eyes: 'wide', ears: 'back', anim: 'swing' }],
   ];
@@ -632,8 +638,9 @@ $('poses').onclick = () => {
     for (const { a, c } of tiles) {
       const f = { ...a };
       if (a.anim === 'tail') f.tail = [0, 1, 2, 1][Math.floor(t / 0.82) % 4];
-      if (a.anim === 'walk') { f.phase = (t * 1.6) % 1; f.bob = (f.phase * 2) % 1 < 0.5 ? 0 : 1; }
-      if (a.anim === 'run') { f.phase = (t * 2.6) % 1; f.bob = f.phase < 0.5 ? 1 : 0; }
+      if (a.anim === 'walk') { f.phase = (t * 1.3) % 1; const q = Math.floor(f.phase * 8) / 8; f.bob = (q * 2) % 1 >= 0.5 ? 1 : 0; f.headDy = (q * 2) % 1 < 0.25 ? 1 : 0; }
+      if (a.anim === 'run') { f.phase = (t * 2.4) % 1; f.bob = [0, 1, 2, 1][Math.floor(f.phase * 4) % 4]; }
+      if (a.anim === 'wiggle') f.wiggle = 1 + (Math.floor(t * 14) % 2);
       if (a.anim === 'lick') { f.lick = f.tongue = Math.floor(t / 0.32) % 2 === 1; f.headDy = f.lick ? 1 : 0; }
       if (a.anim === 'breath') f.breath = Math.sin(t * 1.7) > 0 ? 1 : 0;
       if (a.anim === 'swing') f.swing = Math.sin(t * 3) * 0.6;
