@@ -171,3 +171,13 @@ Expected: every `LOAD` line ends in `0x4000`.
 - [ ] **Step 4: Write `docs/mobile/baseline.md`** with date, phone model, Android version and the three numbers.
 
 - [ ] **Step 5: Commit** — `git commit -m "docs(mobile): record Android baseline"` and open a PR for the branch.
+
+---
+
+## Decisions made while executing (2026-12-14)
+
+- **No Visual Studio.** Its installer failed on a ~10 KB/s connection. Rust uses the GNU host toolchain instead, which brings its own linker.
+- **Built-in views, not Compose, for step 1.** Compose libraries were not cached and would take hours to download. Step 1 only has to prove Rust runs on the phone, so the screen is a platform `TextView`. Compose moves to step 2.
+- **Cached plugin versions.** AGP 8.10.1, Kotlin 2.2.21 and Gradle 8.11.1 instead of AGP 9.2.1 / Gradle 9.4.1, because they were already on this machine. Upgrade when the connection allows.
+- **No buildSrc, no instrumentation test.** Both needed downloads. Rust tasks are plain `Exec` tasks in `app/build.gradle.kts`; the on-device check reads the screen with `adb` and `uiautomator dump` instead of a Compose UI test.
+- **Phone first.** The emulator image is x86_64 and needs another Rust target download, so the first run is on the user's arm64 phone.
