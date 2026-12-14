@@ -24,7 +24,7 @@ import { extractSafePdfText, MAX_PDF_BYTES } from "./tools/pdf-triage.js";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { telegramAdapter } from "./channels/telegram.js";
 import { whatsappAdapter } from "./channels/whatsapp.js";
-import { ChannelSchema, NormalizedMessageSchema } from "./core/types.js";
+import { NormalizedMessageSchema } from "./core/types.js";
 
 const SAFE_ICS_RE = /^rem-[a-f0-9]+\.ics$/;
 
@@ -69,6 +69,13 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
         await sendNtfyAlert(process.env.NTFY_TOPIC, payload);
       }
     },
+  };
+
+  // Nothing here signs web callers in, so a senderId is just a string they typed: it names a `web:`
+  // bucket (or the judge sandbox), never a linked account. Signed webhooks and /mcp resolve links.
+  const httpUserId = (senderId: string) => {
+    const linked = resolveChannelUserId(db, "web", senderId);
+    return linked === "usr-sandbox" ? linked : `web:${senderId}`;
   };
 
   app.get("/health", (c) => c.json({ ok: true, service: "annie" }));
@@ -137,7 +144,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   app.post("/message", async (c) => {
     const raw = await c.req.json().catch(() => null);
     const parsed = NormalizedMessageSchema.safeParse({
-      channel: raw?.channel ?? "web",
+      channel: "web",
       senderId: raw?.senderId ?? "web-sandbox",
       text: raw?.text ?? "",
       messageId: raw?.messageId ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -146,7 +153,8 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     if (!parsed.success) {
       return c.json({ error: "Invalid message payload", details: parsed.error.flatten() }, 400);
     }
-    const result = await runPipeline(db, parsed.data, { artifactDir, traceDir });
+    const userId = httpUserId(parsed.data.senderId);
+    const result = await runPipeline(db, parsed.data, { artifactDir, traceDir, userId });
     return c.json(result);
   });
 
@@ -186,6 +194,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
       {
         artifactDir,
         traceDir,
+        userId: httpUserId(senderId),
         extraSuspicions: extracted.suspicions,
         forcedIntent: {
           intent: "triage_renewal",
@@ -220,10 +229,8 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.post("/kill/:runId", async (c) => {
     const runId = c.req.param("runId");
-    const body = (await c.req.json().catch(() => ({}))) as { channel?: string; senderId?: string };
-    const channelParsed = ChannelSchema.safeParse(body.channel ?? "web");
-    const senderId = body.senderId ?? "web-sandbox";
-    const callerUserId = resolveChannelUserId(db, channelParsed.success ? channelParsed.data : "web", senderId);
+    const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
+    const callerUserId = httpUserId(body.senderId ?? "web-sandbox");
 
     const row = db.prepare("SELECT user_id FROM runs WHERE id = ?").get(runId) as { user_id: string } | undefined;
     if (!row || row.user_id !== callerUserId) {
@@ -254,14 +261,14 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   app.post("/api/link-code", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { senderId?: string };
     const senderId = body.senderId || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const linkCode = generateLinkCode(db, userId);
     return c.json({ userId, linkCode });
   });
 
   app.get("/api/devices", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const rows = db
       .prepare(
         "SELECT id, channel, sender_id as senderId, verified_at as verifiedAt FROM channel_identities WHERE user_id = ? AND channel != 'web' ORDER BY verified_at DESC LIMIT 30"
@@ -279,7 +286,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   app.delete("/api/devices/:id", (c) => {
     const id = c.req.param("id");
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const res = db
       .prepare("DELETE FROM channel_identities WHERE id = ? AND user_id = ?")
       .run(id, userId);
@@ -298,7 +305,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.get("/api/reminders", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const rows = db
       .prepare(
         `SELECT id, title, location_label as locationLabel, event_at as eventAt, notify_at as notifyAt,
@@ -348,7 +355,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.get("/api/connections", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     return c.json({
       userId,
       connections: listOAuthConnections(db, userId),
@@ -359,7 +366,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.get("/api/events", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const events = db
       .prepare(
         `SELECT e.run_id as runId, e.seq, e.ts, e.actor, e.type, e.summary,
@@ -378,7 +385,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   app.get("/api/runs/:runId/verify", (c) => {
     const runId = c.req.param("runId");
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const row = db.prepare("SELECT user_id FROM runs WHERE id = ?").get(runId) as { user_id: string } | undefined;
     if (!row || row.user_id !== userId) {
       return c.json({ error: "Run not found for caller" }, 404);
@@ -388,7 +395,7 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
 
   app.get("/auth/google", (c) => {
     const senderId = c.req.query("senderId") || "web-sandbox";
-    const userId = resolveChannelUserId(db, "web", senderId);
+    const userId = httpUserId(senderId);
     const url = buildGoogleOAuthUrl(userId);
     if (!url) {
       return c.json({
