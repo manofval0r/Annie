@@ -1,6 +1,7 @@
 import * as chrono from "chrono-node";
 import { z } from "zod";
 import { parseSlashAndHash } from "../core/commands.js";
+import { formatTurnContextForPrompt, type TurnContextSnapshot } from "../core/turn-context.js";
 import { validateCompiledAutomation, type AutomationSpec } from "../tools/automations.js";
 import { isUrlAllowed } from "../core/policy.js";
 import { IntentSchema, type ParsedIntent } from "../core/types.js";
@@ -627,6 +628,7 @@ export interface ConversationContext {
   location?: string;
   currentDate?: string;
   timeZone?: string;
+  activeTurnContext?: TurnContextSnapshot;
 }
 
 function getWatcherTokens(w: ActiveWatcherContext): string[] {
@@ -1336,7 +1338,8 @@ export async function generateQuickReply(
     ctx?.upcomingReminders && ctx.upcomingReminders.length > 0
       ? ` Upcoming scheduled reminders: ${ctx.upcomingReminders.slice(0, 5).map((r) => `${r.title} (${r.eventAt})`).join(", ")}.`
       : "";
-  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}`;
+  const turnNote = ctx?.activeTurnContext ? ` ${formatTurnContextForPrompt(ctx.activeTurnContext)}` : "";
+  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}`;
   const recentHistory = (ctx?.history ?? []).slice(-6);
 
   const groqKey = process.env.GROQ_API_KEY;
@@ -1471,12 +1474,13 @@ function buildGroundedSearchSystemPrompt(ctx?: ConversationContext): string {
     ? ` User's location: ${ctx.location}. Tailor local recommendations (cinemas, showtimes, venues, events) to this area when relevant.`
     : "";
   const channelNote = ctx?.channel ? ` Active channel: ${ctx.channel}.` : "";
+  const turnNote = ctx?.activeTurnContext ? ` ${formatTurnContextForPrompt(ctx.activeTurnContext)}` : "";
   const isMessaging = ctx?.channel && ["telegram", "whatsapp", "imessage", "discord"].includes(ctx.channel.toLowerCase());
   const formatNote = isMessaging
     ? " FORMATTING RULE: You are replying in a mobile chat app — NEVER use Markdown tables (`|---|`) or `###` headings. Use clean, scannable bullet points with **bold** titles and dates on one line each."
     : " Use clean, scannable bullet points with **bold** titles and dates (avoid wide Markdown tables for simple lists).";
   return (
-    `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${formatNote} ` +
+    `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${turnNote}${formatNote} ` +
     "Use live web search to give a direct, current, genuinely helpful answer. " +
     "When the user asks for recommendations (such as upcoming movies, things to do, restaurants, or events), provide 4 to 6 concrete, varied picks with exact upcoming release/event dates (on or after today) and a sharp 1-line reason why each is worth checking out. " +
     "Finish with one short, natural follow-up question offering a concrete next step (such as checking local showtimes, booking a ticket, or setting a reminder)."
