@@ -51,6 +51,7 @@ import {
   enrichLocalSearchQuery,
   generateQuickReply,
   parseIntent,
+  planBrowserAction,
   searchWithGeminiGrounding,
   searchWithGroqBrowserSearch,
 } from "./llm/provider.js";
@@ -62,7 +63,15 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
-import { browseUrl, checkWatchedUrlSmart, isBlockedSessionDomain, parseCookieInput, validateBrowseUrl, type BrowserCookieInput } from "./tools/browser.js";
+import {
+  browseUrl,
+  checkWatchedUrlSmart,
+  isBlockedSessionDomain,
+  parseCookieInput,
+  runInteractiveBrowserTask,
+  validateBrowseUrl,
+  type BrowserCookieInput,
+} from "./tools/browser.js";
 import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
 import { evaluateBudgetStatus, extractExpenseFromText } from "./tools/expenses.js";
@@ -2956,6 +2965,52 @@ async function runD1Pipeline(
       const wantsAuthContext = /\b(profile|my\s+account|logged\s+in|signed\s+in|dashboard|inbox|messages|settings|check\s+in\s+on\s+my)\b/i.test(
         recentText
       );
+      const wantsInteractiveTask =
+        Boolean(extra.browserBinding) &&
+        /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
+          sanitised.clean
+        );
+
+      if (wantsInteractiveTask) {
+        const taskRes = await runInteractiveBrowserTask(rawUrl, sanitised.clean, {
+          browserBinding: extra.browserBinding,
+          cookies: savedCookies,
+          maxSteps: 5,
+          planNextAction: (obs, trace) => planBrowserAction(sanitised.clean, obs, trace, 5),
+        });
+        await d1AppendAudit(db, {
+          runId,
+          actor: "browser",
+          type: "interactive_task_completed",
+          summary: `Interactive browser (${taskRes.status}) on ${taskRes.domain} in ${taskRes.steps.length} step(s) (${taskRes.latencyMs}ms)`,
+        });
+        const qNote =
+          taskRes.suspicions.length > 0
+            ? `\n\n> Quarantined ${taskRes.suspicions.length} prompt-injection pattern(s) on this page.`
+            : "";
+        const handoffButtons =
+          taskRes.status === "handoff" || taskRes.status === "requires_auth"
+            ? [{ label: "Open in Browser", action: "open_handoff", url: taskRes.url }]
+            : undefined;
+        return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}`, {
+          usedTools: ["Interactive Browser", taskRes.domain],
+          ...(handoffButtons ? { buttons: handoffButtons } : {}),
+          uiCard: {
+            type: "browser",
+            url: taskRes.url,
+            domain: taskRes.domain,
+            title: taskRes.title,
+            summary: taskRes.answer.slice(0, 480),
+            mode: taskRes.mode,
+            latencyMs: taskRes.latencyMs,
+            screenshotDataUrl: taskRes.screenshotDataUrl,
+            links: [],
+            suspicions: taskRes.suspicions,
+            requiresAuth: taskRes.status === "requires_auth",
+            usedSavedSession: taskRes.usedSavedSession,
+          },
+        });
+      }
 
       const browsed = await browseUrl(rawUrl, {
         browserBinding: extra.browserBinding,
