@@ -781,6 +781,9 @@ function safeParseJsonObject(raw: string): unknown | null {
   }
 }
 
+const ORDINAL_DAY_RE =
+  /(?:(?:\b(?:on|for|to|until|by)\s+(?:the\s+)?|\bthe\s+)|(?:^|[\n,]\s*))([12]?\d|3[01])(?:st|nd|rd|th)\b(?!\s+(?:floor|meeting|interview|try|time|one|part|movie|film|option|place|season|episode|anniversary|birthday|grade|year)\b)/gi;
+
 export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
   // Strip negated date words ("not tomorrow", "not tomorrrow", "not today") so chrono picks the intended date
   const cleaned = rawText.replace(
@@ -788,7 +791,8 @@ export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
     " "
   );
   const results = chrono.parse(cleaned, now, { forwardDate: true });
-  const hasBareOrdinal = /\b(?:on\s+(?:the\s+)?|for\s+(?:the\s+)?|to\s+(?:the\s+)?|the\s+)?([12]?\d|3[01])(?:st|nd|rd|th)\b/i.test(cleaned);
+  const ordMatches = Array.from(cleaned.matchAll(ORDINAL_DAY_RE));
+  const hasBareOrdinal = ordMatches.length > 0;
   if (results.length > 0) {
     const lastRes = results[results.length - 1];
     const hasExplicitDay =
@@ -799,8 +803,7 @@ export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
     }
   }
 
-  // Fallback for bare ordinal day-of-month ("on the 18th", "18th", "for the 25th") that chrono-node ignores
-  const ordMatches = Array.from(cleaned.matchAll(/\b(?:on\s+(?:the\s+)?|for\s+(?:the\s+)?|the\s+)?([12]?\d|3[01])(?:st|nd|rd|th)\b/gi));
+  // Fallback for bare ordinal day-of-month ("on the 18th", "Not tomorrow\n18th", "to the 3rd at 6pm")
   if (ordMatches.length > 0) {
     const day = Number(ordMatches[ordMatches.length - 1][1]);
     if (day >= 1 && day <= 31) {

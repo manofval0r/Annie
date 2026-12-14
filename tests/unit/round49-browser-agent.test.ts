@@ -99,7 +99,7 @@ describe("Round 49: Interactive Multi-Step Browser Agent (Observe -> Act -> Veri
       })),
     };
 
-    const res = await runInteractiveBrowserTask("https://silverbirdcinemas.com/", "Find Dune showtimes", {
+    const res = await runInteractiveBrowserTask("https://silverbirdcinemas.com/", {
       puppeteerOverride,
       maxSteps: 4,
       planNextAction: async (obs) => {
@@ -137,7 +137,8 @@ describe("Round 49: Interactive Multi-Step Browser Agent (Observe -> Act -> Veri
       })),
     };
 
-    const res = await runInteractiveBrowserTask("https://silverbirdcinemas.com/checkout", "Book 2 tickets", {
+    const res = await runInteractiveBrowserTask("https://silverbirdcinemas.com/checkout", {
+      keepWarmOnHandoff: true,
       puppeteerOverride: {
         launch: vi.fn(async () => ({
           sessionId: () => "sess-warm-99",
@@ -155,5 +156,22 @@ describe("Round 49: Interactive Multi-Step Browser Agent (Observe -> Act -> Veri
     expect(clickSpy).not.toHaveBeenCalled();
     expect(disconnectSpy).toHaveBeenCalledTimes(1);
     expect(closeSpy).not.toHaveBeenCalled();
+
+    // Without keepWarmOnHandoff, handoff closes the browser cleanly so sessions don't leak
+    const closeSpy2 = vi.fn(async () => {});
+    const disconnectSpy2 = vi.fn();
+    await runInteractiveBrowserTask("https://silverbirdcinemas.com/checkout", {
+      puppeteerOverride: {
+        launch: vi.fn(async () => ({
+          sessionId: () => "sess-ephemeral",
+          newPage: async () => fakePage,
+          close: closeSpy2,
+          disconnect: disconnectSpy2,
+        })),
+      },
+      planNextAction: vi.fn(async () => ({ type: "click" as const, ref: 1 })),
+    });
+    expect(closeSpy2).toHaveBeenCalledTimes(1);
+    expect(disconnectSpy2).not.toHaveBeenCalled();
   });
 });

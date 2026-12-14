@@ -1177,7 +1177,7 @@ async function runD1Pipeline(
     if (isUpdate) {
       const latest = await db
         .prepare(
-          "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' ORDER BY event_at DESC LIMIT 1"
+          "SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' ORDER BY rowid DESC LIMIT 1"
         )
         .bind(userId)
         .first<{ id: string; title: string; locationLabel: string | null; eventAt: string }>();
@@ -2778,8 +2778,35 @@ async function runD1Pipeline(
       }
     }
 
-    // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
     const searchInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+    const saveTurnContextAndActions = async (replyText: string) => {
+      const nextTurnCtx = extractTurnContext(searchInput, replyText, homeLocation, now);
+      if (!nextTurnCtx) return {};
+      await db
+        .prepare(
+          `INSERT INTO turn_context (user_id, topic, location, entities_json, offered_action, updated_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET topic = excluded.topic, location = excluded.location, entities_json = excluded.entities_json, offered_action = excluded.offered_action, updated_at = excluded.updated_at, expires_at = excluded.expires_at`
+        )
+        .bind(
+          userId,
+          nextTurnCtx.topic,
+          nextTurnCtx.location ?? null,
+          JSON.stringify(nextTurnCtx.entities),
+          nextTurnCtx.offeredAction ?? null,
+          now.toISOString(),
+          nextTurnCtx.expiresAt
+        )
+        .run()
+        .catch(() => {});
+      const actions = buildTurnFollowUpActions(nextTurnCtx);
+      return {
+        ...(actions.followUps.length > 0 ? { followUps: actions.followUps } : {}),
+        ...(msg.channel === "telegram" && actions.telegramButtons.length > 0 ? { buttons: actions.telegramButtons } : {}),
+      };
+    };
+
+    // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
     const searchDiags: string[] = [];
     const grounded =
       (await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags)) ??
@@ -2791,35 +2818,10 @@ async function runD1Pipeline(
         type: "search_completed",
         summary: `Grounded search "${grounded.queries[0] || query}" -> ${grounded.sources.length} sources (${grounded.provider}${searchDiags.length ? `; fallback: ${searchDiags.join(",")}` : ""})`,
       });
-      const nextTurnCtx = extractTurnContext(searchInput, grounded.text, homeLocation, now);
-      let turnFollowUps: string[] | undefined;
-      let turnButtons: Array<{ label: string; action: string }> | undefined;
-      if (nextTurnCtx) {
-        await db
-          .prepare(
-            `INSERT INTO turn_context (user_id, topic, location, entities_json, offered_action, updated_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(user_id) DO UPDATE SET topic = excluded.topic, location = excluded.location, entities_json = excluded.entities_json, offered_action = excluded.offered_action, updated_at = excluded.updated_at, expires_at = excluded.expires_at`
-          )
-          .bind(
-            userId,
-            nextTurnCtx.topic,
-            nextTurnCtx.location ?? null,
-            JSON.stringify(nextTurnCtx.entities),
-            nextTurnCtx.offeredAction ?? null,
-            now.toISOString(),
-            nextTurnCtx.expiresAt
-          )
-          .run()
-          .catch(() => {});
-        const actions = buildTurnFollowUpActions(nextTurnCtx);
-        if (actions.followUps.length > 0) turnFollowUps = actions.followUps;
-        if (msg.channel === "telegram" && actions.telegramButtons.length > 0) turnButtons = actions.telegramButtons;
-      }
+      const turnExtras = await saveTurnContextAndActions(grounded.text);
       return finish(parsed.intent, "completed", grounded.text, {
         usedTools: ["Live Web Search", grounded.provider],
-        ...(turnFollowUps ? { followUps: turnFollowUps } : {}),
-        ...(turnButtons ? { buttons: turnButtons } : {}),
+        ...turnExtras,
         ...(grounded.sources.length > 0
           ? {
               card: {
@@ -2834,7 +2836,7 @@ async function runD1Pipeline(
     }
 
     // 3. Fallback: Open-Source Web Search (DDG + Google News RSS 30d + Wiki/HN) enriched with date + location
-    const enrichedQuery = enrichLocalSearchQuery(query, conversationCtx);
+    const enrichedQuery = enrichLocalSearchQuery(searchInput, conversationCtx);
     const searchRes = await searchWebOpen(enrichedQuery);
     const diagSuffix = searchDiags.length > 0 ? ` [${searchDiags.join(",")}]` : "";
     await d1AppendAudit(db, {
@@ -2855,7 +2857,7 @@ async function runD1Pipeline(
 
     if (searchRes.results.length === 0 && !searchRes.abstract) {
       const helpful = await generateQuickReply(
-        `Today is ${todayHuman} (${todayIso}). The user asked: "${sanitised.clean}". Live fallback search returned 0 hits for "${enrichedQuery}". Answer as helpfully as you can without inventing unverified facts, never list past dates before ${todayIso} as upcoming, never expose internal tool names, and offer a concrete next step.`,
+        `Today is ${todayHuman} (${todayIso}). The user asked: "${searchInput}". Live fallback search returned 0 hits for "${enrichedQuery}". Answer as helpfully as you can without inventing unverified facts, never list past dates before ${todayIso} as upcoming, never expose internal tool names, and offer a concrete next step.`,
         conversationCtx
       );
       return finish(
@@ -2875,25 +2877,25 @@ async function runD1Pipeline(
       .join("\n");
 
     const synth = await generateQuickReply(
-      `TODAY'S EXACT DATE: ${todayHuman} (${todayIso}).\nThe user asked: "${sanitised.clean}".\nSTRICT RULES:\n1. NEVER recommend or list any movie, release, or event dated BEFORE ${todayIso} as "upcoming" or "coming soon" — past months (like earlier in ${now.getUTCFullYear()}) have ALREADY PASSED and must be skipped.\n2. Use only verified facts from the results below; when recommending options, give 4 to 6 varied upcoming picks if present.\n3. Close with one short, natural follow-up question offering a concrete next step (e.g. checking showtimes or booking).\n4. Never mention internal tools or say "in the live search results".\nSearch results:\n${contextBlock}`,
+      `TODAY'S EXACT DATE: ${todayHuman} (${todayIso}).\nThe user asked: "${searchInput}".\nSTRICT RULES:\n1. NEVER recommend or list any movie, release, or event dated BEFORE ${todayIso} as "upcoming" or "coming soon" — past months (like earlier in ${now.getUTCFullYear()}) have ALREADY PASSED and must be skipped.\n2. Use only verified facts from the results below; when recommending options, give 4 to 6 varied upcoming picks if present.\n3. Close with one short, natural follow-up question offering a concrete next step (e.g. checking showtimes or booking).\n4. Never mention internal tools or say "in the live search results".\nSearch results:\n${contextBlock}`,
       conversationCtx,
       extra.onDelta
     );
 
-    return finish(
-      parsed.intent,
-      "completed",
-      synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`,
-      {
-        usedTools: ["Open Web Search", searchRes.source],
-        card: {
-          type: "search",
-          query: enrichedQuery,
-          source: searchRes.source,
-          results: searchRes.results,
-        },
-      }
-    );
+    const finalFallbackText =
+      synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`;
+    const fallbackTurnExtras = await saveTurnContextAndActions(finalFallbackText);
+
+    return finish(parsed.intent, "completed", finalFallbackText, {
+      usedTools: ["Open Web Search", searchRes.source],
+      ...fallbackTurnExtras,
+      card: {
+        type: "search",
+        query: enrichedQuery,
+        source: searchRes.source,
+        results: searchRes.results,
+      },
+    });
   }
 
   if (parsed.intent === "currency_convert") {
@@ -2972,7 +2974,7 @@ async function runD1Pipeline(
         );
 
       if (wantsInteractiveTask) {
-        const taskRes = await runInteractiveBrowserTask(rawUrl, sanitised.clean, {
+        const taskRes = await runInteractiveBrowserTask(rawUrl, {
           browserBinding: extra.browserBinding,
           cookies: savedCookies,
           maxSteps: 5,

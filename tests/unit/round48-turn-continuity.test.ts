@@ -88,6 +88,10 @@ describe("Round 48: Stateful Turn Continuity & One-Tap Follow-Up Actions", () =>
     const d3 = parseNonNegatedDate("Move it to the 3rd at 6pm", now);
     expect(d3?.toISOString()).toBe("2027-01-03T18:00:00.000Z");
 
+    // Non-date ordinals ("2nd interview") must NOT hijack the day of month
+    const nonDateOrd = parseNonNegatedDate("Remind me about my 2nd interview at 4pm", now);
+    expect(nonDateOrd?.toISOString().slice(0, 10)).toBe("2026-12-14");
+
     const enriched = enrichIntentParams(
       { intent: "schedule_reminder", confidence: 0.9, params: {} },
       "Not tomorrrow\n18th",
