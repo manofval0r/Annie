@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { markdownToTelegramHtml } from "../../src/channels/telegram.js";
 import {
   enrichLocalSearchQuery,
   searchWithGeminiGrounding,
@@ -151,5 +152,22 @@ describe("Round 47: Grounded Local Web Search & Date/Location Injection", () => 
     expect(capturedBody.messages[0].content).toContain("4 to 6");
     expect(res?.provider).toBe("Groq Live Search");
     expect(res?.text).toContain("Dune: Part Three");
+  });
+
+  it("flattens Markdown pipe tables and headings into clean mobile-friendly Telegram HTML bullets", () => {
+    const md = [
+      "### Movies hitting theaters soon",
+      "| Release date | Film | Why it's worth seeing |",
+      "|---|---|---|",
+      "| Dec 18 | Avengers: Doomsday | Epic Marvel showdown. |",
+      "| Dec 18 | Dune: Part Three | Climactic sci-fi sequel. |",
+    ].join("\n");
+
+    const html = markdownToTelegramHtml(md);
+    expect(html).not.toContain("|---|");
+    expect(html).not.toContain("###");
+    expect(html).toContain("<b>Movies hitting theaters soon</b>");
+    expect(html).toContain("• <b>Avengers: Doomsday</b> (Dec 18) — Epic Marvel showdown.");
+    expect(html).toContain("• <b>Dune: Part Three</b> (Dec 18) — Climactic sci-fi sequel.");
   });
 });
