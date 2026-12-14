@@ -87,11 +87,12 @@ function stripMarkdownPlain(md: string): string {
 
 export type ParsedTelegramCallback =
   | { kind: "peer_approve" | "peer_decline"; id: string }
-  | { kind: "apr_yes" | "apr_no"; id: string };
+  | { kind: "apr_yes" | "apr_no"; id: string }
+  | { kind: "turn_act"; id: string };
 
 export function parseTelegramCallbackData(data?: string): ParsedTelegramCallback | null {
   if (!data) return null;
-  const m = data.trim().match(/^(peer_approve|peer_decline|apr_yes|apr_no):([A-Za-z0-9_-]{3,40})$/);
+  const m = data.trim().match(/^(peer_approve|peer_decline|apr_yes|apr_no|turn_act):([A-Za-z0-9_-]{3,40})$/);
   if (!m) return null;
   return { kind: m[1] as ParsedTelegramCallback["kind"], id: m[2] };
 }

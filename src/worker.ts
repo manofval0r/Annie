@@ -17,6 +17,13 @@ import {
   parseSlashAndHash,
 } from "./core/commands.js";
 import { buildAgUiEvent } from "./core/ag-ui.js";
+import {
+  buildTurnFollowUpActions,
+  extractTurnContext,
+  resolveFollowUpReference,
+  type TurnContextSnapshot,
+  type TurnEntity,
+} from "./core/turn-context.js";
 import { decryptSecret, encryptSecret } from "./core/crypto.js";
 import { ANNIE_MCP_TOOLS, dispatchMcpJsonRpc } from "./core/mcp-protocol.js";
 import { parseAndVerifyClientData, verifyPasskeyAssertion } from "./core/passkey.js";
@@ -987,9 +994,10 @@ async function runD1Pipeline(
   let activeWatchers: Array<{ id: string; url: string; label: string; lastSnippet?: string; lastCheckedAt?: string; changeCount?: number }> = [];
   let upcomingReminders: Array<{ id: string; title: string; eventAt: string }> = [];
   let homeLocation: string | undefined;
+  let activeTurnContext: TurnContextSnapshot | undefined;
   try {
     await ensureChatTable(db);
-    const [histRes, connRes, watchRes, remRes, homeRes] = await Promise.all([
+    const [histRes, connRes, watchRes, remRes, homeRes, turnRes] = await Promise.all([
       db
         .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
         .bind(userId)
@@ -1017,6 +1025,19 @@ async function runD1Pipeline(
         .bind(userId)
         .first<{ address: string }>()
         .catch(() => null),
+      db
+        .prepare(
+          "SELECT topic, location, entities_json, offered_action, expires_at FROM turn_context WHERE user_id = ? AND expires_at > ?"
+        )
+        .bind(userId, now.toISOString())
+        .first<{
+          topic: string;
+          location: string | null;
+          entities_json: string;
+          offered_action: string | null;
+          expires_at: string;
+        }>()
+        .catch(() => null),
     ]);
     recentHistory = histRes.results.reverse().map((r) => ({
       role: r.role === "user" ? "user" : "assistant",
@@ -1032,6 +1053,22 @@ async function runD1Pipeline(
       const tzCity = timeZone.split("/").pop()?.replace(/_/g, " ").trim();
       if (tzCity && tzCity.length >= 3) homeLocation = tzCity;
     }
+    if (turnRes?.entities_json) {
+      try {
+        const parsedEntities = JSON.parse(turnRes.entities_json) as TurnEntity[];
+        if (Array.isArray(parsedEntities) && parsedEntities.length > 0) {
+          activeTurnContext = {
+            topic: turnRes.topic,
+            ...(turnRes.location ? { location: turnRes.location } : {}),
+            entities: parsedEntities,
+            ...(turnRes.offered_action ? { offeredAction: turnRes.offered_action } : {}),
+            expiresAt: turnRes.expires_at,
+          };
+        }
+      } catch {
+        // ignore malformed turn_context JSON
+      }
+    }
   } catch {
     // non-fatal
   }
@@ -1044,11 +1081,20 @@ async function runD1Pipeline(
     location: homeLocation,
     currentDate: now.toISOString().slice(0, 10),
     timeZone,
+    activeTurnContext,
   };
+
+  // Resolve short follow-up replies ("yes", "the second one for Friday", "remind me about #1") against active turn context
+  const resolvedFollowUp = !extra.forcedIntent
+    ? resolveFollowUpReference(sanitised.clean, activeTurnContext)
+    : null;
+  const effectiveInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const parsed = extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
-    : await parseIntent(sanitised.clean, undefined, now, conversationCtx);
+    : resolvedFollowUp?.intentHint === "web_search"
+      ? { intent: "web_search" as const, confidence: 0.96, params: { query: effectiveInput }, meta: undefined }
+      : await parseIntent(effectiveInput, undefined, now, conversationCtx);
   await notifyUserHub(userHub, userId, {
     ...buildAgUiEvent("TOOL_CALL_START", runId, { intent: parsed.intent, toolName: parsed.intent }),
   }).catch(() => {});
@@ -2724,10 +2770,11 @@ async function runD1Pipeline(
     }
 
     // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
+    const searchInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
     const searchDiags: string[] = [];
     const grounded =
-      (await searchWithGeminiGrounding(sanitised.clean, conversationCtx, undefined, searchDiags)) ??
-      (await searchWithGroqBrowserSearch(sanitised.clean, conversationCtx, undefined, searchDiags));
+      (await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags)) ??
+      (await searchWithGroqBrowserSearch(searchInput, conversationCtx, undefined, searchDiags));
     if (grounded) {
       await d1AppendAudit(db, {
         runId,
@@ -2735,8 +2782,35 @@ async function runD1Pipeline(
         type: "search_completed",
         summary: `Grounded search "${grounded.queries[0] || query}" -> ${grounded.sources.length} sources (${grounded.provider}${searchDiags.length ? `; fallback: ${searchDiags.join(",")}` : ""})`,
       });
+      const nextTurnCtx = extractTurnContext(searchInput, grounded.text, homeLocation, now);
+      let turnFollowUps: string[] | undefined;
+      let turnButtons: Array<{ label: string; action: string }> | undefined;
+      if (nextTurnCtx) {
+        await db
+          .prepare(
+            `INSERT INTO turn_context (user_id, topic, location, entities_json, offered_action, updated_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id) DO UPDATE SET topic = excluded.topic, location = excluded.location, entities_json = excluded.entities_json, offered_action = excluded.offered_action, updated_at = excluded.updated_at, expires_at = excluded.expires_at`
+          )
+          .bind(
+            userId,
+            nextTurnCtx.topic,
+            nextTurnCtx.location ?? null,
+            JSON.stringify(nextTurnCtx.entities),
+            nextTurnCtx.offeredAction ?? null,
+            now.toISOString(),
+            nextTurnCtx.expiresAt
+          )
+          .run()
+          .catch(() => {});
+        const actions = buildTurnFollowUpActions(nextTurnCtx);
+        if (actions.followUps.length > 0) turnFollowUps = actions.followUps;
+        if (msg.channel === "telegram" && actions.telegramButtons.length > 0) turnButtons = actions.telegramButtons;
+      }
       return finish(parsed.intent, "completed", grounded.text, {
         usedTools: ["Live Web Search", grounded.provider],
+        ...(turnFollowUps ? { followUps: turnFollowUps } : {}),
+        ...(turnButtons ? { buttons: turnButtons } : {}),
         ...(grounded.sources.length > 0
           ? {
               card: {
@@ -6104,6 +6178,25 @@ app.post("/webhooks/telegram", async (c) => {
         );
         await answerTelegramCallback(cb.id, action.kind === "apr_yes" ? "Approved!" : "Declined.");
         await editTelegramMessage(chatId, msgId, res.reply.slice(0, 600));
+        return c.json({ ok: true, callback: action.kind });
+      }
+
+      if (action.kind === "turn_act") {
+        const idxMatch = action.id.match(/^(show|rem)_(\d)$/);
+        const syntheticText = idxMatch
+          ? idxMatch[1] === "rem"
+            ? `Remind me about #${idxMatch[2]}`
+            : `Check showtimes for #${idxMatch[2]}`
+          : "Check showtimes for #1";
+        await answerTelegramCallback(cb.id, idxMatch?.[1] === "rem" ? "Setting reminder..." : "Checking details...");
+        const res = await runD1Pipeline(
+          c.env.DB,
+          { channel: "telegram", senderId: chatId, text: syntheticText, messageId: `cb-${cb.id}`, timestamp: new Date().toISOString() },
+          userId,
+          "UTC",
+          { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" }
+        );
+        await telegramAdapter.sendReply(chatId, res.reply, "buttons" in res ? res.buttons : undefined).catch(() => {});
         return c.json({ ok: true, callback: action.kind });
       }
     }
