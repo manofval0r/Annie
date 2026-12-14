@@ -26,6 +26,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 html{background:var(--page)}
+html{font-size:14.5px}
 body{color:var(--text);font:0.9375rem/1.5 Nunito,system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
   min-height:100vh;padding:28px 16px 40px;-webkit-font-smoothing:antialiased}
 button,input{font:inherit;color:inherit}
@@ -48,7 +49,7 @@ figcaption{color:var(--muted);font-size:0.8125rem;text-align:center;padding:12px
   overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.45)}
 .sbar{display:flex;justify-content:space-between;align-items:center;padding:12px 26px 2px;font-size:0.7812rem;font-weight:800}
 .sbar span:last-child{display:flex;gap:6px;align-items:center;color:var(--text2)}
-header.app{display:flex;align-items:center;gap:10px;padding:8px 16px 10px}
+header.app{display:flex;align-items:center;gap:8px;padding:6px 14px 10px}
 header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
 .sync{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:2rem;padding:0 12px;border-radius:999px;
   border:1px solid var(--line);font-size:0.75rem;font-weight:800;color:var(--muted)}
@@ -57,7 +58,7 @@ header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
 .sync.off i{background:var(--wait)}
 .offline{margin:0 16px 6px;padding:10px 14px;border-radius:14px;background:var(--wait-bg);color:var(--wait);font-size:0.8125rem;font-weight:700;display:flex;gap:8px;align-items:center}
 
-.scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:6px 16px 20px}
+.scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:4px 14px 18px}
 .scroll::-webkit-scrollbar{display:none}
 .view{display:none}.view.on{display:block;animation:in .28s var(--ease)}
 @keyframes in{from{opacity:0;transform:translateY(6px)}}
@@ -66,10 +67,10 @@ header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
 .divider{display:flex;align-items:center;gap:10px;margin:6px 0 14px;font-size:0.6875rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .divider::before,.divider::after{content:"";height:1px;flex:1;background:var(--line)}
 .me{margin:0 0 16px auto;max-width:82%;width:fit-content;background:var(--invert);color:var(--on-invert);
-  padding:10px 16px;border-radius:20px 20px 6px 20px;font-size:0.9062rem;font-weight:700;line-height:1.45}
+  padding:8px 14px;border-radius:18px 18px 6px 18px;font-size:0.9062rem;font-weight:700;line-height:1.45}
 .meta{display:block;text-align:right;margin:-11px 2px 16px;font-size:0.6875rem;font-weight:800;color:var(--muted)}
 .meta.wait{color:var(--wait)}
-.annie{margin:0 0 18px;font-size:0.9375rem;line-height:1.6;color:var(--text)}
+.annie{margin:0 0 16px;font-size:0.9375rem;line-height:1.6;color:var(--text)}
 .annie p+p{margin-top:8px}
 .annie strong{font-weight:800}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -77,7 +78,7 @@ header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
   background:var(--surface);font-size:0.7812rem;font-weight:700;color:var(--text2);transition:border-color .18s var(--ease)}
 .chip svg{width:0.8125rem;height:0.8125rem;color:var(--muted)}
 .chip:active{transform:scale(.97)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-top:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:8px}
 .eyebrow{font-size:0.6562rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .row{display:flex;align-items:center;gap:12px}
 .row+.row{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
@@ -101,7 +102,7 @@ header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
 .step .n{font-size:0.6875rem;font-weight:800;color:var(--muted)}
 .stop{display:inline-flex;align-items:center;gap:6px;min-height:2.25rem;padding:0 14px;border-radius:999px;border:1px solid var(--line2);font-size:0.7812rem;font-weight:900;color:var(--text2)}
 .stop svg{width:0.75rem;height:0.75rem;fill:currentColor;stroke:none}
-.approve{background:var(--card);border:1px solid var(--line2);border-radius:18px;padding:12px;margin-bottom:10px;animation:in .3s var(--ease)}
+.approve{background:var(--card);border:1px solid var(--line2);border-radius:16px;padding:10px 12px;margin-bottom:8px;animation:in .3s var(--ease)}
 .approve .q{display:flex;gap:10px;align-items:flex-start}
 .approve .q svg{margin-top:2px;color:var(--muted)}
 .quote{margin-top:8px;padding:8px 12px;border-radius:12px;background:var(--sunk);font-size:0.8438rem;color:var(--text2);line-height:1.5}
@@ -139,7 +140,7 @@ nav.tabs button[aria-selected=true] .pill{background:var(--card);box-shadow:inse
 .badge{position:absolute;margin:-14px 0 0 22px;min-width:16px;height:1rem;border-radius:8px;background:var(--invert);color:var(--on-invert);font-size:0.625rem;font-weight:900;display:grid;place-items:center;padding:0 4px}
 
 /* Other tabs */
-h2{font-size:1.625rem;font-weight:900;letter-spacing:-.6px;line-height:1.15;margin:4px 0 6px}
+h2{font-size:1.5rem;font-weight:900;letter-spacing:-.6px;line-height:1.15;margin:4px 0 6px}
 .lead{color:var(--muted);font-size:0.875rem;font-weight:600;margin-bottom:14px}
 .item{display:flex;align-items:center;gap:12px}
 .ico{width:2.5rem;height:2.5rem;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;flex:none;color:var(--text2)}
@@ -203,11 +204,10 @@ figure.device{width:auto}
 #catLayer{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
 #catHit{position:absolute;left:0;top:0;z-index:6;touch-action:none;cursor:grab;display:none;border-radius:14px;-webkit-tap-highlight-color:transparent}
 #catHit:active{cursor:grabbing}
-#cat3d{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
 .sheet{z-index:7}
-header.app{min-height:calc(var(--cat-px,2px) * 31 + 10px);align-items:flex-end;padding-bottom:12px}
-.perch{width:calc(var(--cat-px,2px) * 20);height:1px;flex:none;margin-right:2px}
-#chat{padding-bottom:calc(var(--cat-px,2px) * 26)}
+header.app{min-height:calc(var(--cat-px,2px) * 28 + 8px);align-items:flex-end;padding-bottom:10px}
+.perch{width:calc(var(--cat-px,2px) * 17);height:1px;flex:none;margin-right:4px}
+#chat{padding-bottom:calc(var(--cat-px,2px) * 24)}
 .pulse{width:8px;height:8px;border-radius:2px;background:var(--text2);flex:none;animation:pulse .8s ease-in-out infinite alternate}
 .pxcat{image-rendering:pixelated;display:block}
 .top h1 canvas{width:30px;height:auto}
@@ -251,7 +251,6 @@ header.app{min-height:calc(var(--cat-px,2px) * 31 + 10px);align-items:flex-end;p
     <option value="768x1024">Tablet</option>
   </select>
   <button class="ctl" id="textSize" aria-label="Text size">Text 100%</button>
-  <button class="ctl" id="renderer" aria-pressed="false">Cat: Pixel</button>
   <button class="ctl" id="poses">Poses</button>
   <button class="ctl" id="reset">Reset</button>
 </div>
@@ -397,180 +396,6 @@ header.app{min-height:calc(var(--cat-px,2px) * 31 + 10px);align-items:flex-end;p
 </main>
 <div id="toast" role="status"></div>
 
-<script type="module">
-/* Annie in 3D: the same brain and poses as the pixel cat, drawn with Three.js.
-   The pose is a side view (x forward, y down); depth (z) is added here. */
-const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.min.js';
-window.loadCat3D = async (app) => {
-  const THREE = await import(THREE_URL);
-  const canvas = document.createElement('canvas');
-  canvas.id = 'cat3d'; canvas.setAttribute('aria-hidden', 'true');
-  app.insertBefore(canvas, document.getElementById('catLayer'));
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
-  const scene = new THREE.Scene();
-  const cam = new THREE.OrthographicCamera(0, 1, 0, -1, -2000, 2000);
-  cam.position.z = 1000;
-
-  // Studio lighting: soft sky fill, warm key from front-left, cool rim from behind to separate a black cat from a dark UI.
-  const hemi = new THREE.HemisphereLight(0xc8d2e2, 0x0a0b0e, 1.1); scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xfff1e0, 2.2); key.position.set(-0.5, 0.9, 1); scene.add(key);
-  const rim = new THREE.DirectionalLight(0xb8ccff, 3.2); rim.position.set(0.6, 0.5, -1); scene.add(rim);
-  const rim2 = new THREE.DirectionalLight(0x9fb2d0, 1.4); rim2.position.set(-0.8, 0.2, -0.6); scene.add(rim2);
-
-  const fur = new THREE.MeshPhysicalMaterial({ color: 0x17191f, roughness: 0.85, sheen: 1, sheenRoughness: 0.4, sheenColor: 0x93a1b6 });
-  const furFar = fur.clone(); furFar.color.set(0x111318);
-  const inner = new THREE.MeshPhysicalMaterial({ color: 0x6b4652, roughness: 0.6, sheen: 0.6, sheenColor: 0xd49aa8 });
-  const eyeM = new THREE.MeshPhysicalMaterial({ color: 0xb9d27a, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x2a3510, emissiveIntensity: 0.6 });
-  const pupilM = new THREE.MeshPhysicalMaterial({ color: 0x030304, roughness: 0.1, clearcoat: 1 });
-  const glintM = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const noseM = new THREE.MeshPhysicalMaterial({ color: 0x8d6b74, roughness: 0.45, clearcoat: 0.6 });
-  const mouthM = new THREE.MeshBasicMaterial({ color: 0x3a1f27 });
-  const whiskM = new THREE.LineBasicMaterial({ color: 0xdfe6ee, transparent: true, opacity: 0.55 });
-
-  const sphere = new THREE.SphereGeometry(1, 40, 28);
-
-  // Fur: a few slightly larger shells with a strand mask; each layer keeps fewer strands, so edges go soft and fuzzy.
-  const fc = document.createElement('canvas'); fc.width = fc.height = 256;
-  const fg = fc.getContext('2d'); fg.fillStyle = '#000'; fg.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 26000; i++) { const v = 0.35 + Math.random() * 0.65; fg.fillStyle = `rgb(${v * 255},${v * 255},${v * 255})`; fg.fillRect(Math.random() * 256, Math.random() * 256, 2, 2 + Math.random() * 3); }
-  const strands = new THREE.CanvasTexture(fc); strands.wrapS = strands.wrapT = THREE.RepeatWrapping; strands.repeat.set(5, 3);
-  const SHELLS = [[1.03, 0.4, 0x1c1f27], [1.06, 0.55, 0x232731], [1.09, 0.68, 0x2b303b], [1.12, 0.79, 0x343a46], [1.15, 0.88, 0x3e4552]];
-  const shellMats = SHELLS.map(([, cut, col]) => new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.9, sheen: 1, sheenRoughness: 0.3, sheenColor: 0xaab6c8, alphaMap: strands, alphaTest: cut }));
-  fur.bumpMap = strands; fur.bumpScale = 2.5; fur.needsUpdate = true;
-  furFar.bumpMap = strands; furFar.bumpScale = 2.5; furFar.needsUpdate = true;
-  const furry = (m) => { for (let i = 0; i < SHELLS.length; i++) { const sh = new THREE.Mesh(m.geometry, shellMats[i]); sh.scale.setScalar(SHELLS[i][0]); m.add(sh); } return m; };
-  const cyl = (r1, r2) => new THREE.CylinderGeometry(r2, r1, 1, 20, 1, true);
-  const root = new THREE.Group(); scene.add(root);
-  const mesh = (geo, mat, parent = root) => { const m = new THREE.Mesh(geo, mat); parent.add(m); return m; };
-
-  // body
-  const hip = furry(mesh(sphere, fur)), chest = furry(mesh(sphere, fur)), belly = furry(mesh(cyl(1, 1), fur)), neck = furry(mesh(cyl(2.9, 2.5), fur));
-  // legs: [upper, lower, knee, paw] for near/far front/hind
-  const legSpec = { fn: [1.5, 1.15, 4.4, 4.6, 2.6], ff: [1.35, 1.05, 4.4, 4.6, -2.6], hn: [2.35, 1.15, 4.8, 5.0, 2.8], hf: [2.1, 1.05, 4.8, 5.0, -2.8] };
-  const legs = {};
-  for (const [k, [r1, r2]] of Object.entries(legSpec)) {
-    const m = k.endsWith('f') ? furFar : fur, rm = (r1 + r2) / 2;
-    legs[k] = { up: furry(mesh(cyl(r1, rm), m)), lo: furry(mesh(cyl(rm, r2), m)), j0: mesh(sphere, m), j1: mesh(sphere, m), paw: furry(mesh(sphere, m)) };
-  }
-  // tail
-  const TN = 9, tailSegs = [], tailJ = [];
-  for (let i = 0; i < TN - 1; i++) { const a = 1.25 - 0.45 * i / (TN - 2), b = 1.25 - 0.45 * (i + 1) / (TN - 2); tailSegs.push(furry(mesh(cyl(a, b), fur))); tailJ.push(furry(mesh(sphere, fur))); }
-  // head
-  const head = new THREE.Group(); root.add(head);
-  const skull = furry(mesh(sphere, fur, head)); skull.scale.set(5.0, 4.6, 4.7);
-  const cheekL = furry(mesh(sphere, fur, head)), cheekR = furry(mesh(sphere, fur, head));
-  cheekL.position.set(1.6, -1.2, 2.4); cheekR.position.set(1.6, -1.2, -2.4); cheekL.scale.set(2.6, 2.4, 2.2); cheekR.scale.copy(cheekL.scale);
-  const muzzle = furry(mesh(sphere, fur, head)); muzzle.position.set(3.3, -1.5, 0); muzzle.scale.set(1.9, 1.5, 2.3);
-  const chin = mesh(sphere, fur, head); chin.position.set(3.0, -2.7, 0); chin.scale.set(1.3, 0.8, 1.3);
-  const nose = mesh(sphere, noseM, head); nose.position.set(5.45, -0.85, 0); nose.scale.set(0.5, 0.42, 0.66);
-  const mouth = mesh(sphere, mouthM, head); mouth.position.set(4.3, -2.6, 0); mouth.scale.set(0.7, 0.01, 0.9);
-  const earGeo = new THREE.ConeGeometry(1, 1, 16, 1, false); earGeo.translate(0, 0.5, 0);
-  const ears = [1, -1].map((side) => {
-    const g = new THREE.Group(); head.add(g);
-    g.position.set(0.4, 3.5, side * 2.5);
-    const outer = mesh(earGeo, fur, g); outer.scale.set(1.9, 4.4, 0.75);
-    const inn = mesh(earGeo, inner, g); inn.scale.set(1.2, 3.2, 0.4); inn.position.set(0, 0.35, side * 0.45);
-    return { g, side };
-  });
-  const eyes = [1, -1].map((side) => {
-    const g = new THREE.Group(); head.add(g);
-    const a = 0.62; g.position.set(4.95 * Math.cos(a), 0.55, side * 5.15 * Math.sin(a)); g.rotation.set(0, -side * a, side * 0.0);
-    const ball = mesh(sphere, eyeM, g); ball.scale.set(0.55, 0.95, 1.2);
-    const pupil = mesh(sphere, pupilM, g); pupil.position.x = 0.42;
-    const glint = mesh(sphere, glintM, g); glint.position.set(0.55, 0.38, -side * 0.3); glint.scale.setScalar(0.16);
-    const lid = mesh(sphere, fur, g); lid.position.x = -0.02;
-    return { g, ball, pupil, glint, lid };
-  });
-  const wpts = [];
-  for (const side of [1, -1]) for (const dy of [0.1, -0.5, -1.1]) { wpts.push(4.4, -1.6, side * 1.4, 8.6, -1.6 + dy * 2.2, side * (4.4 + Math.abs(dy) * 1.5)); }
-  const wgeo = new THREE.BufferGeometry(); wgeo.setAttribute('position', new THREE.Float32BufferAttribute(wpts, 3));
-  const whiskers = new THREE.LineSegments(wgeo, whiskM); head.add(whiskers);
-
-  // soft contact shadow
-  const sc = document.createElement('canvas'); sc.width = sc.height = 64;
-  const sg = sc.getContext('2d'), grd = sg.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grd.addColorStop(0, 'rgba(0,0,0,.75)'); grd.addColorStop(1, 'rgba(0,0,0,0)'); sg.fillStyle = grd; sg.fillRect(0, 0, 64, 64);
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
-  shadow.renderOrder = -1; scene.add(shadow);
-
-  const up = new THREE.Vector3(0, 1, 0), tv = new THREE.Vector3();
-  function seg(m, ax, ay, az, bx, by, bz) {
-    tv.set(bx - ax, by - ay, bz - az); const len = tv.length() || 1e-3;
-    m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-    m.quaternion.setFromUnitVectors(up, tv.divideScalar(len)); m.scale.set(1, len, 1);
-  }
-  function ellipsoid(m, x, y, z, rx, ry, rz, ang) { m.position.set(x, y, z); m.scale.set(rx, ry, rz); m.rotation.set(0, 0, ang); }
-  function leg(L, bx, by, fx, fy, L1, L2, r1, r2, z) {
-    let dx = fx - bx, dy = fy - by, d = Math.hypot(dx, dy) || 1e-3; const max = L1 + L2 - 0.05;
-    if (d > max) { fx = bx + dx / d * max; fy = by + dy / d * max; dx = fx - bx; dy = fy - by; d = max; }
-    const a = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)))), j = Math.atan2(dy, dx) + a;
-    const jx = bx + Math.cos(j) * L1, jy = by + Math.sin(j) * L1;
-    seg(L.up, bx, -by, z, jx, -jy, z); seg(L.lo, jx, -jy, z, fx, -fy, z);
-    L.j0.position.set(bx, -by, z); L.j0.scale.setScalar(r1);
-    L.j1.position.set(jx, -jy, z); L.j1.scale.setScalar((r1 + r2) / 2);
-    ellipsoid(L.paw, fx + 0.6, -fy, z, 1.6, 1.0, 1.35, 0);
-  }
-
-  let W = 1, H = 1;
-  function resize(w, h, dpr) { W = w; H = h; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; cam.left = 0; cam.right = w; cam.top = 0; cam.bottom = -h; cam.updateProjectionMatrix(); }
-
-  function draw(f) {
-    const p = f.pose, k = f.Pc;
-    root.position.set(f.x, -f.y, 0); root.scale.set(f.dir * k, k, k);
-    hemi.intensity = f.light ? 1.6 : 1.1;
-    const cr = Math.cos(p.rot), sr = Math.sin(p.rot);
-    const off = (x, y, ox, oy) => [x + ox * cr - oy * sr, y + ox * sr + oy * cr];
-    const sa = Math.atan2(p.chY - p.hipY, p.chX - p.hipX), neutral = Math.atan2(-0.6, 11);
-    ellipsoid(hip, p.hipX, -p.hipY, 0, p.hipRX, p.hipRY, p.hipRY * 0.95, -(p.rot * (1 - p.spine) + (sa - neutral) * p.spine * 0.55));
-    ellipsoid(chest, p.chX, -p.chY, 0, p.chRX, p.chRY, p.chRY * 0.9, -(p.rot * (1 - p.spine) + (sa - neutral) * p.spine * 0.8));
-    const br = Math.min(p.hipRY, p.chRY) * 0.86;
-    seg(belly, p.hipX, -p.hipY, 0, p.chX, -p.chY, 0); belly.scale.x = belly.scale.z = br;
-    const [nkx, nky] = off(p.chX, p.chY, p.chRX * 0.3, -p.chRY * 0.42);
-    seg(neck, nkx, -nky, 0, p.hdX, -(p.hdY + 0.6), 0);
-    const [fsx, fsy] = off(p.chX, p.chY, p.chRX * 0.25, p.chRY * 0.45);
-    const [hsx, hsy] = off(p.hipX, p.hipY, p.hipRX * 0.1, p.hipRY * 0.35);
-    const sd = (spec, bx, by, fx, fy) => leg(legs[spec], bx, by, fx, fy, legSpec[spec][2], legSpec[spec][3], legSpec[spec][0], legSpec[spec][1], legSpec[spec][4]);
-    sd('ff', fsx - 0.9, fsy, p.ffX, p.ffY - 1); sd('hf', hsx - 0.9, hsy, p.hfX, p.hfY - 1);
-    sd('fn', fsx, fsy, p.fnX, p.fnY - 1); sd('hn', hsx, hsy, p.hnX, p.hnY - 1);
-    for (let i = 0; i < TN - 1; i++) {
-      const ax = f.tail[i * 2], ay = f.tail[i * 2 + 1], bx = f.tail[i * 2 + 2], by = f.tail[i * 2 + 3];
-      const z = p.tail === 'wrap' || p.tail === 'curl' ? 2.4 * Math.min(1, i / 3) : 0;
-      const z2 = p.tail === 'wrap' || p.tail === 'curl' ? 2.4 * Math.min(1, (i + 1) / 3) : 0;
-      seg(tailSegs[i], ax, -ay, z, bx, -by, z2);
-      tailJ[i].position.set(bx, -by, z2); tailJ[i].scale.setScalar(1.25 - 0.45 * (i + 1) / (TN - 2));
-    }
-    // head: tilt, and turn toward the viewer with `face`
-    head.position.set(p.hdX, -p.hdY, 0);
-    head.rotation.set(0, -p.face * Math.PI * 0.46, -p.tilt);
-    for (const e of ears) {
-      const flat = Math.min(1, p.ear + (e.side > 0 ? p.earTw : 0));
-      e.g.rotation.set(-e.side * (0.2 + flat * 0.6), 0, 0.1 + flat * 1.05);
-    }
-    const open = Math.max(0.08, Math.min(1, p.eye));
-    for (const e of eyes) {
-      e.lid.scale.set(0.6, 1.0 * (1 - open) + 0.02, 1.28); e.lid.position.y = 0.95 - (1 - open) * 0.55;
-      e.ball.scale.y = 0.95; e.glint.visible = open > 0.5;
-      const pw = 0.16 + p.dil * 0.6; e.pupil.scale.set(0.2, 0.85 * open, pw);
-      e.pupil.position.z = (p.gaze > 0.3 ? 0 : 0) ; e.pupil.position.y = 0;
-    }
-    mouth.scale.y = 0.01 + p.mouth * 0.7;
-    // shadow on the surface below
-    if (f.shadow) {
-      shadow.visible = true;
-      const w = f.shadow.w * k * 1.25;
-      shadow.position.set(f.x + f.dir * 0.5 * k, -f.shadow.y + 1, -50); shadow.scale.set(w, w * 0.22, 1);
-      shadow.material.opacity = (f.light ? 0.35 : 0.7) * f.shadow.a;
-    } else shadow.visible = false;
-    root.visible = f.alpha > 0.02;
-    renderer.render(scene, cam);
-  }
-  function dispose() { renderer.dispose(); canvas.remove(); }
-  return { draw, resize, dispose };
-};
-</script>
 <script src="annie-cat.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -777,9 +602,10 @@ app.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') retu
 scroll.addEventListener('scroll', () => cat.emit('activity'), { passive: true });
 
 /* Static cats outside the app (title, lock screen) use the same renderer. */
-AnnieCat.staticCanvas('sit', 1, { canvas: $('logoCat'), crop: { x: 28, y: 26, w: 24, h: 32 }, over: { face: 1, gaze: 0 } });
-AnnieCat.staticCanvas('sit', 1, { canvas: $('liveCat'), crop: { x: 28, y: 26, w: 24, h: 32 }, over: { face: 1, gaze: 0 } });
-$('liveCat').style.width = '24px';
+const SIT_CROP = { x: AnnieCat.CX - 9, y: AnnieCat.GY - 26, w: 18, h: 27 };
+AnnieCat.staticCanvas({ base: 'sit' }, 2, { canvas: $('logoCat'), crop: SIT_CROP });
+AnnieCat.staticCanvas({ base: 'sit' }, 2, { canvas: $('liveCat'), crop: SIT_CROP });
+$('liveCat').style.width = '18px';
 
 /* Poses: every pose and gait enlarged, to review the art. */
 $('poses').onclick = () => {
@@ -788,42 +614,36 @@ $('poses').onclick = () => {
   document.body.append(lab);
   const light = document.documentElement.dataset.theme === 'light';
   const items = [
-    ['Sit', 'sit'], ['Sit, looking at you', 'sit', { over: { face: 1, gaze: 0 } }], ['Slow blink', 'sit', { over: { face: 1, eye: 0.45 } }],
-    ['Stand', 'stand'], ['Walk', 'stand', { gait: 'walk', anim: true }], ['Trot', 'stand', { gait: 'trot', anim: true }],
-    ['Gallop', 'stand', { gait: 'gallop', anim: true }], ['Crouch', 'crouch'], ['Leap', 'air'], ['Reach to land', 'reach'],
-    ['Land', 'land'], ['Loaf', 'loaf'], ['Sleep', 'sleep'], ['Groom', 'groom'], ['Stretch', 'stretch'], ['Picked up', 'dangle', { swing: true }],
-    ['Ears back', 'sit', { over: { ear: 1, dil: 1 } }], ['Tail up', 'stand', { tail: 'up' }],
+    ['Sit', { base: 'sit' }], ['Looking around', { base: 'sit', gaze: 1, anim: 'tail' }], ['Blink', { base: 'sit', eyes: 'closed' }],
+    ['Purr', { base: 'sit', eyes: 'happy', headDy: -1 }], ['Sleepy', { base: 'sit', eyes: 'sleepy' }], ['Startled', { base: 'sit', eyes: 'wide', ears: 'back' }],
+    ['Groom', { base: 'groom', eyes: 'closed', anim: 'lick' }], ['Stand', { base: 'stand', anim: 'tail' }], ['Walk', { base: 'walk', anim: 'walk' }],
+    ['Run', { base: 'run', anim: 'run' }], ['Turn to you', { base: 'turn' }], ['Crouch', { base: 'crouch' }],
+    ['Leap', { base: 'leap', eyes: 'wide' }], ['Falling', { base: 'fall' }], ['Land', { base: 'land' }],
+    ['Sleep', { base: 'sleep', eyes: 'closed', anim: 'breath' }], ['Picked up', { base: 'dangle', eyes: 'wide', ears: 'back', anim: 'swing' }],
   ];
-  const tiles = items.map(([label, pose, o = {}]) => {
+  const tiles = items.map(([label, a]) => {
     const f = document.createElement('figure'); const c = document.createElement('canvas'); const cap = document.createElement('figcaption');
     cap.textContent = label; f.append(c, cap); $('labGrid').append(f);
-    return { pose, o, c };
+    return { a, c };
   });
-  let t0 = performance.now(), raf;
+  const t0 = performance.now(); let raf;
   const draw = () => {
     const t = (performance.now() - t0) / 1000;
-    for (const { pose, o, c } of tiles) {
-      const sp = o.gait === 'gallop' ? 1.6 : o.gait === 'trot' ? 1.4 : 0.9;
-      AnnieCat.staticCanvas(pose, 4, { ...o, canvas: c, light, t, phase: o.anim ? (t * sp) % 1 : 0, theta: o.swing ? Math.sin(t * 3) * 0.35 : 0 });
+    for (const { a, c } of tiles) {
+      const f = { ...a };
+      if (a.anim === 'tail') f.tail = [0, 1, 2, 1][Math.floor(t / 0.82) % 4];
+      if (a.anim === 'walk') { f.phase = (t * 1.6) % 1; f.bob = (f.phase * 2) % 1 < 0.5 ? 0 : 1; }
+      if (a.anim === 'run') { f.phase = (t * 2.6) % 1; f.bob = f.phase < 0.5 ? 1 : 0; }
+      if (a.anim === 'lick') { f.lick = f.tongue = Math.floor(t / 0.32) % 2 === 1; f.headDy = f.lick ? 1 : 0; }
+      if (a.anim === 'breath') f.breath = Math.sin(t * 1.7) > 0 ? 1 : 0;
+      if (a.anim === 'swing') f.swing = Math.sin(t * 3) * 0.6;
+      AnnieCat.staticCanvas(f, 6, { canvas: c, light });
     }
     raf = requestAnimationFrame(draw);
   };
   draw();
   const close = () => { cancelAnimationFrame(raf); lab.remove(); };
   $('labClose').onclick = close; lab.onclick = (e) => { if (e.target === lab) close(); };
-};
-
-/* Pixel or 3D: same brain, two renderers, to compare. */
-let cat3d = null;
-$('renderer').onclick = async () => {
-  const btn = $('renderer');
-  if (cat3d) { cat.setRenderer(null); cat3d.dispose(); cat3d = null; btn.textContent = 'Cat: Pixel'; btn.setAttribute('aria-pressed', 'false'); return; }
-  btn.textContent = 'Loading 3D…';
-  try {
-    cat3d = await window.loadCat3D(app);
-    cat.setRenderer(cat3d);
-    btn.textContent = 'Cat: 3D'; btn.setAttribute('aria-pressed', 'true');
-  } catch (err) { btn.textContent = 'Cat: Pixel'; toast('3D needs a connection to load Three.js'); console.error(err); }
 };
 
 /* Screen size and text size, to check every layout. */
@@ -835,7 +655,7 @@ const SIZES = [1, 1.3, 1.6, 2];
 let sizeI = 0;
 $('textSize').onclick = () => {
   sizeI = (sizeI + 1) % SIZES.length;
-  document.documentElement.style.fontSize = 16 * SIZES[sizeI] + 'px';
+  document.documentElement.style.fontSize = 14.5 * SIZES[sizeI] + 'px';
   $('textSize').textContent = `Text ${Math.round(SIZES[sizeI] * 100)}%`;
 };
 </script>
