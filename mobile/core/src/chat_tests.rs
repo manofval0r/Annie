@@ -86,14 +86,19 @@ fn a_message_the_server_lost_is_not_lost_here() {
 }
 
 #[test]
-fn a_server_fault_keeps_the_message_but_does_not_retry_forever() {
+fn a_server_fault_leaves_the_message_waiting_and_a_refusal_ends_it() {
     for fault in [Ok((503, "busy")), Ok((200, "event: error\ndata: {\"error\":\"boom\"}\n\n"))] {
-        let p = signed_in(vec![fault]);
+        let p = signed_in(vec![fault, REPLY]);
         write(&p, "Hello");
         assert!(matches!(deliver(&p), Err(AnnieError::Server { .. })));
-        assert_eq!(texts(&p), ["Hello"]);
+        assert_eq!(texts(&p), ["Hello (waiting)"]);
         assert_eq!(deliver(&p), Ok(()));
+        assert_eq!(texts(&p), ["Hello", "Done."]);
     }
+    let p = signed_in(vec![Ok((400, r#"{"error":"Invalid message payload"}"#))]);
+    write(&p, "Hello");
+    assert!(matches!(deliver(&p), Err(AnnieError::Refused { .. })));
+    assert_eq!(texts(&p), ["Hello"]);
 }
 
 #[test]

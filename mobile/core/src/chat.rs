@@ -160,7 +160,8 @@ impl Session {
         loop {
             let Some(next) = lock(&self.chat).queue.first().cloned() else { return Ok(()) };
             let result = self.exchange(&next, progress);
-            if result == Err(AnnieError::Offline) || result == Err(AnnieError::SignedOut) {
+            // The server never handled it, or the connection dropped. Keep it, and stop here.
+            if matches!(result, Err(AnnieError::Offline | AnnieError::SignedOut | AnnieError::Server { .. })) {
                 return result;
             }
             let mut chat = lock(&self.chat);
@@ -260,15 +261,13 @@ impl Session {
         })?;
         let reply = match ending {
             Some((kind, data)) if kind == "done" => data,
-            Some(_) => {
-                self.remember(owner, q, None);
-                return Err(AnnieError::Server { status: 500 });
-            }
+            Some(_) => return Err(AnnieError::Server { status: 500 }),
             // The stream broke off. The server may have finished, so trying again asks with the same ID.
             None if res.status == 200 && res.body.is_empty() => return Err(AnnieError::Offline),
             None => {
                 let answer = parse::<Value>(&res);
-                if matches!(answer, Err(AnnieError::Refused { .. } | AnnieError::Server { .. })) {
+                // Only a clear "no" ends the message. A server fault leaves it to be sent again.
+                if matches!(answer, Err(AnnieError::Refused { .. })) {
                     self.remember(owner, q, None);
                 }
                 answer?

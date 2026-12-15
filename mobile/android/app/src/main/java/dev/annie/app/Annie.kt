@@ -188,6 +188,8 @@ class Annie private constructor(private val context: Context) {
             working = null
             messages = session.messages()
         }
+        // Written while that was sending, so the sender may already have looked.
+        if (online && messages.any { it.waiting }) withProgress(block)
     }
 
     private inner class Report : Progress {

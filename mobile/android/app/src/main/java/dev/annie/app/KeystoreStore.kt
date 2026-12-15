@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -26,20 +27,33 @@ class KeystoreStore(context: Context, name: String) : SecureStore {
 
     @Synchronized
     override fun load(): String? =
-        // Android can drop a Keystore key, for example after a restore. Then the person starts again.
+        // Anything unreadable, including a Keystore that isn't ready, means "nothing saved" for now.
+        // The files are left alone so a later try can still succeed.
         runCatching { String(decrypt(key(), file.readFully()), Charsets.UTF_8) }.getOrNull()
 
     @Synchronized
     override fun save(value: String?) {
-        if (value == null) file.delete() else file.put(encrypt(key(), value.toByteArray(Charsets.UTF_8)))
+        // An exception here would go straight into the Rust core, so a failed save is dropped.
+        // What matters is kept in memory, and the next change tries again.
+        runCatching {
+            if (value == null) file.delete() else file.put(encrypt(key(), value.toByteArray(Charsets.UTF_8)))
+        }
     }
 
     private fun key(): SecretKey = synchronized(KeystoreStore::class.java) {
         cachedKey ?: (unlockKey() ?: newKey()).also { cachedKey = it }
     }
 
-    private fun unlockKey(): SecretKey? =
-        runCatching { SecretKeySpec(decrypt(keystoreKey(), lockedKey.readFully()), "AES") }.getOrNull()
+    /** Null only when there has never been a key. A key that exists but can't be read is an error. */
+    private fun unlockKey(): SecretKey? {
+        if (!lockedKey.baseFile.exists()) return null
+        return try {
+            SecretKeySpec(decrypt(keystoreKey(), lockedKey.readFully()), "AES")
+        } catch (_: AEADBadTagException) {
+            // The Keystore key was replaced, for example by a phone restore. This one can never be read again.
+            null
+        }
+    }
 
     private fun newKey(): SecretKey {
         val bytes = ByteArray(32).also(SecureRandom()::nextBytes)
