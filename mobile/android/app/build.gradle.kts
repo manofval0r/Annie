@@ -39,6 +39,12 @@ android {
         keyPassword = signing.getProperty("storePassword")
     }
 
+    lint {
+        // Release lint can't see inside the AndroidX libraries, so it wrongly says ComponentActivity
+        // isn't an Activity. The debug build and the emulator prove it is.
+        disable += "Instantiatable"
+    }
+
     buildFeatures { compose = true; buildConfig = true }
 
     buildTypes {
