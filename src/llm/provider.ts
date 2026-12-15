@@ -1,4 +1,5 @@
 import * as chrono from "chrono-node";
+import { fromWall, toWall } from "../core/zone.js";
 import { z } from "zod";
 import { parseSlashAndHash } from "../core/commands.js";
 import { formatTurnContextForPrompt, type TurnContextSnapshot } from "../core/turn-context.js";
@@ -58,7 +59,7 @@ export function resolveAiGatewayUrl(provider: "groq" | "google-ai-studio", path:
  * Deterministic zero-key parser for mock/CI/offline judge runs.
  * Handles Annie's allow-listed intents without requiring any external LLM key.
  */
-export function parseIntentDeterministic(rawText: string, now = new Date()): ParsedIntent {
+export function parseIntentDeterministic(rawText: string, now = new Date(), tz = "UTC"): ParsedIntent {
   const text = rawText.trim();
   const lower = text.toLowerCase();
 
@@ -548,13 +549,14 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
   // 8. Smart Calendar + Proactive T-30m Reminder (natural-language dates via chrono-node)
   if (/\b(remind|schedule|calendar|go\s+to\s+school|appointment|meeting)\b/i.test(lower)) {
     const locationMatch = lower.match(/\b(school|work|office|gym|home|airport)\b/);
-    const chronoDate = parseNonNegatedDate(text, now);
+    const chronoDate = parseNonNegatedDate(text, now, tz);
     let eventDate: Date;
     if (chronoDate && Number.isFinite(chronoDate.getTime())) {
       eventDate = chronoDate;
     } else {
-      eventDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-      eventDate.setUTCHours(18, 0, 0, 0);
+      const tomorrow = toWall(new Date(now.getTime() + 24 * 60 * 60 * 1000), tz);
+      tomorrow.setUTCHours(18, 0, 0, 0);
+      eventDate = fromWall(tomorrow, tz);
     }
 
     const rawTitle = text
@@ -784,13 +786,16 @@ function safeParseJsonObject(raw: string): unknown | null {
 const ORDINAL_DAY_RE =
   /(?:(?:\b(?:on|for|to|until|by)\s+(?:the\s+)?|\bthe\s+)|(?:^|[\n,]\s*))([12]?\d|3[01])(?:st|nd|rd|th)\b(?!\s+(?:floor|meeting|interview|try|time|one|part|movie|film|option|place|season|episode|anniversary|birthday|grade|year)\b)/gi;
 
-export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
+/** The last date named in the text, read as a person in `tz` would mean it. */
+export function parseNonNegatedDate(rawText: string, now: Date, tz = "UTC"): Date | null {
+  const wallNow = toWall(now, tz);
+  const offsetNow = wallNow.getTime() - now.getTime();
   // Strip negated date words ("not tomorrow", "not tomorrrow", "not today") so chrono picks the intended date
   const cleaned = rawText.replace(
     /\bnot\s+(?:today|tomor+ow|tmrw|yesterday|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b,?/gi,
     " "
   );
-  const results = chrono.parse(cleaned, now, { forwardDate: true });
+  const results = chrono.parse(cleaned, { instant: now, timezone: offsetNow / 60_000 }, { forwardDate: true });
   const ordMatches = Array.from(cleaned.matchAll(ORDINAL_DAY_RE));
   const hasBareOrdinal = ordMatches.length > 0;
   if (results.length > 0) {
@@ -799,7 +804,10 @@ export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
       lastRes.start.isCertain("day") || lastRes.start.isCertain("weekday") || lastRes.start.isCertain("month");
     if (hasExplicitDay || !hasBareOrdinal) {
       const last = lastRes.start.date();
-      if (Number.isFinite(last.getTime())) return last;
+      if (Number.isFinite(last.getTime())) {
+        // "in 2 hours" or a named zone is exact. A clock time follows the offset of its own day.
+        return lastRes.start.isCertain("timezoneOffset") ? last : fromWall(new Date(last.getTime() + offsetNow), tz);
+      }
     }
   }
 
@@ -807,9 +815,9 @@ export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
   if (ordMatches.length > 0) {
     const day = Number(ordMatches[ordMatches.length - 1][1]);
     if (day >= 1 && day <= 31) {
-      let year = now.getUTCFullYear();
-      let month = now.getUTCMonth();
-      if (day < now.getUTCDate()) {
+      let year = wallNow.getUTCFullYear();
+      let month = wallNow.getUTCMonth();
+      if (day < wallNow.getUTCDate()) {
         month += 1;
         if (month > 11) {
           month = 0;
@@ -838,8 +846,7 @@ export function parseNonNegatedDate(rawText: string, now: Date): Date | null {
           minute = m;
         }
       }
-      const resolved = new Date(Date.UTC(year, month, day, hour, minute, 0, 0));
-      if (Number.isFinite(resolved.getTime())) return resolved;
+      return fromWall(new Date(Date.UTC(year, month, day, hour, minute)), tz);
     }
   }
   return null;
@@ -923,7 +930,7 @@ export function enrichIntentParams(
   }
 
   if (intent.intent === "schedule_reminder") {
-    const chronoDate = parseNonNegatedDate(rawText, now);
+    const chronoDate = parseNonNegatedDate(rawText, now, ctx?.timeZone);
     const rawEventAt = typeof params.eventAt === "string" ? params.eventAt : "";
     const llmMs = Date.parse(rawEventAt);
 
@@ -987,7 +994,7 @@ export function enrichIntentParams(
     const existingQuery = typeof params.query === "string" ? params.query.trim() : "";
     if (!existingQuery) {
       // Check deterministic topic/category hints on current text first
-      const det = parseIntentDeterministic(rawText, now);
+      const det = parseIntentDeterministic(rawText, now, ctx?.timeZone);
       if (det.intent === "gmail_check" && typeof det.params.query === "string" && det.params.query.trim()) {
         params.query = det.params.query;
         params.filterLabel = det.params.filterLabel;
@@ -1293,7 +1300,7 @@ export async function parseIntent(
   if (signal?.aborted) throw new Error("killed_by_user");
   const provider = (process.env.LLM_PROVIDER || "mock").toLowerCase();
   if (provider === "mock") {
-    const det = enrichIntentParams(parseIntentDeterministic(rawText, now), rawText, now, ctx);
+    const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
     return { ...det, meta: { provider: "deterministic", model: "rules-v1", latencyMs: 0 } };
   }
 
@@ -1302,7 +1309,7 @@ export async function parseIntent(
     /^\s*(?:LINK-\d{6}|YES\s+[a-zA-Z0-9_-]+)\s*$/i.test(rawText) ||
     /\b(?:cancel|stop|kill)\s+(?:run\s+[a-z0-9_-]+|r-[a-f0-9]{4,})\b/i.test(rawText)
   ) {
-    const det = enrichIntentParams(parseIntentDeterministic(rawText, now), rawText, now, ctx);
+    const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
     return { ...det, meta: { provider: "deterministic", model: "control-fastpath", latencyMs: 0 } };
   }
 
@@ -1320,7 +1327,7 @@ export async function parseIntent(
         return result;
       }
     }
-    const det = enrichIntentParams(parseIntentDeterministic(rawText, now), rawText, now, ctx);
+    const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
     return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
   }
 
@@ -1335,7 +1342,7 @@ export async function parseIntent(
     if (res) return res;
   }
 
-  const det = enrichIntentParams(parseIntentDeterministic(rawText, now), rawText, now, ctx);
+  const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
   return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
 }
 

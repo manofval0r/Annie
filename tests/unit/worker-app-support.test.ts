@@ -122,6 +122,15 @@ describe("worker: what the app relies on", () => {
     });
   });
 
+  it("a chat that sends no time zone uses the one saved for that person", async () => {
+    await send("usr-a", { text: "Remind me to call mum tomorrow at 6pm", timeZone: "Africa/Lagos" });
+    db.sql.prepare("INSERT INTO user_preferences (user_id, timezone, updated_at) VALUES ('usr-b', 'Africa/Lagos', '')").run();
+    await send("usr-b", { text: "Remind me to call mum tomorrow at 6pm" });
+    await send("usr-c", { text: "Remind me to call mum tomorrow at 6pm" });
+    const hours = db.sql.prepare("SELECT substr(event_at, 12, 5) AS h FROM reminders ORDER BY user_id").all();
+    expect(hours.map((r) => (r as { h: string }).h)).toEqual(["17:00", "17:00", "18:00"]);
+  });
+
   it("approving twice at once acts once", async () => {
     db.sql
       .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES ('apr-abc123', 'r', 'usr-a', 'other', 0, 0, ?)")

@@ -57,6 +57,7 @@ import {
   getSessionUserId,
 } from "./core/session.js";
 import { NormalizedMessageSchema, type IntentName } from "./core/types.js";
+import { dayStart as localDayStart } from "./core/zone.js";
 import {
   compileAutomationWithLlm,
   enrichLocalSearchQuery,
@@ -739,6 +740,18 @@ function buildIcs(events: Array<{ id: string; title: string; eventAt: string; lo
   return lines.join("\r\n") + "\r\n";
 }
 
+/** Telegram and other chats don't say where the person is, so use what the web or the app last saved. */
+async function resolveTimeZone(db: D1Database, userId: string, fromCaller: string): Promise<string> {
+  const given = normalizeTimezone(fromCaller);
+  if (given !== "UTC") return given;
+  const saved = await db
+    .prepare("SELECT timezone FROM user_preferences WHERE user_id = ?")
+    .bind(userId)
+    .first<{ timezone: string }>()
+    .catch(() => null);
+  return normalizeTimezone(saved?.timezone);
+}
+
 /** Spends a single-use approval. Only one of two simultaneous taps gets true. */
 async function claimApproval(db: D1Database, id: string): Promise<boolean> {
   const res = await db.prepare("UPDATE approvals SET used = 1 WHERE id = ? AND used = 0").bind(id).run();
@@ -787,7 +800,7 @@ async function runD1Pipeline(
   db: D1Database,
   msg: { channel: string; senderId: string; text: string; messageId: string; timestamp: string },
   userIdOverride?: string,
-  timeZone = "UTC",
+  callerTimeZone = "UTC",
   extra: {
     browserBinding?: unknown;
     aiBinding?: unknown;
@@ -804,6 +817,7 @@ async function runD1Pipeline(
   const now = new Date();
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
   const runId = `r-${randomBytes(4).toString("hex")}`;
+  const timeZone = await resolveTimeZone(db, userId, callerTimeZone);
 
   // The caller picks the messageId, so it only counts within their own account.
   const claimed = await db
@@ -1468,7 +1482,7 @@ async function runD1Pipeline(
         sanitised.clean
       );
     const range = hasSpecificDateMention ? "month" : String(parsed.params.range || "today");
-    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const dayStart = localDayStart(now, timeZone);
     let startWindow = dayStart;
     let endWindow = new Date(dayStart.getTime() + 24 * 3600_000);
     let rangeLabel = "Today";
@@ -1962,7 +1976,7 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "daily_briefing") {
-    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const dayStart = localDayStart(now, timeZone);
     const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
     const homePlace = await db
       .prepare("SELECT lat, lon, address FROM saved_places WHERE user_id = ? AND label = 'home'")
@@ -2608,7 +2622,7 @@ async function runD1Pipeline(
     const horizon = String(parsed.params.horizon || "month");
     const days = horizon === "month" ? 30 : horizon === "day" ? 1 : 7;
     const horizonLabel = horizon === "month" ? "Monthly Plan (Next 30 Days)" : horizon === "day" ? "Today's Plan" : "Weekly Plan (Next 7 Days)";
-    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const dayStart = localDayStart(now, timeZone);
     const endWindow = new Date(dayStart.getTime() + days * 24 * 3600_000);
 
     const [gcalData, dbRems, memRows] = await Promise.all([
@@ -3744,7 +3758,7 @@ async function runD1Pipeline(
     const origin = extra.origin || "https://anny-bre.pages.dev";
 
     // Gather user's busy hours today/tomorrow from reminders + Google Calendar so A2A negotiation avoids conflicts
-    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
+    const dayStart = localDayStart(now, timeZone);
     const horizon = new Date(now.getTime() + 48 * 3600_000).toISOString();
     const [rems, gcalData, existingBookings] = await Promise.all([
       db
