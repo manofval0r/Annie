@@ -30,7 +30,7 @@ export async function fetchGmailInbox(
     return {
       mode: "sandbox",
       summary:
-        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread â€” (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
+        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread — (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
     };
   }
 

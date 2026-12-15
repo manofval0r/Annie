@@ -192,7 +192,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 4b. Explicit Long-term Personal Memory (save / explicit recall â€” placed above domain keywords so notes aren't hijacked)
+  // 4b. Explicit Long-term Personal Memory (save / explicit recall — placed above domain keywords so notes aren't hijacked)
   const rememberMatch = text.match(/^(?:remember(?:\s+that)?|save\s+note|note\s+that)\s+(.+)/i);
   if (rememberMatch) {
     return {
@@ -526,7 +526,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
   // 7. Weekend / Errand planner
   if (/\b(plan\s+(?:saturday|sunday|weekend)|itinerary|budget)\b/i.test(lower)) {
     const cityMatch = text.match(/\bin\s+([A-Z][a-zA-Z\s]{1,24}?)(?:,|\s+for|\s+budget|$)/);
-    const budgetMatch = text.match(/budget\s+(\d+)\s*(euros?|eur|usd|gbp|\$|â‚¬|Â£)?/i);
+    const budgetMatch = text.match(/budget\s+(\d+)\s*(euros?|eur|usd|gbp|\$|€|£)?/i);
     const peopleMatch = text.match(/for\s+(\d+|two|three|four)\b/i);
     const peopleMap: Record<string, number> = { two: 2, three: 3, four: 4 };
     const people = peopleMatch
@@ -580,7 +580,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 9. Implicit Long-term Personal Memory recall ("What's my ...?" â€” after domain intents so "What's my site traffic?" stays analytics)
+  // 9. Implicit Long-term Personal Memory recall ("What's my ...?" — after domain intents so "What's my site traffic?" stays analytics)
   if (/\bwhat(?:'s|\s+is|\s+was)?\s+my\b/i.test(lower)) {
     return {
       intent: "recall_memory",
@@ -589,7 +589,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date()): Par
     };
   }
 
-  // 12. Factual info lookup (Wikipedia â€” placed after domain intents so it never hijacks them)
+  // 12. Factual info lookup (Wikipedia — placed after domain intents so it never hijacks them)
   if (/^(?:what\s+is|who\s+is|look\s+up|wiki)\s+(.+)/i.test(text)) {
     const topic = text.replace(/^(?:what\s+is|who\s+is|look\s+up|wiki)\s+/i, "").replace(/\?+$/, "").trim();
     return {

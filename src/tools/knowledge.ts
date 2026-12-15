@@ -56,7 +56,7 @@ export async function lookupGroceryProduct(query: string, signal?: AbortSignal):
       ? `Nutri-Score ${p.nutriscore_grade.toUpperCase()}`
       : "Nutri-Score N/A";
     const allergens = p.allergens ? `Allergens: ${sanitiseExternalData(p.allergens).clean.slice(0, 80)}` : "No allergens listed";
-    return `${name} â€” ${validGrade}. ${allergens}.`;
+    return `${name} — ${validGrade}. ${allergens}.`;
   } catch (err) {
     if (signal?.aborted) throw err;
     return `Grocery lookup timed out for "${clean}".`;

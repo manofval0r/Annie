@@ -547,8 +547,9 @@ function computeEventHash(e: {
 
 async function d1AppendAudit(
   db: D1Database,
-  input: { runId: string; actor: string; type: string; summary: string; payload?: unknown }
-) {
+  input: { runId: string; actor: string; type: string; summary: string; payload?: unknown },
+  triesLeft = 4
+): Promise<void> {
   const last = await db
     .prepare("SELECT seq, hash FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1")
     .bind(input.runId)
@@ -569,13 +570,18 @@ async function d1AppendAudit(
     prevHash,
   });
 
-  await db
+  const res = await db
     .prepare(
-      `INSERT INTO events (run_id, seq, ts, actor, type, summary, payload_hash, prev_hash, hash)
+      `INSERT OR IGNORE INTO events (run_id, seq, ts, actor, type, summary, payload_hash, prev_hash, hash)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(input.runId, seq, ts, input.actor, input.type, input.summary, payloadHash, prevHash, hash)
     .run();
+  // Something else, usually Stop, wrote this position first. Chain onto that entry instead.
+  if (res.meta?.changes === 0) {
+    if (triesLeft === 0) throw new Error(`Audit log for ${input.runId} is too busy`);
+    return d1AppendAudit(db, input, triesLeft - 1);
+  }
 }
 
 async function d1VerifyChain(db: D1Database, runId: string) {
@@ -733,6 +739,12 @@ function buildIcs(events: Array<{ id: string; title: string; eventAt: string; lo
   return lines.join("\r\n") + "\r\n";
 }
 
+/** Spends a single-use approval. Only one of two simultaneous taps gets true. */
+async function claimApproval(db: D1Database, id: string): Promise<boolean> {
+  const res = await db.prepare("UPDATE approvals SET used = 1 WHERE id = ? AND used = 0").bind(id).run();
+  return res.meta?.changes === 1;
+}
+
 async function notifyUserHub(
   hub: DurableObjectNamespaceLike | undefined,
   userId: string,
@@ -783,6 +795,8 @@ async function runD1Pipeline(
     userHub?: DurableObjectNamespaceLike;
     origin?: string;
     onDelta?: (chunk: string) => void;
+    onRun?: (runId: string) => void;
+    onStep?: (intent: string) => void;
     forcedIntent?: { intent: IntentName; confidence: number; params: Record<string, unknown> };
     extraSuspicions?: string[];
   } = {}
@@ -791,15 +805,14 @@ async function runD1Pipeline(
   const userId = userIdOverride || (await resolveUserId(db, msg.channel, msg.senderId));
   const runId = `r-${randomBytes(4).toString("hex")}`;
 
-  const seen = await db.prepare("SELECT message_id FROM seen_messages WHERE message_id = ?").bind(msg.messageId).first();
-  if (seen) {
+  // The caller picks the messageId, so it only counts within their own account.
+  const claimed = await db
+    .prepare("INSERT OR IGNORE INTO seen_messages (message_id, channel, seen_at) VALUES (?, ?, ?)")
+    .bind(`${userId}:${msg.messageId}`, msg.channel, now.toISOString())
+    .run();
+  if (claimed.meta?.changes === 0) {
     return { runId, status: "completed", intent: "deduped", reply: "Duplicate message ignored (idempotent)." };
   }
-  await db
-    .prepare("INSERT INTO seen_messages (message_id, channel, seen_at) VALUES (?, ?, ?)")
-    .bind(msg.messageId, msg.channel, now.toISOString())
-    .run();
-
   const rawSanitised = sanitiseExternalData(msg.text);
   const sanitised = {
     clean: rawSanitised.clean,
@@ -814,6 +827,7 @@ async function runD1Pipeline(
     )
     .bind(runId, userId, msg.channel, msg.senderId, now.toISOString())
     .run();
+  extra.onRun?.(runId);
 
   await d1AppendAudit(db, {
     runId,
@@ -1148,6 +1162,11 @@ async function runD1Pipeline(
   await notifyUserHub(userHub, userId, {
     ...buildAgUiEvent("TOOL_CALL_START", runId, { intent: parsed.intent, toolName: parsed.intent }),
   }).catch(() => {});
+  extra.onStep?.(parsed.intent);
+  // Last point before anything is done on the person's behalf.
+  if (await db.prepare("SELECT run_id FROM kill_flags WHERE run_id = ?").bind(runId).first()) {
+    return finish(parsed.intent, "killed_by_user", "Stopped. Nothing was done.", { followUps: [] });
+  }
   await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
   await d1AppendAudit(db, {
     runId,
@@ -1155,7 +1174,7 @@ async function runD1Pipeline(
     type: "parse",
     summary: `Parsed intent '${parsed.intent}' (confidence ${parsed.confidence}${
       parsed.meta
-        ? ` Â· ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
+        ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
         : ""
     })`,
     payload: parsed,
@@ -1789,10 +1808,9 @@ async function runD1Pipeline(
       .prepare("SELECT id, run_id, user_id, action, used FROM approvals WHERE id = ? AND user_id = ?")
       .bind(approvalId, userId)
       .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
-    if (!apr || apr.used) {
+    if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
     }
-    await db.prepare("UPDATE approvals SET used = 1 WHERE id = ?").bind(apr.id).run();
 
     // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code
     const booking = await db
@@ -1906,10 +1924,9 @@ async function runD1Pipeline(
       .prepare("SELECT id, run_id, user_id, action, used FROM approvals WHERE id = ? AND user_id = ?")
       .bind(approvalId, userId)
       .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
-    if (!apr || apr.used) {
+    if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is already closed or invalid.`);
     }
-    await db.prepare("UPDATE approvals SET used = 1 WHERE id = ?").bind(apr.id).run();
     await db
       .prepare("UPDATE a2a_bookings SET status = 'declined' WHERE approval_id = ? AND user_id = ?")
       .bind(apr.id, userId)
@@ -4242,11 +4259,11 @@ function parseAutomationRow(r: AutomationRow): AutomationSpec {
 
 async function resolveTelegramChatId(db: D1Database, userId: string): Promise<string | null> {
   const row = await db
-    .prepare("SELECT channel_sender_id FROM user_identities WHERE user_id = ? AND channel = 'telegram' LIMIT 1")
+    .prepare("SELECT sender_id FROM channel_identities WHERE user_id = ? AND channel = 'telegram' ORDER BY verified_at DESC LIMIT 1")
     .bind(userId)
-    .first<{ channel_sender_id: string }>()
+    .first<{ sender_id: string }>()
     .catch(() => null);
-  return row?.channel_sender_id ?? null;
+  return row?.sender_id ?? null;
 }
 
 async function deliverAutomationNotification(
@@ -4814,6 +4831,8 @@ app.post("/message", async (c) => {
             vectorizeBinding: c.env.VECTORIZE,
             userHub: c.env.USER_HUB,
             origin,
+            onRun: (runId) => emit("run", { runId }),
+            onStep: (intent) => emit("step", { intent }),
             onDelta: (chunk) => emit("delta", { text: chunk }),
           });
           emit("done", result);
@@ -5130,6 +5149,30 @@ app.get("/api/reminders", async (c) => {
   return c.json({ userId, reminders, calendarFeedPath: tok ? `/calendar/${tok.token}.ics` : null });
 });
 
+interface PendingApprovalRow {
+  id: string;
+  action: string;
+  createdAt: string;
+  venue: string | null;
+  slot: string | null;
+  seats: string | null;
+  draft: string | null;
+}
+
+function describeApproval(a: PendingApprovalRow): string {
+  if (a.venue) return `Book ${a.venue}, ${a.slot} (${a.seats})`;
+  if (a.draft) {
+    try {
+      const { to, subject } = JSON.parse(a.draft) as { to: string; subject: string };
+      return `Send email to ${to}: ${subject}`;
+    } catch {
+      // fall through to the plain action name
+    }
+  }
+  const words = a.action.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 app.get("/api/autopilot", async (c) => {
   const db = c.env.DB;
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
@@ -5176,11 +5219,14 @@ app.get("/api/autopilot", async (c) => {
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        "SELECT id, summary, action_type as actionType, status, created_at as createdAt FROM approvals WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 15"
+        `SELECT a.id, a.action, a.created_at as createdAt, b.venue_name as venue, b.slot_label as slot, b.seats_or_party as seats,
+                (SELECT content FROM memories WHERE user_id = a.user_id AND category = 'pending_email:' || a.id ORDER BY id DESC LIMIT 1) as draft
+         FROM approvals a LEFT JOIN a2a_bookings b ON b.approval_id = a.id AND b.user_id = a.user_id
+         WHERE a.user_id = ? AND a.used = 0 ORDER BY a.created_at DESC LIMIT 15`
       )
       .bind(userId)
-      .all()
-      .catch(() => ({ results: [] })),
+      .all<PendingApprovalRow>()
+      .catch(() => ({ results: [] as PendingApprovalRow[] })),
     db
       .prepare(
         `SELECT id, role, counterparty_name as counterpartyName, title, slot_start as slotStart, slot_end as slotEnd,
@@ -5199,7 +5245,13 @@ app.get("/api/autopilot", async (c) => {
     reminders: rems.results,
     watchers: watchers.results,
     subscriptions: subs.results,
-    pendingApprovals: approvals.results,
+    pendingApprovals: approvals.results.map((a) => ({
+      id: a.id,
+      summary: describeApproval(a),
+      actionType: a.action,
+      status: "pending",
+      createdAt: a.createdAt,
+    })),
     peerProposals: peerProps.results,
   });
 });
@@ -5268,10 +5320,10 @@ async function syncPeerEventToCalendars(
   const notifyIso = new Date(Math.max(Date.now() + 60_000, Date.parse(slotStart) - 30 * 60_000)).toISOString();
   await db
     .prepare(
-      `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled', ?)`
+      `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, 'scheduled')`
     )
-    .bind(remId, userId, `peer-${proposalId}`, title, venue || "Shared Plan", slotStart, notifyIso, userId, new Date().toISOString())
+    .bind(remId, userId, `peer-${proposalId}`, title, venue || "Shared Plan", slotStart, notifyIso, userId)
     .run()
     .catch(() => {});
 
@@ -6891,7 +6943,7 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
         changedCount++;
         const alertText = `**Background Watcher Alert (${task.id}):** [${res.title}](${task.url}) just changed!\n\n${res.summary.slice(0, 260)}...`;
         await env.DB.prepare(
-          "INSERT INTO chat_messages (id, user_id, run_id, channel, role, text, meta_json, created_at) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)"
+          "INSERT INTO chat_messages (id, user_id, run_id, channel, role, text, used_tools_json, created_at) VALUES (?, ?, ?, ?, 'proactive', ?, ?, ?)"
         )
           .bind(
             `msg-${randomBytes(4).toString("hex")}`,
@@ -6899,7 +6951,7 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
             `wt-${task.id}`,
             task.channel,
             alertText,
-            JSON.stringify({ intent: "watch_url", usedTools: ["Background Watcher", "Cloudflare Cron"] }),
+            JSON.stringify(["Background Watcher"]),
             now
           )
           .run()
