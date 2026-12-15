@@ -87,6 +87,7 @@ class Annie private constructor(private val context: Context) {
     fun startAsGuest() = run {
         work { session.startGuest() }
         account = session.account()
+        registerPush()
     }
 
     fun startSignIn() {
@@ -99,6 +100,8 @@ class Annie private constructor(private val context: Context) {
             try {
                 work { session.finishSignIn(link) }
                 forgetScreens()
+                account = session.account()
+                registerPush()
             } catch (e: AnnieException) {
                 when {
                     e is AnnieException.Offline -> retryLink = link
@@ -114,7 +117,33 @@ class Annie private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Tells the server where to send this person's notifications. Skipped when it already knows,
+     * so it can be called freely. Quietly does nothing if Firebase isn't set up in this build.
+     */
+    fun registerPush() {
+        val who = when (val a = account) {
+            is Account.SignedIn -> a.user.id
+            is Account.Guest -> "guest"
+            else -> return
+        }
+        Push.token { token ->
+            Push.saveToken(context, token)
+            if (Push.registeredFor(context) == "$who|$token") return@token
+            scope.launch {
+                try {
+                    work { session.registerPush(token) }
+                    Push.setRegisteredFor(context, "$who|$token")
+                } catch (_: AnnieException) {
+                    // Offline or a server hiccup: the next catch-up tries again.
+                }
+            }
+        }
+    }
+
     fun signOut() = run {
+        Push.savedToken(context)?.let { token -> work { session.unregisterPush(token) } }
+        Push.setRegisteredFor(context, null)
         work { session.signOut() }
         forgetScreens()
         showAccount()
@@ -140,6 +169,7 @@ class Annie private constructor(private val context: Context) {
         scope.launch {
             try {
                 work { session.refreshAccount() }
+                registerPush()
                 if (messages.any { it.waiting }) deliver()
                 work { session.refreshMessages() }
             } catch (_: AnnieException.Offline) {

@@ -284,3 +284,18 @@ fn signing_in_or_out_never_shows_one_person_anothers_messages() {
     assert!(p.session.messages().is_empty());
     assert_eq!(p.cache.load(), None);
 }
+
+#[test]
+fn registers_the_phone_for_push_as_whoever_is_signed_in() {
+    let p = signed_in(vec![Ok((200, "{}")), Ok((503, "{}"))]);
+    p.session.register_push("fcm-token".into()).unwrap();
+    assert_eq!(seen(&p), vec![r#"POST /api/app/push-token at1 {"token":"fcm-token"}"#]);
+    assert!(matches!(p.session.register_push("fcm-token".into()), Err(AnnieError::Server { status: 503 })));
+}
+
+#[test]
+fn stops_push_for_the_person_before_they_sign_out() {
+    let p = signed_in(vec![Ok((200, "{}"))]);
+    p.session.unregister_push("fcm-token".into());
+    assert_eq!(seen(&p), vec![r#"DELETE /api/app/push-token at1 {"token":"fcm-token"}"#]);
+}

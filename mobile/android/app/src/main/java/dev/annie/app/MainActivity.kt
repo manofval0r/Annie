@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import uniffi.annie_core.Account
 
 class MainActivity : ComponentActivity() {
     private val annie by lazy { Annie.get(this) }
@@ -18,6 +21,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             AnnieTheme {
                 AnnieApp(annie)
+                // Ask for notifications once, after the person has chosen how to start.
+                val askForNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                LaunchedEffect(annie.account) {
+                    if (annie.account !is Account.Nobody && Push.shouldAsk(this@MainActivity)) {
+                        Push.markAsked(this@MainActivity)
+                        askForNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 LaunchedEffect(annie.toOpen) {
                     annie.toOpen?.let {
                         annie.toOpen = null

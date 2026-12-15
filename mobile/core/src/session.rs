@@ -206,6 +206,21 @@ impl Session {
         Ok(self.account())
     }
 
+    /// Tells the server which phone to send this person's notifications to. Safe to repeat.
+    /// Call off the main thread, once someone is using the app (guest or signed in).
+    pub fn register_push(&self, token: String) -> Result<(), AnnieError> {
+        let body = serde_json::json!({ "token": token }).to_string();
+        let res = self.request("POST", "/api/app/push-token", Some(&body))?;
+        if res.status / 100 == 2 { Ok(()) } else { Err(AnnieError::Server { status: res.status }) }
+    }
+
+    /// Stops this phone getting the current person's notifications. Call before signing out, while the
+    /// server still knows who is asking. Failing is fine: the next person to register takes the phone over.
+    pub fn unregister_push(&self, token: String) {
+        let body = serde_json::json!({ "token": token }).to_string();
+        let _ = self.request("DELETE", "/api/app/push-token", Some(&body));
+    }
+
     /// Signs out here at once, then tells the server. Call off the main thread.
     pub fn sign_out(&self) {
         let token = {

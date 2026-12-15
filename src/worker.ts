@@ -140,6 +140,7 @@ import {
   type StoredSubscription,
 } from "./tools/subscriptions.js";
 import { isValidPushEndpoint, sendWebPushToSubscriptions } from "./tools/web-push.js";
+import { parseServiceAccount, sendFcm } from "./tools/fcm.js";
 import { searchWebOpen } from "./tools/web-search.js";
 import { analyzeRenewalNotice } from "./workflows/renewal-triage.js";
 
@@ -199,6 +200,7 @@ interface WorkerEnv {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  FIREBASE_SERVICE_ACCOUNT?: string;
   SEARXNG_URL?: string;
   BROWSER_CDP_URL?: string;
 }
@@ -232,6 +234,7 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "VAPID_PUBLIC_KEY",
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
+  "FIREBASE_SERVICE_ACCOUNT",
   "SEARXNG_URL",
   "AI_GATEWAY_URL",
   "BROWSER_CDP_URL",
@@ -4005,6 +4008,38 @@ async function dispatchUserWebPush(
   userId: string,
   payload: { title: string; body: string; url?: string; tag?: string; actions?: Array<{ action: string; title: string }> }
 ): Promise<number> {
+  // Browsers first, then phones with the app. Either side may be unconfigured.
+  const [web, phones] = await Promise.all([
+    dispatchBrowserPush(db, userId, payload).catch(() => 0),
+    dispatchPhonePush(db, userId, payload).catch(() => 0),
+  ]);
+  return web + phones;
+}
+
+async function dispatchPhonePush(
+  db: D1Database,
+  userId: string,
+  payload: { title: string; body: string; url?: string; tag?: string; actions?: Array<{ action: string; title: string }> }
+): Promise<number> {
+  const account = parseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT);
+  if (!account) return 0;
+  const { results: devices } = await db
+    .prepare("SELECT id, token FROM device_tokens WHERE user_id = ? LIMIT 10")
+    .bind(userId)
+    .all<{ id: string; token: string }>()
+    .catch(() => ({ results: [] }));
+  const { sent, expiredIds } = await sendFcm(account, devices, payload);
+  for (const id of expiredIds) {
+    await db.prepare("DELETE FROM device_tokens WHERE id = ?").bind(id).run().catch(() => {});
+  }
+  return sent;
+}
+
+async function dispatchBrowserPush(
+  db: D1Database,
+  userId: string,
+  payload: { title: string; body: string; url?: string; tag?: string; actions?: Array<{ action: string; title: string }> }
+): Promise<number> {
   const publicKey = (process.env.VAPID_PUBLIC_KEY || "").trim();
   const privateKey = (process.env.VAPID_PRIVATE_KEY || "").trim();
   const subject = (process.env.VAPID_SUBJECT || "mailto:annie@anny-bre.pages.dev").trim();
@@ -5139,6 +5174,29 @@ app.delete("/api/push/subscribe", async (c) => {
   } else {
     await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(userId).run();
   }
+  return c.json({ ok: true });
+});
+
+app.post("/api/app/push-token", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { token?: string } | null;
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (token.length < 20 || token.length > 400) return c.json({ error: "Invalid push token" }, 400);
+  const userId = await resolveHttpUserId(c, "web-sandbox");
+  // A token belongs to one install, so a new owner (sign-in after guest, or another account) takes it over.
+  await c.env.DB
+    .prepare(
+      `INSERT INTO device_tokens (id, user_id, token, platform, created_at) VALUES (?, ?, ?, 'android', ?)
+       ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id`
+    )
+    .bind(`dt-${randomBytes(5).toString("hex")}`, userId, token, new Date().toISOString())
+    .run();
+  return c.json({ ok: true });
+});
+
+app.delete("/api/app/push-token", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { token?: string } | null;
+  const userId = await resolveHttpUserId(c, "web-sandbox");
+  if (body?.token) await c.env.DB.prepare("DELETE FROM device_tokens WHERE user_id = ? AND token = ?").bind(userId, body.token).run();
   return c.json({ ok: true });
 });
 
