@@ -159,7 +159,7 @@ fn row(title: impl Into<String>, detail: impl Into<String>) -> Row {
 }
 
 /// Links come from web pages and emails, so only ordinary web addresses may open.
-fn web_link(url: &str) -> Option<String> {
+pub(crate) fn web_link(url: &str) -> Option<String> {
     let url = url.trim();
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
     (!rest.is_empty() && !url.contains(char::is_whitespace)).then(|| url.to_string())
@@ -352,7 +352,8 @@ fn yes_or_no(id: &str, yes: &str) -> Vec<Button> {
 }
 
 /// The server acts on these at once, so they must never wait in a queue and go out later.
-pub(crate) fn is_decision(text: &str) -> bool {
+#[uniffi::export]
+pub fn is_decision(text: &str) -> bool {
     let mut parts = text.split_whitespace();
     let answer = parts.next().unwrap_or_default().to_ascii_uppercase();
     matches!(answer.as_str(), "YES" | "NO") && parts.next().is_some_and(|id| id.to_ascii_lowercase().starts_with("apr-"))

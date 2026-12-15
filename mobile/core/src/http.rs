@@ -36,6 +36,14 @@ pub(crate) trait Http: Send + Sync {
     fn stream(&self, req: &Request, on_line: &mut dyn FnMut(&str)) -> Result<Response, AnnieError>;
 }
 
+/// Chooses the encryption library for https. Doing it twice is harmless.
+pub(crate) fn use_tls() {
+    // Deprecated only for lacking post-quantum key exchange. The alternative, aws-lc, needs CMake to build.
+    #[cfg(target_os = "android")]
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub(crate) struct UreqHttp {
     quick: ureq::Agent,
     /// Annie can spend minutes on a reply.
@@ -44,10 +52,7 @@ pub(crate) struct UreqHttp {
 
 impl UreqHttp {
     pub fn new() -> Self {
-        // Deprecated only for lacking post-quantum key exchange. The alternative, aws-lc, needs CMake to build.
-        #[cfg(target_os = "android")]
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        use_tls();
         let agent = |seconds| {
             ureq::Agent::config_builder()
                 .http_status_as_error(false)

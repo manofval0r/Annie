@@ -3,42 +3,51 @@ package dev.annie.app
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
+import android.util.AtomicFile
+import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import uniffi.annie_core.SecureStore
 
-/** Keeps the sign-in encrypted. The key lives in Android's Keystore and can't leave the phone. */
-class KeystoreStore(context: Context) : SecureStore {
-    private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+/**
+ * Keeps text encrypted in the app's private files.
+ *
+ * The key is random and stored locked by another key that lives in Android's Keystore and can't
+ * leave the phone. The Keystore is too slow to encrypt a whole conversation itself.
+ */
+class KeystoreStore(context: Context, name: String) : SecureStore {
+    private val file = AtomicFile(File(context.filesDir, "$name.bin"))
+    private val lockedKey = AtomicFile(File(context.filesDir, "key.bin"))
 
-    override fun load(): String? {
-        val saved = prefs.getString(ENTRY, null) ?: return null
-        // Android can drop a key, for example after a restore. Then the person signs in again.
-        return runCatching {
-            val bytes = Base64.decode(saved, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(AES_GCM)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
-            String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE), Charsets.UTF_8)
-        }.getOrNull()
-    }
+    @Synchronized
+    override fun load(): String? =
+        // Android can drop a Keystore key, for example after a restore. Then the person starts again.
+        runCatching { String(decrypt(key(), file.readFully()), Charsets.UTF_8) }.getOrNull()
 
-    // commit, not apply: the server has already replaced the old token, so losing this one signs the person out.
+    @Synchronized
     override fun save(value: String?) {
-        if (value == null) {
-            prefs.edit().remove(ENTRY).commit()
-            return
-        }
-        val cipher = Cipher.getInstance(AES_GCM)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val bytes = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(ENTRY, Base64.encodeToString(bytes, Base64.NO_WRAP)).commit()
+        if (value == null) file.delete() else file.put(encrypt(key(), value.toByteArray(Charsets.UTF_8)))
     }
 
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(KeystoreStore::class.java) {
+        cachedKey ?: (unlockKey() ?: newKey()).also { cachedKey = it }
+    }
+
+    private fun unlockKey(): SecretKey? =
+        runCatching { SecretKeySpec(decrypt(keystoreKey(), lockedKey.readFully()), "AES") }.getOrNull()
+
+    private fun newKey(): SecretKey {
+        val bytes = ByteArray(32).also(SecureRandom()::nextBytes)
+        lockedKey.put(encrypt(keystoreKey(), bytes))
+        return SecretKeySpec(bytes, "AES")
+    }
+
+    private fun keystoreKey(): SecretKey {
         val keystore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keystore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -51,9 +60,32 @@ class KeystoreStore(context: Context) : SecureStore {
 
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "annie-session"
-        const val ENTRY = "session"
+        const val ALIAS = "annie-storage"
         const val AES_GCM = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
+
+        private var cachedKey: SecretKey? = null
+
+        fun encrypt(key: SecretKey, plain: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance(AES_GCM).apply { init(Cipher.ENCRYPT_MODE, key) }
+            return cipher.iv + cipher.doFinal(plain)
+        }
+
+        fun decrypt(key: SecretKey, saved: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance(AES_GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, saved, 0, IV_SIZE)) }
+            return cipher.doFinal(saved, IV_SIZE, saved.size - IV_SIZE)
+        }
+
+        /** Replaces the file whole, so a crash or full disk leaves the old one readable. */
+        fun AtomicFile.put(bytes: ByteArray) {
+            val out = startWrite()
+            try {
+                out.write(bytes)
+                finishWrite(out)
+            } catch (e: Exception) {
+                failWrite(out)
+                throw e
+            }
+        }
     }
 }

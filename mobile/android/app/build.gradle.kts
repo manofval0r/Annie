@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,9 +19,24 @@ android {
         applicationId = "dev.annie.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // Every commit counts as newer than the one before, so an update is always recognised.
+        versionCode = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
+        versionName = "0.2.0"
+        // Where the app looks for a newer version of itself.
+        val updateUrl = providers.gradleProperty("updateUrl").getOrElse("https://github.com/manofval0r/Annie/releases/latest/download/latest.json")
+        buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
         ndk { abiFilters += abis }
+    }
+
+    // The release key never goes near git. Without it, release builds use this machine's debug key.
+    val signing = Properties().apply {
+        File(providers.gradleProperty("annieSigning").orNull ?: "none").takeIf { it.isFile }?.inputStream()?.use(::load)
+    }
+    if (!signing.isEmpty) signingConfigs.create("release") {
+        storeFile = File(signing.getProperty("storeFile"))
+        storePassword = signing.getProperty("storePassword")
+        keyAlias = signing.getProperty("keyAlias")
+        keyPassword = signing.getProperty("storePassword")
     }
 
     buildFeatures { compose = true; buildConfig = true }
@@ -28,7 +45,7 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug") // debug key until builds go to testers
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

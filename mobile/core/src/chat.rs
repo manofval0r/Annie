@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::markdown::{Block, format_text};
 use crate::session::{AnnieError, Session, lock, parse};
 use crate::ui::{self, Card, FieldKind, Form, Outcome, Read, Section};
 
@@ -16,6 +17,8 @@ pub struct Message {
     pub id: String,
     pub mine: bool,
     pub text: String,
+    /// `text` ready to draw. Empty for the person's own messages, which are shown as typed.
+    pub blocks: Vec<Block>,
     pub at: String,
     pub card: Option<Card>,
     /// Things to say next.
@@ -86,6 +89,7 @@ impl Stored {
             id: self.id.clone(),
             mine: self.mine,
             text: self.text.clone(),
+            blocks: if self.mine { vec![] } else { format_text(&self.text) },
             at: self.at.clone(),
             card: ui::card(&self.card),
             chips: self.chips.clone(),
@@ -103,6 +107,7 @@ impl Session {
             id: q.id.clone(),
             mine: true,
             text: q.text.clone(),
+            blocks: vec![],
             at: q.at.clone(),
             card: None,
             chips: vec![],
