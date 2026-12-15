@@ -77,7 +77,7 @@ val uniffiBindgen by tasks.registering(Exec::class) {
     useRustHostTools()
     commandLine(
         cargo, "run", "--features", "cli", "--bin", "uniffi-bindgen", "--",
-        "generate", "--language", "kotlin", "--no-format",
+        "generate", "--language", "kotlin", "--no-format", "--metadata-no-deps",
         "--out-dir", kotlinOut.get().asFile.absolutePath,
         jniOut.get().asFile.resolve("arm64-v8a/libannie_core.so").absolutePath,
     )

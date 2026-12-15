@@ -18,7 +18,9 @@ pub(crate) struct UreqHttp(ureq::Agent);
 
 impl UreqHttp {
     pub fn new() -> Self {
+        // Deprecated only for lacking post-quantum key exchange. The alternative, aws-lc, needs CMake to build.
         #[cfg(target_os = "android")]
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
