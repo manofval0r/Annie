@@ -1,0 +1,26 @@
+[package]
+name = "annie-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "annie_core"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "=0.33.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Symbols stay: the Kotlin bindings are generated from the built library.
+strip = false

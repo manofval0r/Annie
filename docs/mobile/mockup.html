@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Annie for Android: mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap">
+<style>
+/* Tokens taken from the live web app (web/src/index.css, App.tsx). */
+:root{
+  --page:#060708;--bg:#0D0E11;--sunk:#121419;--surface:#14161B;--card:#1A1C20;
+  --line:rgba(168,176,184,.16);--line2:rgba(168,176,184,.28);
+  --text:#F4F6F8;--text2:#D6DCE2;--muted:#A8B0B8;
+  --invert:#F4F6F8;--on-invert:#0D0E11;
+  --ok:#6EE7B7;--ok-bg:rgba(16,185,129,.14);--ok-line:rgba(52,211,153,.35);
+  --wait:#FDD663;--wait-bg:rgba(253,214,99,.1);
+  --bar:rgba(13,14,17,.82);--ease:cubic-bezier(.05,.7,.1,1)}
+:root[data-theme=light]{
+  --page:#E4E6E9;--bg:#FAFAFB;--sunk:#F0F1F3;--surface:#F3F4F6;--card:#FFFFFF;
+  --line:rgba(30,36,44,.12);--line2:rgba(30,36,44,.22);
+  --text:#121418;--text2:#2A3038;--muted:#59616B;
+  --invert:#121418;--on-invert:#FAFAFB;
+  --ok:#047857;--ok-bg:rgba(16,185,129,.12);--ok-line:rgba(4,120,87,.3);
+  --wait:#8A6100;--wait-bg:rgba(180,130,0,.1);--bar:rgba(250,250,251,.85)}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html{background:var(--page)}
+html{font-size:14.5px}
+body{color:var(--text);font:0.9375rem/1.5 Nunito,system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
+  min-height:100vh;padding:28px 16px 40px;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible{outline:2px solid rgba(244,246,248,.72);outline-offset:2px}
+:root[data-theme=light] button:focus-visible{outline-color:var(--text)}
+svg.i{width:1.125rem;height:1.125rem;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Page chrome around the phones */
+.top{max-width:860px;margin:0 auto 22px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.top h1{font-size:1.25rem;font-weight:900;letter-spacing:-.4px;margin-right:auto;display:flex;align-items:center;gap:10px}
+.ctl{min-height:2.5rem;padding:0 16px;border-radius:999px;border:1px solid var(--line2);font-size:0.8125rem;font-weight:800;color:var(--text2)}
+.ctl[aria-pressed=true]{background:var(--invert);color:var(--on-invert);border-color:var(--invert)}
+.stage{display:flex;flex-wrap:wrap;gap:36px;justify-content:center;align-items:flex-start}
+figure{width:390px;max-width:100%}
+figcaption{color:var(--muted);font-size:0.8125rem;text-align:center;padding:12px 8px 0}
+
+/* Phone */
+.phone{background:var(--bg);border:1px solid var(--line2);border-radius:44px;
+  overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.sbar{display:flex;justify-content:space-between;align-items:center;padding:12px 26px 2px;font-size:0.7812rem;font-weight:800}
+.sbar span:last-child{display:flex;gap:6px;align-items:center;color:var(--text2)}
+header.app{display:flex;align-items:center;gap:8px;padding:6px 14px 10px}
+header.app b{font-size:1.0625rem;font-weight:900;letter-spacing:-.3px}
+.sync{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:2rem;padding:0 12px;border-radius:999px;
+  border:1px solid var(--line);font-size:0.75rem;font-weight:800;color:var(--muted)}
+.sync i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.sync.off{color:var(--wait);border-color:rgba(253,214,99,.3)}
+.sync.off i{background:var(--wait)}
+.offline{margin:0 16px 6px;padding:10px 14px;border-radius:14px;background:var(--wait-bg);color:var(--wait);font-size:0.8125rem;font-weight:700;display:flex;gap:8px;align-items:center}
+
+.scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:4px 14px 18px}
+.scroll::-webkit-scrollbar{display:none}
+.view{display:none}.view.on{display:block;animation:in .28s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+
+/* Chat */
+.divider{display:flex;align-items:center;gap:10px;margin:6px 0 14px;font-size:0.6875rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.divider::before,.divider::after{content:"";height:1px;flex:1;background:var(--line)}
+.me{margin:0 0 16px auto;max-width:82%;width:fit-content;background:var(--invert);color:var(--on-invert);
+  padding:8px 14px;border-radius:18px 18px 6px 18px;font-size:0.9062rem;font-weight:700;line-height:1.45}
+.meta{display:block;text-align:right;margin:-11px 2px 16px;font-size:0.6875rem;font-weight:800;color:var(--muted)}
+.meta.wait{color:var(--wait)}
+.annie{margin:0 0 16px;font-size:0.9375rem;line-height:1.6;color:var(--text)}
+.annie p+p{margin-top:8px}
+.annie strong{font-weight:800}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:5px;min-height:2.25rem;padding:0 13px;border-radius:999px;border:1px solid var(--line2);
+  background:var(--surface);font-size:0.7812rem;font-weight:700;color:var(--text2);transition:border-color .18s var(--ease)}
+.chip svg{width:0.8125rem;height:0.8125rem;color:var(--muted)}
+.chip:active{transform:scale(.97)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:8px}
+.eyebrow{font-size:0.6562rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.row{display:flex;align-items:center;gap:12px}
+.row+.row{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.time{width:2.875rem;flex:none;font-size:0.8125rem;font-weight:900}
+.sub{font-size:0.7812rem;color:var(--muted);font-weight:600}
+.ttl{font-size:0.875rem;font-weight:800;line-height:1.35}
+.grow{flex:1;min-width:0}
+.tag{font-size:0.6875rem;font-weight:900;padding:3px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--text2);white-space:nowrap}
+.tag.now{background:var(--invert);color:var(--on-invert);border-color:var(--invert)}
+.skel{border:1px solid var(--line);background:var(--surface);border-radius:18px;padding:14px 16px;margin-bottom:18px}
+.skel .l{height:0.625rem;border-radius:6px;background:var(--line2);margin-top:10px;animation:pulse 1.2s ease-in-out infinite alternate}
+@keyframes pulse{to{opacity:.4}}
+.done{display:inline-flex;align-items:center;gap:6px;min-height:2rem;padding:0 12px;border-radius:10px;font-size:0.75rem;font-weight:900;
+  background:var(--ok-bg);border:1px solid var(--ok-line);color:var(--ok);margin-top:10px}
+.done.no{background:var(--surface);border-color:var(--line);color:var(--muted)}
+
+/* Dock: step line, approval, composer */
+.dock{background:var(--bar);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--line);padding:10px 12px 10px}
+.step{display:flex;align-items:center;gap:10px;padding:2px 4px 10px}
+.step .txt{flex:1;min-width:0;font-size:0.8125rem;font-weight:800;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .n{font-size:0.6875rem;font-weight:800;color:var(--muted)}
+.stop{display:inline-flex;align-items:center;gap:6px;min-height:2.25rem;padding:0 14px;border-radius:999px;border:1px solid var(--line2);font-size:0.7812rem;font-weight:900;color:var(--text2)}
+.stop svg{width:0.75rem;height:0.75rem;fill:currentColor;stroke:none}
+.approve{background:var(--card);border:1px solid var(--line2);border-radius:16px;padding:10px 12px;margin-bottom:8px;animation:in .3s var(--ease)}
+.approve .q{display:flex;gap:10px;align-items:flex-start}
+.approve .q svg{margin-top:2px;color:var(--muted)}
+.quote{margin-top:8px;padding:8px 12px;border-radius:12px;background:var(--sunk);font-size:0.8438rem;color:var(--text2);line-height:1.5}
+.btns{display:flex;gap:8px;margin-top:10px}
+.btn{flex:1;min-height:2.625rem;border-radius:14px;font-size:0.8438rem;font-weight:900;border:1px solid var(--line2);color:var(--text2)}
+.btn.pri{background:var(--invert);color:var(--on-invert);border-color:var(--invert)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:not(:disabled):active{transform:scale(.98)}
+.why{margin-top:8px;font-size:0.75rem;font-weight:700;color:var(--wait)}
+.composer{display:flex;align-items:center;gap:8px}
+.round{width:2.75rem;height:2.75rem;border-radius:50%;display:grid;place-items:center;flex:none;border:1px solid var(--line2);color:var(--text2);background:var(--surface)}
+.field{flex:1;min-width:0;display:flex;align-items:center;height:3rem;border-radius:999px;border:1px solid var(--line2);background:var(--surface);padding:0 4px 0 16px}
+.field input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:0.9375rem;font-weight:600}
+.field input::placeholder{color:var(--muted);font-weight:600}
+.field .ic{width:2.125rem;height:2.5rem;display:grid;place-items:center;color:var(--muted)}
+.send{width:2.5rem;height:2.5rem;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--muted);transition:background .18s var(--ease)}
+.send.ready{background:var(--invert);color:var(--on-invert)}
+
+/* Slash sheet */
+.sheet{position:absolute;left:8px;right:8px;bottom:calc(100% - 4px);background:var(--card);border:1px solid var(--line2);border-radius:20px;
+  padding:8px;box-shadow:0 -12px 40px rgba(0,0,0,.35);animation:in .2s var(--ease);max-height:300px;overflow:auto}
+.sheet .eyebrow{padding:8px 10px 6px}
+.cmd{display:flex;width:100%;align-items:center;gap:12px;min-height:3rem;padding:0 10px;border-radius:12px;text-align:left}
+.cmd[aria-selected=true],.cmd:hover{background:var(--surface)}
+.cmd code{font:900 0.8438rem/1 ui-monospace,Consolas,monospace;color:var(--text);min-width:86px}
+.cmd span{font-size:0.7812rem;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dockwrap{position:relative}
+
+/* Bottom nav */
+nav.tabs{display:flex;background:var(--bar);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--line);padding:6px 8px 14px}
+nav.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:3.25rem;justify-content:center;font-size:0.7188rem;font-weight:800;color:var(--muted)}
+nav.tabs .pill{width:3.5rem;height:1.875rem;border-radius:999px;display:grid;place-items:center;transition:background .22s var(--ease)}
+nav.tabs button[aria-selected=true]{color:var(--text)}
+nav.tabs button[aria-selected=true] .pill{background:var(--card);box-shadow:inset 0 0 0 1px var(--line2)}
+.badge{position:absolute;margin:-14px 0 0 22px;min-width:16px;height:1rem;border-radius:8px;background:var(--invert);color:var(--on-invert);font-size:0.625rem;font-weight:900;display:grid;place-items:center;padding:0 4px}
+
+/* Other tabs */
+h2{font-size:1.5rem;font-weight:900;letter-spacing:-.6px;line-height:1.15;margin:4px 0 6px}
+.lead{color:var(--muted);font-size:0.875rem;font-weight:600;margin-bottom:14px}
+.item{display:flex;align-items:center;gap:12px}
+.ico{width:2.5rem;height:2.5rem;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;flex:none;color:var(--text2)}
+.switch{width:3.25rem;height:2rem;border-radius:999px;border:1px solid var(--line2);background:var(--sunk);position:relative;flex:none;transition:background .2s var(--ease)}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--muted);transition:transform .22s var(--ease),background .2s}
+.switch[aria-checked=true]{background:var(--invert);border-color:var(--invert)}
+.switch[aria-checked=true]::after{transform:translateX(20px);background:var(--on-invert)}
+.small{min-height:2.25rem;padding:0 14px;border-radius:999px;font-size:0.7812rem;font-weight:900;border:1px solid var(--line2);color:var(--text2);flex:none}
+.small.pri{background:var(--invert);color:var(--on-invert);border-color:var(--invert)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.stat b{display:block;font-size:1.5rem;font-weight:900;letter-spacing:-.5px;margin-top:2px}
+.bar{height:6px;border-radius:6px;background:var(--sunk);overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;background:var(--invert);border-radius:6px}
+.sect{margin-top:22px}
+
+/* Lock screen */
+.lock{background:radial-gradient(120% 70% at 50% 0%,#232733 0%,#0D0E11 60%);color:#F4F6F8}
+:root[data-theme=light] .lock{background:radial-gradient(120% 70% at 50% 0%,#DDE2EA 0%,#F4F5F7 60%);color:#121418}
+.lock .date{text-align:center;margin-top:46px;font-size:0.9375rem;font-weight:800;opacity:.8}
+.lock .clock{text-align:center;font-size:5.25rem;font-weight:300;letter-spacing:-3px;line-height:1.05}
+.live{margin:34px 14px 0;border-radius:26px;padding:16px;background:rgba(26,28,32,.78);border:1px solid rgba(168,176,184,.22);backdrop-filter:blur(16px);color:#F4F6F8}
+:root[data-theme=light] .live{background:rgba(255,255,255,.85);color:#121418;border-color:rgba(30,36,44,.14)}
+.live .bar{background:rgba(168,176,184,.2)}
+.live .bar i{background:currentColor;transition:width 1s linear}
+.live .big{font-size:1.875rem;font-weight:900;letter-spacing:-.8px;line-height:1.1}
+.live .btn{border-color:rgba(168,176,184,.3);color:inherit}
+.live .btn.pri{background:currentColor}
+.live .btn.pri span{color:#0D0E11}
+:root[data-theme=light] .live .btn.pri span{color:#FAFAFB}
+.notif{margin:10px 14px 0;border-radius:22px;padding:14px 16px;background:rgba(26,28,32,.7);border:1px solid rgba(168,176,184,.18);color:#F4F6F8;backdrop-filter:blur(16px)}
+:root[data-theme=light] .notif{background:rgba(255,255,255,.8);color:#121418;border-color:rgba(30,36,44,.12)}
+.notif .sub{color:inherit;opacity:.7}
+
+#toast{position:fixed;left:50%;bottom:180px;transform:translate(-50%,20px);opacity:0;background:var(--invert);color:var(--on-invert);
+  padding:10px 18px;border-radius:999px;font-size:0.8125rem;font-weight:900;transition:.25s var(--ease);pointer-events:none;z-index:9}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+
+.cat{display:block;image-rendering:pixelated}
+.cat.think{animation:bob .7s ease-in-out infinite alternate}
+@keyframes bob{to{transform:translateY(-1.5px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* On a real phone, the app is the page. */
+@media (max-width:480px){
+  body{padding:0}
+  .top,figcaption,figure+figure{display:none}
+  figure{width:100%}
+  .phone{height:100dvh;max-height:none;min-height:0;border:0;border-radius:0;box-shadow:none}
+  .sbar{display:none}
+}
+
+/* Large text: the dock never takes over the screen. */
+.dock{max-height:min(56dvh, calc(var(--dev-h,844px) * .56));overflow-y:auto;overscroll-behavior:contain}
+.approve .sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.approve .quote{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.approve .q .grow{min-width:0}
+/* The cat lives on one layer above the UI; only its own body takes touches. */
+.phone{container-type:inline-size;width:var(--dev-w,390px);height:var(--dev-h,844px);max-width:100%}
+figure.device{width:auto}
+#catLayer{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
+#catHit{position:absolute;left:0;top:0;z-index:6;touch-action:none;cursor:grab;display:none;border-radius:14px;-webkit-tap-highlight-color:transparent}
+#catHit:active{cursor:grabbing}
+.sheet{z-index:7}
+header.app{min-height:calc(var(--cat-px,2px) * 28 + 8px);align-items:flex-end;padding-bottom:10px}
+.perch{width:calc(var(--cat-px,2px) * 17);height:1px;flex:none;margin-right:4px}
+#chat{padding-bottom:calc(var(--cat-px,2px) * 24)}
+.pulse{width:8px;height:8px;border-radius:2px;background:var(--text2);flex:none;animation:pulse .8s ease-in-out infinite alternate}
+.pxcat{image-rendering:pixelated;display:block}
+.top h1 canvas{width:30px;height:auto}
+.top select{min-height:40px;padding:0 12px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--text2);font:800 0.8125rem Nunito,system-ui,sans-serif}
+.top select option{background:#14161B;color:#F4F6F8}
+.lab{position:fixed;inset:0;z-index:30;background:rgba(6,7,8,.88);backdrop-filter:blur(6px);overflow:auto;padding:28px 20px}
+.lab .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;max-width:1100px;margin:16px auto 0}
+.lab figure{width:auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;display:grid;place-items:center}
+.lab canvas{image-rendering:pixelated;max-width:100%}
+.lab figcaption{padding:8px 0 0}
+.lab .head{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:10px}
+.lab .head h2{margin:0 auto 0 0}
+
+/* Tablets and unfolded phones: navigation moves to a side rail, reading column stays narrow. */
+@container (min-width: 600px){
+  nav.tabs{position:absolute;left:0;top:0;bottom:0;width:92px;flex-direction:column;justify-content:flex-start;gap:6px;padding:calc(var(--cat-px,2px) * 31 + 64px) 6px 16px;border-top:0;border-right:1px solid var(--line);z-index:2}
+  nav.tabs button{flex:none}
+  .sbar,header.app,.offline,.scroll,.dockwrap{margin-left:92px}
+  .scroll{padding-left:32px;padding-right:32px}
+  .scroll>.view{max-width:720px;margin-inline:auto}
+  .dockwrap{display:flex;justify-content:center}
+  .dock{width:min(100%,760px);border:1px solid var(--line);border-bottom:0;border-radius:24px 24px 0 0}
+  .sheet{left:50%;right:auto;width:min(100% - 16px,744px);transform:translateX(-50%)}
+  h2{font-size:2rem}
+}
+@container (min-width: 900px){
+  .scroll>.view{max-width:820px}
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1><canvas id="logoCat" class="pxcat"></canvas>Annie for Android</h1>
+  <button class="ctl" id="theme" aria-pressed="false">Light</button>
+  <button class="ctl" id="net" aria-pressed="false">Offline</button>
+  <select id="device" aria-label="Screen">
+    <option value="390x844">Phone</option>
+    <option value="360x740">Small phone</option>
+    <option value="430x932">Large phone</option>
+    <option value="690x840">Foldable, open</option>
+    <option value="768x1024">Tablet</option>
+  </select>
+  <button class="ctl" id="textSize" aria-label="Text size">Text 100%</button>
+  <button class="ctl" id="poses">Poses</button>
+  <button class="ctl" id="reset">Reset</button>
+</div>
+
+<main class="stage">
+<figure class="device">
+  <div class="phone" id="app">
+    <canvas id="catLayer" aria-hidden="true"></canvas>
+    <div id="catHit" role="img" aria-label="Annie the cat. Tap to pet, hold to pick up, triple-tap to play."></div>
+    <div class="sbar"><span>12:41</span><span id="sig">5G · 82%</span></div>
+    <header class="app" data-cat-perch>
+      <span class="perch" id="perch" aria-hidden="true"></span><b>Annie</b>
+      <span class="sync" id="sync" data-cat-perch-end><i></i><span id="syncTxt">Synced</span></span>
+    </header>
+    <div class="offline" id="offBanner" hidden>
+      <svg class="i" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-1.6-1.2M12 20h.01"/></svg>
+      Offline. Messages wait here and send when you're back.
+    </div>
+
+    <div class="scroll" id="scroll" data-cat-scroll>
+      <!-- CHAT -->
+      <section class="view on" data-view="chat" aria-live="polite" id="chat">
+        <div class="divider">Today</div>
+        <div class="me">Brief me for today</div>
+        <div class="annie">
+          <p>Two things need you, and you're free from <strong>11:00 to 13:00</strong>.</p>
+          <div class="card">
+            <div class="eyebrow">Needs you</div>
+            <div class="row" style="margin-top:10px"><span class="time">10:00</span><span class="grow"><span class="ttl">Design review</span><br><span class="sub">Meet · 4 people · deck not opened yet</span></span><span class="tag now">Soon</span></div>
+            <div class="row"><span class="time">13:30</span><span class="grow"><span class="ttl">Dentist, Ikeja</span><br><span class="sub">25 min by car · leave by 12:55</span></span><span class="tag">Travel</span></div>
+          </div>
+          <div class="card">
+            <div class="eyebrow">On deck</div>
+            <div class="row" style="margin-top:10px"><span class="grow"><span class="ttl">Netflix renews Friday</span><br><span class="sub">₦7,000 · you watched twice this month</span></span></div>
+            <div class="row"><span class="grow"><span class="ttl">29° and dry</span><br><span class="sub">No umbrella needed</span></span></div>
+          </div>
+          <div class="chips">
+            <button class="chip" data-ask="Remind me to leave at 12:55"><svg class="i" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>Remind me to leave</button>
+            <button class="chip" data-ask="Open the design review deck"><svg class="i" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>Open the deck</button>
+            <button class="chip" data-ask="Cancel Netflix"><svg class="i" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>Cancel Netflix</button>
+          </div>
+        </div>
+        <div class="me">Tell Sam I can do Thursday</div>
+        <div class="annie" id="draftReply"><p>Drafted a reply to Sam. Nothing sends until you approve it below.</p></div>
+        <div id="log"></div>
+      </section>
+
+      <!-- INTEGRATIONS -->
+      <section class="view" data-view="integrations">
+        <div class="eyebrow">Connected</div>
+        <h2>Integrations</h2>
+        <p class="lead">Connect once. Web, Telegram and this phone share one encrypted vault.</p>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span><span class="grow"><span class="ttl">Google</span><br><span class="sub">Gmail, Calendar</span></span><span class="tag">Connected</span></div>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><span class="grow"><span class="ttl">iCloud Calendar</span><br><span class="sub">Apple app password</span></span><button class="small pri" data-toast="Opens iCloud setup">Connect</button></div>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></span><span class="grow"><span class="ttl">Telegram</span><br><span class="sub">Chat and 1-tap approvals</span></span><span class="tag">Connected</span></div>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg></span><span class="grow"><span class="ttl">Home</span><br><span class="sub">Ikeja, Lagos · used for travel times</span></span><button class="small" data-toast="Edit home location">Edit</button></div>
+
+        <div class="sect eyebrow">Activity and safety</div>
+        <div class="stats">
+          <div class="stat"><span class="sub">Actions</span><b>142</b></div>
+          <div class="stat"><span class="sub">Blocked</span><b>3</b></div>
+          <div class="stat"><span class="sub">Approvals</span><b>18</b></div>
+        </div>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="grow"><span class="ttl">Activity log verified</span><br><span class="sub">Every step is hash-chained</span></span><button class="small" data-toast="Opens the activity log">Open</button></div>
+      </section>
+
+      <!-- AUTOPILOT -->
+      <section class="view" data-view="autopilot">
+        <div class="eyebrow">Runs on its own</div>
+        <h2>Autopilot</h2>
+        <p class="lead">What Annie does without being asked.</p>
+        <div class="card item"><span class="grow"><span class="ttl">Morning brief</span><br><span class="sub">Every day at 7:00</span></span><button class="switch" role="switch" aria-checked="true" aria-label="Morning brief"></button></div>
+        <div class="card item"><span class="grow"><span class="ttl">Leave-now alerts</span><br><span class="sub">Countdown on the lock screen</span></span><button class="switch" role="switch" aria-checked="true" aria-label="Leave-now alerts"></button></div>
+        <div class="card item"><span class="grow"><span class="ttl">Watch flight price</span><br><span class="sub">LOS → ACC under ₦180,000 · every 5 min</span></span><button class="switch" role="switch" aria-checked="false" aria-label="Watch flight price"></button></div>
+        <div class="card item"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span><span class="grow"><span class="ttl">Quiet hours</span><br><span class="sub">22:00 to 07:00 · alerts wait for morning</span></span><button class="small" data-toast="Edit quiet hours">Edit</button></div>
+
+        <div class="sect eyebrow">Spending this month</div>
+        <div class="card">
+          <div class="item"><span class="grow"><span class="ttl">₦148,200 of ₦200,000</span><br><span class="sub">Food is at 81% of its budget</span></span><span class="tag">74%</span></div>
+          <div class="bar"><i style="width:74%"></i></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="dockwrap" id="dockwrap">
+      <div class="sheet" id="sheet" role="listbox" aria-label="Commands" hidden>
+        <div class="eyebrow">Commands</div>
+        <div id="cmds"></div>
+      </div>
+      <div class="dock" id="dock" data-cat-dock>
+        <div class="step" id="step" hidden>
+          <span class="pulse" aria-hidden="true"></span>
+          <span class="txt" id="stepTxt">Reading your request</span><span class="n" id="stepN">1/3</span>
+          <button class="stop" id="stop"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+        </div>
+        <div class="approve" id="approve">
+          <div class="q"><svg class="i" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>
+            <span class="grow"><span class="ttl">Send email to Sam?</span><br><span class="sub">sam@studio.co · Re: Next week</span></span></div>
+          <div class="quote">Thursday works for me. Does 2pm suit you?</div>
+          <div class="btns"><button class="btn" id="no">Decline</button><button class="btn pri" id="yes">Approve</button></div>
+          <div class="why" id="why" hidden>Reconnect to approve. Approvals are never sent later.</div>
+        </div>
+        <form class="composer" id="form" autocomplete="off">
+          <button type="button" class="round" aria-label="Attach" data-toast="Pick a file or photo"><svg class="i" viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
+          <div class="field">
+            <input id="msg" placeholder="Ask Annie…" aria-label="Message Annie" enterkeyhint="send">
+            <button type="button" class="ic" id="slashBtn" aria-label="Commands"><svg class="i" viewBox="0 0 24 24"><path d="M16 4 8 20"/></svg></button>
+            <button type="button" class="ic" aria-label="Voice" data-toast="Listening…"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10a7 7 0 0 1-14 0M12 17v5"/></svg></button>
+            <button class="send" id="send" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Sections" data-cat-tabs>
+      <button role="tab" aria-selected="true" data-tab="chat"><span class="pill"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>Chat</button>
+      <button role="tab" aria-selected="false" data-tab="integrations"><span class="pill"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>Integrations</button>
+      <button role="tab" aria-selected="false" data-tab="autopilot"><span class="pill"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></span>Autopilot</button>
+    </nav>
+  </div>
+  <figcaption>Try it: type <b>/</b>, send a message, Stop, Approve, go Offline, switch tabs.</figcaption>
+</figure>
+
+<figure>
+  <div class="phone lock">
+    <div class="sbar"><span>12:41</span><span>5G · 82%</span></div>
+    <div class="date">Monday, 14 December</div>
+    <div class="clock" id="lockClock">12:41</div>
+    <div class="live">
+      <div class="item"><canvas id="liveCat" class="pxcat" aria-hidden="true"></canvas><span class="grow sub" style="color:inherit;opacity:.75;font-weight:800">Annie · Leave now</span><span class="sub" style="color:inherit;opacity:.75">Dentist 13:30</span></div>
+      <div class="big" style="margin-top:10px">Leave in <span id="mins">14</span> min</div>
+      <div class="sub" style="color:inherit;opacity:.75">25 min by car · traffic is light</div>
+      <div class="bar"><i id="liveBar" style="width:44%"></i></div>
+      <div class="btns"><button class="btn" data-toast="Snoozed 5 minutes">Snooze 5 min</button><button class="btn pri" data-toast="Opens Maps"><span>Directions</span></button></div>
+    </div>
+    <div class="notif">
+      <div class="item"><span class="grow"><span class="ttl" style="font-size:13.5px">Approve email to Sam?</span><br><span class="sub">"Thursday works for me. Does 2pm suit you?"</span></span></div>
+      <div class="btns"><button class="btn" data-toast="Declined from the lock screen">Decline</button><button class="btn" data-toast="Unlock to approve">Approve</button></div>
+    </div>
+  </div>
+  <figcaption>Lock screen: live countdown, and approvals that still ask you to unlock.</figcaption>
+</figure>
+</main>
+<div id="toast" role="status"></div>
+
+<script src="annie-cat.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+/* State */
+let offline = false, running = null, queued = [];
+const scroll = $('scroll'), log = $('log');
+const toBottom = () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' });
+const el = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; if (/^(me|skel)\b/.test(cls)) d.dataset.catLedge = ''; log.append(d); toBottom(); return d; };
+document.querySelectorAll('.me, .card, .stat').forEach(e => e.dataset.catLedge = '');
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function toast(t) { const n = $('toast'); n.textContent = t; n.className = 'on'; clearTimeout(n._t); n._t = setTimeout(() => n.className = '', 1500); }
+function haptic(ms = 12) { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); }
+
+/* Replies the mockup knows; anything else gets a plain answer. */
+const REPLIES = [
+  [/leave|12:55/i, ['Checking your calendar', 'Checking traffic to Ikeja', 'Setting the reminder'], 'Done. I\'ll start a countdown on your lock screen at **12:25** and nudge you at **12:55**.', ['Make it 12:45', 'Show the route']],
+  [/netflix/i, ['Finding the subscription', 'Checking the renewal date'], 'Netflix renews **Friday** for ₦7,000. Cancelling needs you in the browser, so I\'ve opened it ready for you.', ['Remind me Thursday']],
+  [/^\/brief|brief/i, ['Reading your calendar', 'Checking mail', 'Checking weather'], 'Nothing new since this morning. Your next thing is the **design review at 10:00**.', ['What\'s after that?']],
+];
+function plan(text) {
+  for (const [re, steps, reply, chips] of REPLIES) if (re.test(text)) return { steps, reply, chips };
+  return { steps: ['Reading your request', 'Thinking it through'], reply: 'On it. In the real app this answer streams from Annie as it\'s written.', chips: ['Something else'] };
+}
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+function run(text) {
+  const p = plan(text), timers = [];
+  catCtx.working = true; catCtx.streaming = false;
+  const skel = el('skel', '<div class="eyebrow">Working</div><div class="l" style="width:78%"></div><div class="l" style="width:52%"></div>');
+  $('step').hidden = false;
+  running = { timers, skel };
+  p.steps.forEach((s, i) => timers.push(setTimeout(() => { $('stepTxt').textContent = s; $('stepN').textContent = `${i + 1}/${p.steps.length}`; }, i * 900)));
+  timers.push(setTimeout(() => {
+    skel.remove();
+    catCtx.streaming = true; cat.emit('reply');
+    const box = el('annie', '<p></p>'), words = p.reply.split(' ');
+    let i = 0;
+    const tick = () => {
+      if (!running) return;
+      box.firstChild.innerHTML = md(words.slice(0, ++i).join(' '));
+      if (i < words.length) { timers.push(setTimeout(tick, 45)); return; }
+      const chips = document.createElement('div'); chips.className = 'chips';
+      p.chips.forEach(c => { const b = document.createElement('button'); b.className = 'chip'; b.dataset.ask = c;
+        b.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>' + esc(c); chips.append(b); });
+      box.append(chips); toBottom(); finish();
+    };
+    tick();
+  }, p.steps.length * 900));
+}
+function finish() { running = null; $('step').hidden = true; catCtx.working = catCtx.streaming = false; catCtx.lastEventAt = performance.now(); }
+$('stop').onclick = () => {
+  if (!running) return;
+  running.timers.forEach(clearTimeout); running.skel.remove(); finish();
+  el('annie', '<p style="color:var(--muted)">Stopped. Nothing else was done.</p>'); haptic(20);
+  cat.emit('stopped');
+};
+
+function send(text) {
+  text = text.trim(); if (!text) return true;
+  if (running) { toast('Annie is still working. Stop it first.'); return false; }
+  const bubble = el('me', esc(text));
+  const br = bubble.getBoundingClientRect(), pr = $('app').getBoundingClientRect();
+  cat.emit('sent', { x: br.left - pr.left + br.width / 2, y: br.top - pr.top, el: bubble });
+  const meta = el('meta', offline ? 'Waiting to send' : 'Sent');
+  haptic(8);
+  if (offline) { meta.classList.add('wait'); queued.push({ text, meta }); syncLabel(); return true; }
+  run(text);
+  return true;
+}
+
+/* Composer */
+const input = $('msg');
+input.oninput = () => { $('send').classList.toggle('ready', !!input.value.trim()); renderCmds(); };
+$('form').onsubmit = e => { e.preventDefault(); closeSheet(); if (send(input.value)) { input.value = ''; input.oninput(); } };
+document.addEventListener('click', e => {
+  const ask = e.target.closest('[data-ask]'); if (ask) send(ask.dataset.ask);
+  const t = e.target.closest('[data-toast]'); if (t) { toast(t.dataset.toast); haptic(6); }
+  const sw = e.target.closest('.switch'); if (sw) { sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true'); haptic(6); }
+});
+
+/* Slash commands, as on web */
+const CMDS = [['/brief', 'Daily briefing: weather, calendar, inbox'], ['/remind', 'Schedule a reminder'], ['/automate', 'Set up a recurring routine'],
+  ['/autopilot', 'List active routines and watchers'], ['/quiet', 'Toggle quiet hours'], ['/mail', 'Unread inbox summary']];
+let sel = 0;
+function renderCmds() {
+  const v = input.value;
+  if (!v.startsWith('/') || v.includes(' ')) return closeSheet();
+  const list = CMDS.filter(([c]) => c.startsWith(v.toLowerCase()));
+  if (!list.length) return closeSheet();
+  sel = Math.min(sel, list.length - 1);
+  $('cmds').innerHTML = list.map(([c, d], i) => `<button type="button" class="cmd" role="option" aria-selected="${i === sel}" data-cmd="${c}"><code>${c}</code><span>${d}</span></button>`).join('');
+  $('sheet').hidden = false;
+}
+function closeSheet() { $('sheet').hidden = true; sel = 0; }
+$('cmds').onclick = e => { const b = e.target.closest('[data-cmd]'); if (!b) return; input.value = b.dataset.cmd + ' '; input.oninput(); input.focus(); haptic(6); };
+$('slashBtn').onclick = () => { input.value = '/'; input.oninput(); input.focus(); };
+input.onkeydown = e => {
+  if ($('sheet').hidden) return;
+  const n = $('cmds').children.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; renderCmds(); }
+  if (e.key === 'Tab' || (e.key === 'Enter' && !input.value.includes(' ') && n)) { e.preventDefault(); $('cmds').children[sel].click(); }
+  if (e.key === 'Escape') closeSheet();
+};
+
+/* Approval */
+function decide(ok) {
+  $('approve').hidden = true; haptic(ok ? [10, 40, 10] : 20);
+  const d = $('draftReply');
+  const tag = document.createElement('span');
+  tag.className = 'done' + (ok ? '' : ' no');
+  tag.innerHTML = ok ? '<svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M20 6 9 17l-5-5"/></svg>Sent to Sam' : 'Declined · not sent';
+  d.append(tag); toast(ok ? 'Approved' : 'Declined');
+  catCtx.lastEventAt = performance.now(); cat.emit(ok ? 'approved' : 'declined');
+}
+$('yes').onclick = () => decide(true);
+$('no').onclick = () => decide(false);
+
+/* Offline */
+function syncLabel() {
+  $('sync').classList.toggle('off', offline);
+  $('syncTxt').textContent = offline ? (queued.length ? `${queued.length} waiting` : 'Offline') : 'Synced';
+}
+$('net').onclick = () => {
+  offline = !offline;
+  cat.emit(offline ? 'offline' : 'online');
+  $('net').setAttribute('aria-pressed', offline);
+  $('sig').textContent = offline ? 'No signal · 82%' : '5G · 82%';
+  $('offBanner').hidden = !offline;
+  $('yes').disabled = $('no').disabled = offline; $('why').hidden = !offline;
+  if (!offline && queued.length) {
+    const items = queued; queued = [];
+    items.forEach(q => { q.meta.textContent = 'Sent'; q.meta.classList.remove('wait'); });
+    run(items[items.length - 1].text);
+  }
+  syncLabel();
+};
+
+/* Tabs */
+document.querySelectorAll('[data-tab]').forEach(tab => tab.onclick = () => {
+  const name = tab.dataset.tab;
+  document.querySelectorAll('[data-tab]').forEach(t => t.setAttribute('aria-selected', t === tab));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.dataset.view === name));
+  $('dockwrap').hidden = name !== 'chat';
+  catCtx.tab = name; cat.emit('activity');
+  scroll.scrollTop = name === 'chat' ? scroll.scrollHeight : 0;
+  haptic(5);
+});
+
+/* Theme, reset */
+$('theme').onclick = () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  document.documentElement.dataset.theme = light ? 'light' : '';
+  $('theme').setAttribute('aria-pressed', light);
+};
+$('reset').onclick = () => location.reload();
+
+/* Lock screen countdown ticks down for the demo. */
+let left = 14 * 60;
+setInterval(() => {
+  left = left > 0 ? left - 1 : 14 * 60;
+  $('mins').textContent = Math.ceil(left / 60);
+  $('liveBar').style.width = (100 - left / (25 * 60) * 100).toFixed(1) + '%';
+}, 1000);
+
+scroll.scrollTop = scroll.scrollHeight;
+
+/* ------------------------------------------------------------ Annie the cat */
+const catCtx = { tab: 'chat', working: false, streaming: false, lastEventAt: 0 };
+const app = $('app');
+const relRect = (node) => { const r = node.getBoundingClientRect(), p = app.getBoundingClientRect(); return { x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height, cx: r.left - p.left + r.width / 2, cy: r.top - p.top + r.height / 2 }; };
+const measure = document.createElement('canvas').getContext('2d');
+function caretX() {
+  const r = relRect(input), cs = getComputedStyle(input);
+  measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const w = measure.measureText(input.value).width;
+  return Math.min(r.x + w + 4, r.x + r.w - 8);
+}
+const cat = AnnieCat.create({
+  phone: app, layer: $('catLayer'), hit: $('catHit'),
+  scale: () => window.__catZoom || 1,
+  getCtx() {
+    const tab = document.querySelector('[data-tab][aria-selected=true]');
+    const perch = relRect($('perch'));
+    const approve = $('approve').hidden ? null : relRect($('yes'));
+    const typing = document.activeElement === input && input.value.trim().length > 0 && $('sheet').hidden;
+    const lastAnnie = [...document.querySelectorAll('#chat .annie, #chat .skel')].pop();
+    const gaze = {
+      approval: approve && { x: approve.cx, y: approve.cy },
+      follow: typing && { x: caretX(), y: relRect(input).cy },
+      watch: lastAnnie && { x: relRect(lastAnnie).cx, y: relRect(lastAnnie).y + 12 },
+      pace: lastAnnie && { x: relRect(lastAnnie).cx, y: relRect(lastAnnie).cy },
+    };
+    return {
+      ...catCtx, offline, homeX: perch.cx, workEl: running && running.skel && running.skel.isConnected ? running.skel : null, tabX: tab ? relRect(tab).cx : undefined,
+      typing, caretX: typing ? caretX() : 0, approval: !!approve, approveX: approve ? approve.cx : 0, gaze,
+    };
+  },
+});
+window.annieCat = cat;
+input.addEventListener('focus', () => cat.emit('activity'));
+app.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('#catHit')) return;
+  const r = app.getBoundingClientRect();
+  // empty = not a control: she may pounce there
+  const empty = !e.target.closest('button, input, select, a, label, [data-ask], .switch, form, .dock, nav, header, .sheet');
+  cat.emit('tap', { x: e.clientX - r.left, y: e.clientY - r.top, empty });
+});
+app.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; const r = app.getBoundingClientRect(); cat.emit('hover', { x: e.clientX - r.left, y: e.clientY - r.top }); });
+scroll.addEventListener('scroll', () => cat.emit('activity'), { passive: true });
+
+/* Static cats outside the app (title, lock screen) use the same renderer. */
+const SIT_CROP = { x: AnnieCat.CX - 9, y: AnnieCat.GY - 26, w: 18, h: 27 };
+AnnieCat.staticCanvas({ base: 'sit' }, 2, { canvas: $('logoCat'), crop: SIT_CROP });
+AnnieCat.staticCanvas({ base: 'sit' }, 2, { canvas: $('liveCat'), crop: SIT_CROP });
+$('liveCat').style.width = '18px';
+
+/* Poses: every pose and gait enlarged, to review the art. */
+$('poses').onclick = () => {
+  const lab = document.createElement('div'); lab.className = 'lab';
+  lab.innerHTML = '<div class="head"><h2>Annie poses</h2><button class="ctl" id="labClose">Close</button></div><div class="grid" id="labGrid"></div>';
+  document.body.append(lab);
+  const light = document.documentElement.dataset.theme === 'light';
+  const items = [
+    ['Sit', { base: 'sit' }], ['Looking around', { base: 'sit', gaze: 1, anim: 'tail' }], ['Blink', { base: 'sit', eyes: 'closed' }],
+    ['Purr', { base: 'sit', eyes: 'happy', headDy: -1 }], ['Sleepy', { base: 'sit', eyes: 'sleepy' }], ['Startled', { base: 'sit', eyes: 'wide', ears: 'back' }],
+    ['Groom', { base: 'groom', eyes: 'closed', anim: 'lick' }], ['Stand', { base: 'stand', anim: 'tail' }], ['Walk', { base: 'walk', anim: 'walk' }],
+    ['Run', { base: 'run', anim: 'run' }], ['Turn to you', { base: 'turn' }], ['Crouch, about to pounce', { base: 'crouch', eyes: 'wide', anim: 'wiggle' }],
+    ['Leap', { base: 'leap', eyes: 'wide' }], ['Falling', { base: 'fall' }], ['Land', { base: 'land' }],
+    ['Sleep', { base: 'sleep', eyes: 'closed', anim: 'breath' }], ['Picked up', { base: 'dangle', eyes: 'wide', ears: 'back', anim: 'swing' }],
+  ];
+  const tiles = items.map(([label, a]) => {
+    const f = document.createElement('figure'); const c = document.createElement('canvas'); const cap = document.createElement('figcaption');
+    cap.textContent = label; f.append(c, cap); $('labGrid').append(f);
+    return { a, c };
+  });
+  const t0 = performance.now(); let raf;
+  const draw = () => {
+    const t = (performance.now() - t0) / 1000;
+    for (const { a, c } of tiles) {
+      const f = { ...a };
+      if (a.anim === 'tail') f.tail = [0, 1, 2, 1][Math.floor(t / 0.82) % 4];
+      if (a.anim === 'walk') { f.phase = (t * 1.3) % 1; const q = Math.floor(f.phase * 8) / 8; f.bob = (q * 2) % 1 >= 0.5 ? 1 : 0; f.headDy = (q * 2) % 1 < 0.25 ? 1 : 0; }
+      if (a.anim === 'run') { f.phase = (t * 2.4) % 1; f.bob = [0, 1, 2, 1][Math.floor(f.phase * 4) % 4]; }
+      if (a.anim === 'wiggle') f.wiggle = 1 + (Math.floor(t * 14) % 2);
+      if (a.anim === 'lick') { f.lick = f.tongue = Math.floor(t / 0.32) % 2 === 1; f.headDy = f.lick ? 1 : 0; }
+      if (a.anim === 'breath') f.breath = Math.sin(t * 1.7) > 0 ? 1 : 0;
+      if (a.anim === 'swing') f.swing = Math.sin(t * 3) * 0.6;
+      AnnieCat.staticCanvas(f, 6, { canvas: c, light });
+    }
+    raf = requestAnimationFrame(draw);
+  };
+  draw();
+  const close = () => { cancelAnimationFrame(raf); lab.remove(); };
+  $('labClose').onclick = close; lab.onclick = (e) => { if (e.target === lab) close(); };
+};
+
+/* Screen size and text size, to check every layout. */
+$('device').onchange = (e) => {
+  const [w, h] = e.target.value.split('x');
+  app.style.setProperty('--dev-w', w + 'px'); app.style.setProperty('--dev-h', h + 'px');
+};
+const SIZES = [1, 1.3, 1.6, 2];
+let sizeI = 0;
+$('textSize').onclick = () => {
+  sizeI = (sizeI + 1) % SIZES.length;
+  document.documentElement.style.fontSize = 14.5 * SIZES[sizeI] + 'px';
+  $('textSize').textContent = `Text ${Math.round(SIZES[sizeI] * 100)}%`;
+};
+</script>
+</body>
+</html>

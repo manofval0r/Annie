@@ -1,0 +1,3 @@
+# Android 15+ phones can use 16 KB memory pages; the library must be aligned for them.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
