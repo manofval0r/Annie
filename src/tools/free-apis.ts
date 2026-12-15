@@ -113,7 +113,7 @@ export async function fetchOpenMeteoAirQuality(
     const aqi = Number(data.current?.european_aqi ?? 0);
     if (!Number.isFinite(uv) || !Number.isFinite(aqi)) return null;
     const notes: string[] = [];
-    if (uv >= 6) notes.push(`High UV (${uv.toFixed(0)}) â€” bring sunglasses`);
+    if (uv >= 6) notes.push(`High UV (${uv.toFixed(0)}) — bring sunglasses`);
     if (aqi >= 60) notes.push(`Elevated AQI (${Math.round(aqi)})`);
     return { uvIndex: Number(uv.toFixed(1)), euAqi: Math.round(aqi), advisory: notes.join("; ") };
   } catch (err) {
