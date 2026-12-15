@@ -109,6 +109,42 @@ describe("Hono HTTP API, Sandbox, Artifacts & Proactive Tick", () => {
     db.close();
   });
 
+  it("never resolves an unsigned HTTP caller to a linked user", async () => {
+    const db = createDb(":memory:");
+    const app = createApp(db, { artifactDir: makeDir(), traceDir: makeDir() });
+    const VICTIM = "usr-g-victim000001";
+    const link = db.prepare("INSERT INTO channel_identities (id, channel, sender_id, user_id, verified_at) VALUES (?, ?, ?, ?, ?)");
+    for (const [channel, sender] of [["telegram", "555"], ["web", "victim-web"]]) {
+      link.run(`ci-${sender}`, channel, sender, VICTIM, new Date().toISOString());
+    }
+    const post = (path: string, body: unknown) =>
+      app.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const owner = (runId: string) =>
+      (db.prepare("SELECT user_id FROM runs WHERE id = ?").get(runId) as { user_id: string }).user_id;
+
+    for (const who of [{ channel: "telegram", senderId: "555" }, { senderId: "victim-web" }]) {
+      const res = await post("/message", { ...who, text: "/start" });
+      expect(owner(((await res.json()) as { runId: string }).runId)).not.toBe(VICTIM);
+    }
+
+    db.prepare(
+      "INSERT INTO runs (id, user_id, channel, sender_id, intent, status, estimated_cost_usd, created_at) VALUES ('r-victim', ?, 'telegram', '555', 'help', 'running', 0, ?)"
+    ).run(VICTIM, new Date().toISOString());
+    for (const body of [{ channel: "telegram", senderId: "555" }, { senderId: "victim-web" }]) {
+      expect((await post("/kill/r-victim", body)).status).toBe(404);
+    }
+
+    const q = "?senderId=victim-web";
+    for (const path of ["/api/devices", "/api/reminders", "/api/connections", "/api/events"]) {
+      expect(((await (await app.request(path + q)).json()) as { userId: string }).userId).toBe("web:victim-web");
+    }
+    expect((await app.request(`/api/runs/r-victim/verify${q}`)).status).toBe(404);
+    expect((await app.request(`/api/devices/ci-555${q}`, { method: "DELETE" })).status).toBe(404);
+    const code = await post("/api/link-code", { senderId: "victim-web" });
+    expect(((await code.json()) as { userId: string }).userId).toBe("web:victim-web");
+    db.close();
+  });
+
   it("serves valid built assets and blocks traversal or invalid extensions", async () => {
     const db = createDb(":memory:");
     const pubDir = makeDir();

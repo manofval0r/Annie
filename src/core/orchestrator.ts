@@ -42,6 +42,8 @@ export interface OrchestratorOptions {
   onStepDelayMs?: number;
   extraSuspicions?: string[];
   forcedIntent?: ParsedIntent;
+  /** Set by HTTP routes so an unsigned senderId is not looked up as a linked identity. */
+  userId?: string;
 }
 
 function buildMinimalIcs(id: string, title: string, eventAtIso: string, location?: string | null): string {
@@ -88,7 +90,7 @@ export async function runPipeline(
 ): Promise<RunResult> {
   const now = opts.now ?? new Date();
   const artifactDir = opts.artifactDir ?? "./data/artifacts";
-  const userId = resolveChannelUserId(db, msg.channel, msg.senderId);
+  const userId = opts.userId ?? resolveChannelUserId(db, msg.channel, msg.senderId);
   const runId = `r-${randomBytes(4).toString("hex")}`;
 
   const seen = db
