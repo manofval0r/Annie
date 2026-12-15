@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::*;
 
 #[derive(Default)]
-struct MemoryStore(Mutex<Option<String>>);
+pub(crate) struct MemoryStore(Mutex<Option<String>>);
 impl SecureStore for MemoryStore {
     fn load(&self) -> Option<String> {
         self.0.lock().unwrap().clone()
@@ -13,54 +13,69 @@ impl SecureStore for MemoryStore {
     }
 }
 
-type Reply = Result<(u16, &'static str), AnnieError>;
+pub(crate) type Reply = Result<(u16, &'static str), AnnieError>;
 
-/// Answers in order and remembers what was asked as `METHOD path bearer body`.
+/// Answers in order and remembers what was asked as `METHOD path token body`.
 #[derive(Clone, Default)]
 struct FakeHttp {
     replies: Arc<Mutex<VecDeque<Reply>>>,
     seen: Arc<Mutex<Vec<String>>>,
 }
-impl FakeHttp {
-    fn answer(&self, line: String) -> Result<Response, AnnieError> {
-        self.seen.lock().unwrap().push(line.replace("https://annie.test", ""));
-        let reply = self.replies.lock().unwrap().pop_front().expect("an unexpected request");
-        reply.map(|(status, body)| Response { status, body: body.into() })
-    }
-}
 impl Http for FakeHttp {
-    fn get(&self, url: &str, bearer: Option<&str>) -> Result<Response, AnnieError> {
-        self.answer(format!("GET {url} {}", bearer.unwrap_or("-")))
+    fn send(&self, req: &Request) -> Result<Response, AnnieError> {
+        let who = match req.auth {
+            Auth::None => "-",
+            Auth::Bearer(t) | Auth::Cookie(t) => t,
+        };
+        let line = format!("{} {} {who} {}", req.method, req.url, req.json.unwrap_or_default());
+        self.seen.lock().unwrap().push(line.replace("https://annie.test", "").trim_end().to_string());
+        let (status, body) = self.replies.lock().unwrap().pop_front().expect("an unexpected request")?;
+        // A guest's answer starts with the cookie the server set.
+        let (cookie, body) = body.split_once('|').map_or((None, body), |(c, b)| (Some(c.to_string()), b));
+        Ok(Response { status, body: body.into(), cookie })
     }
-    fn post(&self, url: &str, bearer: Option<&str>, json: &str) -> Result<Response, AnnieError> {
-        self.answer(format!("POST {url} {} {json}", bearer.unwrap_or("-")))
+    fn stream(&self, req: &Request, on_line: &mut dyn FnMut(&str)) -> Result<Response, AnnieError> {
+        let res = self.send(req)?;
+        if !res.body.starts_with("event:") {
+            return Ok(res);
+        }
+        res.body.lines().for_each(on_line);
+        Ok(Response { status: res.status, ..Response::default() })
     }
 }
 
 const FIRST: &str = r#"{"access_token":"at1","token_type":"Bearer","expires_in":900,"refresh_token":"rt1","user":{"id":"usr-ada","name":"Ada","email":"ada@example.com"}}"#;
-const SECOND: &str = r#"{"access_token":"at2","token_type":"Bearer","expires_in":900,"refresh_token":"rt2","user":{"id":"usr-ada","name":"Ada","email":"ada@example.com"}}"#;
+pub(crate) const SECOND: &str = r#"{"access_token":"at2","token_type":"Bearer","expires_in":900,"refresh_token":"rt2","user":{"id":"usr-ada","name":"Ada","email":"ada@example.com"}}"#;
 const ME: &str = r#"{"userId":"usr-ada","authenticated":true,"name":"Ada L","email":"ada@example.com"}"#;
 const EXPIRED: Reply = Ok((401, r#"{"error":"invalid_token"}"#));
 const REFUSED: Reply = Ok((400, r#"{"error":"invalid_grant"}"#));
 
-struct Phone {
+pub(crate) struct Phone {
     http: FakeHttp,
-    store: Arc<MemoryStore>,
-    session: Session,
+    pub store: Arc<MemoryStore>,
+    pub cache: Arc<MemoryStore>,
+    pub session: Session,
+}
+
+fn name(account: Account) -> String {
+    match account {
+        Account::SignedIn { user } => user.name.unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn phone(replies: Vec<Reply>) -> Phone {
-    open(Arc::default(), replies)
+    open(Arc::default(), Arc::default(), replies)
 }
 
 /// Opens the app on whatever the store holds, as a restart would.
-fn open(store: Arc<MemoryStore>, replies: Vec<Reply>) -> Phone {
+pub(crate) fn open(store: Arc<MemoryStore>, cache: Arc<MemoryStore>, replies: Vec<Reply>) -> Phone {
     let http = FakeHttp { replies: Arc::new(Mutex::new(replies.into())), ..Default::default() };
-    let session = Session::with_http("https://annie.test".into(), store.clone(), Box::new(http.clone()));
-    Phone { http, store, session }
+    let session = Session::with_http("https://annie.test".into(), store.clone(), cache.clone(), Box::new(http.clone()));
+    Phone { http, store, cache, session }
 }
 
-fn signed_in(mut replies: Vec<Reply>) -> Phone {
+pub(crate) fn signed_in(mut replies: Vec<Reply>) -> Phone {
     replies.insert(0, Ok((200, FIRST)));
     let p = phone(replies);
     p.session.begin_sign_in();
@@ -69,7 +84,7 @@ fn signed_in(mut replies: Vec<Reply>) -> Phone {
     p
 }
 
-fn seen(p: &Phone) -> Vec<String> {
+pub(crate) fn seen(p: &Phone) -> Vec<String> {
     p.http.seen.lock().unwrap().clone()
 }
 
@@ -82,7 +97,7 @@ fn signs_in_with_the_verifier_behind_the_challenge() {
 
     let user = p.session.finish_sign_in("annie://auth/callback?code=c1".into()).unwrap();
     assert_eq!(user.name.as_deref(), Some("Ada"));
-    assert_eq!(p.session.current_user(), Some(user));
+    assert_eq!(p.session.account(), Account::SignedIn { user });
 
     let sent = seen(&p).remove(0);
     let body: serde_json::Value = serde_json::from_str(sent.strip_prefix("POST /auth/token - ").unwrap()).unwrap();
@@ -100,7 +115,7 @@ fn every_sign_in_uses_a_new_challenge() {
 fn finishes_even_if_android_closed_the_app_meanwhile() {
     let before = phone(vec![]);
     before.session.begin_sign_in();
-    let after = open(before.store.clone(), vec![Ok((200, FIRST))]);
+    let after = open(before.store.clone(), Arc::default(), vec![Ok((200, FIRST))]);
     assert!(after.session.finish_sign_in("annie://auth/callback?code=c1".into()).is_ok());
 }
 
@@ -109,7 +124,7 @@ fn ignores_a_link_it_did_not_ask_for() {
     let p = signed_in(vec![]);
     let link = "annie://auth/callback?code=someone-elses";
     assert_eq!(p.session.finish_sign_in(link.into()), Err(AnnieError::SignInFailed));
-    assert!(p.session.current_user().is_some());
+    assert!(matches!(p.session.account(), Account::SignedIn { .. }));
     assert!(seen(&p).is_empty());
 }
 
@@ -125,7 +140,7 @@ fn says_why_a_sign_in_stopped() {
         let p = phone(reply.into_iter().collect());
         p.session.begin_sign_in();
         assert_eq!(p.session.finish_sign_in(link.into()), Err(want));
-        assert_eq!(p.session.current_user(), None);
+        assert_eq!(p.session.account(), Account::Nobody);
     }
 }
 
@@ -141,9 +156,9 @@ fn can_retry_the_same_link_after_losing_the_connection() {
 #[test]
 fn stays_signed_in_after_a_restart_and_renews_first() {
     let store = signed_in(vec![]).store;
-    let p = open(store, vec![Ok((200, SECOND)), Ok((200, ME))]);
-    assert_eq!(p.session.current_user().unwrap().name.as_deref(), Some("Ada"));
-    assert_eq!(p.session.refresh_user().unwrap().name.as_deref(), Some("Ada L"));
+    let p = open(store, Arc::default(), vec![Ok((200, SECOND)), Ok((200, ME))]);
+    assert_eq!(name(p.session.account()), "Ada");
+    assert_eq!(name(p.session.refresh_account().unwrap()), "Ada L");
     let seen = seen(&p);
     assert!(seen[0].contains("\"refresh_token\":\"rt1\""), "{seen:?}");
     assert_eq!(seen[1], "GET /api/me at2");
@@ -153,7 +168,7 @@ fn stays_signed_in_after_a_restart_and_renews_first() {
 #[test]
 fn renews_once_when_the_token_has_expired() {
     let p = signed_in(vec![EXPIRED, Ok((200, SECOND)), Ok((200, ME))]);
-    assert!(p.session.refresh_user().is_ok());
+    assert!(p.session.refresh_account().is_ok());
     let seen = seen(&p);
     assert_eq!((seen[0].as_str(), seen[2].as_str()), ("GET /api/me at1", "GET /api/me at2"));
 }
@@ -161,24 +176,24 @@ fn renews_once_when_the_token_has_expired() {
 #[test]
 fn does_not_loop_when_the_new_token_is_refused_too() {
     let p = signed_in(vec![EXPIRED, Ok((200, SECOND)), EXPIRED]);
-    assert_eq!(p.session.refresh_user(), Err(AnnieError::Server { status: 401 }));
+    assert_eq!(p.session.refresh_account(), Err(AnnieError::Server { status: 401 }));
 }
 
 #[test]
 fn being_offline_does_not_sign_anyone_out() {
     for fault in [Err(AnnieError::Offline), Ok((503, "busy"))] {
-        let p = open(signed_in(vec![]).store, vec![fault]);
-        assert!(p.session.refresh_user().is_err());
-        assert!(p.session.current_user().is_some());
+        let p = open(signed_in(vec![]).store, Arc::default(), vec![fault]);
+        assert!(p.session.refresh_account().is_err());
+        assert!(matches!(p.session.account(), Account::SignedIn { .. }));
         assert!(p.store.load().unwrap().contains("rt1"));
     }
 }
 
 #[test]
 fn a_session_ended_by_the_server_is_erased() {
-    let p = open(signed_in(vec![]).store, vec![REFUSED]);
-    assert_eq!(p.session.refresh_user(), Err(AnnieError::SignedOut));
-    assert_eq!(p.session.current_user(), None);
+    let p = open(signed_in(vec![]).store, Arc::default(), vec![REFUSED]);
+    assert_eq!(p.session.refresh_account(), Err(AnnieError::SignedOut));
+    assert_eq!(p.session.account(), Account::Nobody);
     assert_eq!(p.store.load(), None);
 }
 
@@ -187,32 +202,32 @@ fn signing_out_works_offline_and_tells_the_server() {
     let p = signed_in(vec![Err(AnnieError::Offline)]);
     p.session.sign_out();
     assert_eq!(p.store.load(), None);
-    assert_eq!(p.session.current_user(), None);
+    assert_eq!(p.session.account(), Account::Nobody);
     assert_eq!(seen(&p), [r#"POST /auth/token/revoke - {"refresh_token":"rt1"}"#]);
-    assert_eq!(p.session.refresh_user(), Err(AnnieError::SignedOut));
+    assert_eq!(p.session.refresh_account(), Err(AnnieError::SignedOut));
 }
 
 #[test]
 fn unreadable_saved_data_means_signing_in_again() {
     let store = Arc::new(MemoryStore(Mutex::new(Some("not json".into()))));
-    assert_eq!(open(store, vec![]).session.current_user(), None);
+    assert_eq!(open(store, Arc::default(), vec![]).session.account(), Account::Nobody);
 }
 
-/// A server whose answer to the first request waits until the test lets it go.
+/// A server whose answer to a token request waits until the test lets it go.
 struct SlowHttp {
     asked: std::sync::mpsc::Sender<()>,
     go: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 impl Http for SlowHttp {
-    fn get(&self, _: &str, _: Option<&str>) -> Result<Response, AnnieError> {
-        Ok(Response { status: 200, body: ME.into() })
-    }
-    fn post(&self, url: &str, _: Option<&str>, _: &str) -> Result<Response, AnnieError> {
-        if url.ends_with("/auth/token") {
+    fn send(&self, req: &Request) -> Result<Response, AnnieError> {
+        if req.url.ends_with("/auth/token") {
             self.asked.send(()).unwrap();
             self.go.lock().unwrap().recv().unwrap();
         }
-        Ok(Response { status: 200, body: SECOND.into() })
+        Ok(Response { status: 200, body: SECOND.into(), cookie: None })
+    }
+    fn stream(&self, _: &Request, _: &mut dyn FnMut(&str)) -> Result<Response, AnnieError> {
+        unreachable!()
     }
 }
 
@@ -222,15 +237,50 @@ fn the_screen_never_waits_for_the_network_and_signing_out_wins() {
     let (asked_tx, asked) = std::sync::mpsc::channel();
     let (go_tx, go) = std::sync::mpsc::channel();
     let http = SlowHttp { asked: asked_tx, go: Mutex::new(go) };
-    let session = Session::with_http("https://annie.test".into(), store.clone(), Box::new(http));
+    let session = Session::with_http("https://annie.test".into(), store.clone(), Arc::new(MemoryStore::default()), Box::new(http));
     std::thread::scope(|s| {
-        let renewal = s.spawn(|| session.refresh_user());
+        let renewal = s.spawn(|| session.refresh_account());
         asked.recv().unwrap();
-        assert!(session.current_user().is_some());
+        assert!(matches!(session.account(), Account::SignedIn { .. }));
         session.sign_out();
         go_tx.send(()).unwrap();
         assert_eq!(renewal.join().unwrap(), Err(AnnieError::SignedOut));
     });
-    assert_eq!(session.current_user(), None);
+    assert_eq!(session.account(), Account::Nobody);
     assert_eq!(store.load(), None);
+}
+
+const GUEST: &str = r#"annie_session=g1|{"userId":"guest-1","authenticated":false,"name":"Guest","email":null}"#;
+
+#[test]
+fn a_guest_keeps_one_private_space_and_never_touches_tokens() {
+    let p = phone(vec![Ok((200, GUEST)), Ok((200, r#"{"messages":[]}"#))]);
+    p.session.start_guest().unwrap();
+    p.session.refresh_messages().unwrap();
+    assert_eq!(seen(&p), ["GET /api/me -", "GET /api/messages annie_session=g1"]);
+    assert_eq!(open(p.store, p.cache, vec![]).session.account(), Account::Guest);
+}
+
+#[test]
+fn a_guest_whose_week_is_up_starts_afresh() {
+    let p = phone(vec![Ok((200, GUEST)), Ok((200, r#"annie_session=g2|{"userId":"guest-2","authenticated":false,"name":"Guest","email":null}"#))]);
+    p.session.start_guest().unwrap();
+    p.session.write("Hello".into(), "t".into(), "UTC".into()).unwrap();
+    assert_eq!(p.session.refresh_account().unwrap(), Account::Guest);
+    assert!(p.session.messages().is_empty());
+    assert!(p.store.load().unwrap().contains("g2"));
+}
+
+#[test]
+fn signing_in_or_out_never_shows_one_person_anothers_messages() {
+    let p = phone(vec![Ok((200, GUEST)), Ok((200, FIRST)), Ok((200, "{}"))]);
+    p.session.start_guest().unwrap();
+    p.session.write("Guest secret".into(), "t".into(), "UTC".into()).unwrap();
+    p.session.begin_sign_in();
+    p.session.finish_sign_in("annie://auth/callback?code=c1".into()).unwrap();
+    assert!(p.session.messages().is_empty());
+    p.session.write("Ada secret".into(), "t".into(), "UTC".into()).unwrap();
+    p.session.sign_out();
+    assert!(p.session.messages().is_empty());
+    assert_eq!(p.cache.load(), None);
 }

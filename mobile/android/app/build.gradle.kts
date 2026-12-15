@@ -1,7 +1,11 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Phones are arm64. Add the emulator with -Pabis=arm64-v8a,x86_64
+val abis = providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",")
 
 android {
     namespace = "dev.annie.app"
@@ -15,8 +19,10 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += abis }
     }
+
+    buildFeatures { compose = true; buildConfig = true }
 
     buildTypes {
         release {
@@ -64,7 +70,8 @@ val cargoNdk by tasks.registering(Exec::class) {
     inputs.files(coreDir.resolve("Cargo.toml"), coreDir.resolve("Cargo.lock"), coreDir.resolve(".cargo/config.toml"), coreDir.resolve("../rust-toolchain.toml"))
     outputs.dir(jniOut)
     useRustHostTools()
-    commandLine(cargo, "ndk", "-t", "arm64-v8a", "--platform", "29", "-o", jniOut.get().asFile.absolutePath, "build", "--release")
+    inputs.property("abis", abis)
+    commandLine(listOf(cargo, "ndk") + abis.flatMap { listOf("-t", it) } + listOf("--platform", "29", "-o", jniOut.get().asFile.absolutePath, "build", "--release"))
 }
 
 val uniffiBindgen by tasks.registering(Exec::class) {
@@ -87,4 +94,8 @@ tasks.named("preBuild") { dependsOn(uniffiBindgen) }
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    implementation(platform("androidx.compose:compose-bom:2025.10.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.11.0")
 }
