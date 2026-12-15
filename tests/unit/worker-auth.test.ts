@@ -137,4 +137,115 @@ describe("worker: unsigned HTTP callers never resolve to a linked user", () => {
     expect(del.status).toBe(200);
     expect(db.sql.prepare("SELECT id FROM oauth_connections WHERE id = 'bs-1'").get()).toBeUndefined();
   });
+
+  const remind = (id: string, userId: string, eventAt = new Date(Date.now() + 3600_000).toISOString()) =>
+    db.sql
+      .prepare("INSERT INTO reminders (id, user_id, run_id, title, event_at, notify_at, channel, sender_id) VALUES (?, ?, ?, ?, ?, ?, 'web', 'x')")
+      .run(id, userId, `run-${id}`, `title-${id}`, eventAt, eventAt);
+
+  const reminderStatus = (id: string) =>
+    (db.sql.prepare("SELECT status FROM reminders WHERE id = ?").get(id) as { status: string }).status;
+
+  describe("POST /api/voice-escalate", () => {
+    const dialled = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("telnyx"));
+    const body = { toNumber: "+15551234567", message: "hi" };
+
+    beforeEach(() => {
+      vi.stubEnv("TELNYX_API_KEY", "key");
+      vi.stubEnv("TELNYX_FROM_NUMBER", "+15550000000");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("does not dial a caller-chosen number without the admin secret", async () => {
+      const callers: Record<string, string>[] = [{}, cookie("guest-abc"), cookie(VICTIM), { authorization: "Bearer wrong!!!!" }];
+      for (const headers of callers) {
+        expect((await call("/api/voice-escalate", { method: "POST", headers, body })).status).toBe(401);
+      }
+      expect(dialled()).toHaveLength(0);
+    });
+
+    it("still dials for the operator and still speaks in the browser for everyone", async () => {
+      await call("/api/voice-escalate", { method: "POST", headers: { authorization: "Bearer tg-secret" }, body });
+      expect(dialled()).toHaveLength(1);
+      const spoken = await call("/api/voice-escalate", { method: "POST", body: { message: "hi" } });
+      expect(await spoken.json()).toMatchObject({ mode: "web_speech_fallback", spokenText: "hi" });
+    });
+  });
+
+  it("POST /api/debug/tick only runs the caller's own reminders and renewals", async () => {
+    remind("victim", VICTIM);
+    remind("own", "guest-abc");
+    db.sql
+      .prepare("INSERT INTO subscriptions (id, user_id, vendor, amount, next_renewal_at, created_at) VALUES ('s-victim', ?, 'secretvendor', 1, ?, ?)")
+      .run(VICTIM, new Date(Date.now() + 9 * 24 * 3600_000).toISOString(), new Date().toISOString());
+    const nowOverride = new Date(Date.now() + 8 * 24 * 3600_000).toISOString();
+
+    const unsigned = await call("/api/debug/tick", { method: "POST", body: { nowOverride } });
+    expect(await unsigned.json()).toEqual({ processed: 0, alerts: [] });
+    const own = await call("/api/debug/tick", { method: "POST", headers: cookie("guest-abc"), body: { nowOverride } });
+    const text = await own.text();
+    expect(text).toContain("title-own");
+    expect(text).not.toMatch(/title-victim|secretvendor/);
+    expect(reminderStatus("victim")).toBe("scheduled");
+  });
+
+  it("POST /a2a never reports another user's busy times", async () => {
+    const theirs = new Date(Date.now() + 3600_000).toISOString();
+    const mine = new Date(Date.now() + 7200_000).toISOString();
+    remind("victim", VICTIM, theirs);
+    remind("own", "guest-abc", mine);
+    const rpc = { jsonrpc: "2.0", id: 1 };
+
+    const unsigned = await call("/a2a", { method: "POST", body: rpc });
+    expect(unsigned.status).toBe(401);
+    expect(await unsigned.text()).not.toContain(theirs);
+    const own = await (await call("/a2a", { method: "POST", headers: cookie("guest-abc"), body: rpc })).text();
+    expect(own).toContain(mine);
+    expect(own).not.toContain(theirs);
+  });
+
+  it("/api/admin/sync-commands needs the admin secret, not just a session", async () => {
+    for (const headers of [{}, cookie("guest-abc"), cookie(VICTIM)]) {
+      expect((await call("/api/admin/sync-commands", { method: "POST", headers })).status).toBe(401);
+    }
+    const ok = await call("/api/admin/sync-commands", { method: "POST", headers: { authorization: "Bearer tg-secret" } });
+    expect(ok.status).toBe(200);
+  });
+
+  describe("row ids when two user ids share their last 8 characters", () => {
+    // An unsigned caller picks the tail of their own id: senderId "x<tail>" becomes "web:x<tail>".
+    const attacker = `?senderId=x${VICTIM.slice(-8)}`;
+    const save = (path: string, body: unknown, headers?: Record<string, string>) =>
+      call(path, { method: path.startsWith("/api/places") ? "PUT" : "POST", headers, body });
+    const rows = (table: string) =>
+      db.sql.prepare(`SELECT * FROM ${table} WHERE user_id = ?`).all(VICTIM) as Array<Record<string, unknown>>;
+
+    it("saved_places", async () => {
+      const place = (address: string) => ({ label: "home", address, lat: 1, lon: 2 });
+      await save("/api/places", place("victim street"), cookie(VICTIM));
+      expect((await save(`/api/places${attacker}`, place("attacker street"))).status).toBe(200);
+      expect(rows("saved_places")).toMatchObject([{ address: "victim street" }]);
+    });
+
+    it("saved_places keeps one row per label over a row saved under the old id", async () => {
+      db.sql
+        .prepare("INSERT INTO saved_places (id, user_id, label, address, lat, lon) VALUES (?, ?, 'home', 'old', 0, 0)")
+        .run(`pl-home-${VICTIM.slice(-8)}`, VICTIM);
+      await save("/api/places", { label: "home", address: "new", lat: 1, lon: 2 }, cookie(VICTIM));
+      expect(rows("saved_places")).toMatchObject([{ address: "new" }]);
+    });
+
+    it("notification_channels", async () => {
+      const hook = (n: number) => ({ provider: "discord_webhook", token: `https://discord.com/api/webhooks/${n}/abc` });
+      await save("/api/credentials", hook(1), cookie(VICTIM));
+      expect((await save(`/api/credentials${attacker}`, hook(2))).status).toBe(200);
+      expect(rows("notification_channels")).toMatchObject([{ target: hook(1).token }]);
+    });
+
+    it("oauth_connections", async () => {
+      const pat = { provider: "github", token: "t" };
+      await save("/api/credentials", pat, cookie(VICTIM));
+      expect((await save(`/api/credentials${attacker}`, pat)).status).toBe(200);
+    });
+  });
 });

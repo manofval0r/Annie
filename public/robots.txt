@@ -1,0 +1,17 @@
+# A request to crawlers, not access control. Everything listed here is an API or private data,
+# so there is nothing to index.
+User-agent: *
+Disallow: /api/
+Disallow: /auth/
+Disallow: /webhooks/
+Disallow: /artifacts/
+Disallow: /calendar/
+Disallow: /kill/
+Disallow: /a2a
+Disallow: /message
+Disallow: /monitor
+Disallow: /ws
+Disallow: /mcp
+Disallow: /health
+
+Sitemap: https://anny-bre.pages.dev/sitemap.xml
