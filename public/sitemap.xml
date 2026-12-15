@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The app is one public page. Everything else is an API, signed-in data or a private link. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://anny-bre.pages.dev/</loc>
+  </url>
+</urlset>
