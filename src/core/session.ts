@@ -59,6 +59,13 @@ export function getSessionUserId(cookieHeader: string | undefined, nowMs = Date.
   return null;
 }
 
+/** Operator-only actions. A session is not enough: anyone can get a guest one. */
+export function hasOperatorSecret(authorization: string | undefined): boolean {
+  const secret = Buffer.from((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim());
+  const given = Buffer.from((authorization || "").replace(/^Bearer\s+/i, "").trim());
+  return secret.length > 0 && given.length === secret.length && timingSafeEqual(given, secret);
+}
+
 export function buildSetSessionCookie(userId: string, isHttps: boolean): string {
   const token = signSessionToken(userId);
   const secure = isHttps ? "; Secure" : "";
