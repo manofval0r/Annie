@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
 import { normalizeDiscordInteraction, pickStatusEmoji, verifyDiscordSignature } from "./channels/discord.js";
@@ -39,6 +39,17 @@ import {
   type SemanticMemoryCandidate,
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
+import {
+  ACCESS_TTL_SECONDS,
+  appTokenFromHeader,
+  createLoginCode,
+  isPkceChallenge,
+  redeemLoginCode,
+  refreshAppSession,
+  revokeAppSession,
+  signAccessToken,
+  verifyAccessToken,
+} from "./core/app-auth.js";
 import {
   buildClearSessionCookie,
   buildSetSessionCookie,
@@ -657,6 +668,12 @@ async function resolveUserId(db: D1Database, channel: string, senderId: string):
   return row ? row.user_id : `${channel}:${senderId}`;
 }
 
+/** The signed-in caller: the Android app's token if there is one, else the web cookie. */
+function sessionUserId(c: { req: { header: (name: string) => string | undefined } }): string | null {
+  const appToken = appTokenFromHeader(c.req.header("authorization"));
+  return appToken ? verifyAccessToken(appToken) : getSessionUserId(c.req.header("cookie"));
+}
+
 /**
  * Identity for an HTTP caller. A senderId from an unsigned request is just a string the caller
  * typed, so it can never name a real account: it gets a `web:` guest bucket (or the shared judge
@@ -666,7 +683,7 @@ async function resolveHttpUserId(
   c: { req: { header: (name: string) => string | undefined }; env: { DB: D1Database } },
   senderId: string
 ): Promise<string> {
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   if (sessionUid) return sessionUid;
   const linked = await resolveUserId(c.env.DB, "web", senderId);
   return linked === "usr-sandbox" ? linked : `web:${senderId}`;
@@ -4555,6 +4572,9 @@ const app = new Hono<{ Bindings: WorkerEnv }>();
 
 app.use("*", async (c, next) => {
   syncEnv(c.env);
+  // An expired app token must never fall through to a guest account: the app would look like it worked.
+  const appToken = appTokenFromHeader(c.req.header("authorization"));
+  if (appToken && !verifyAccessToken(appToken)) return c.json({ error: "invalid_token" }, 401);
   await next();
 });
 
@@ -4564,7 +4584,7 @@ app.get("/health", (c) =>
 
 app.get("/api/me", async (c) => {
   const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
-  let userId = getSessionUserId(c.req.header("cookie"));
+  let userId = sessionUserId(c);
   if (!userId) {
     userId = createGuestUserId();
     c.header("Set-Cookie", buildSetSessionCookie(userId, isHttps));
@@ -4585,6 +4605,37 @@ app.post("/auth/logout", (c) => {
   return c.json({ ok: true });
 });
 
+/** Android app: swap a one-time code, or a refresh token, for a new pair of tokens. */
+app.post("/auth/token", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const text = (key: string) => (typeof body?.[key] === "string" ? (body[key] as string) : "");
+  const grant =
+    body?.grant_type === "authorization_code"
+      ? await redeemLoginCode(c.env.DB, text("code"), text("code_verifier"))
+      : body?.grant_type === "refresh_token"
+        ? await refreshAppSession(c.env.DB, text("refresh_token"))
+        : null;
+  if (!grant) return c.json({ error: "invalid_grant" }, 400);
+  const user = await c.env.DB.prepare("SELECT id, name, email FROM users WHERE id = ?")
+    .bind(grant.userId)
+    .first<{ id: string; name: string | null; email: string }>();
+  if (!user) return c.json({ error: "invalid_grant" }, 400);
+  return c.json({
+    access_token: signAccessToken(user.id),
+    token_type: "Bearer",
+    expires_in: ACCESS_TTL_SECONDS,
+    refresh_token: grant.refreshToken,
+    user,
+  });
+});
+
+app.post("/auth/token/revoke", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
+  if (typeof body?.refresh_token === "string") await revokeAppSession(c.env.DB, body.refresh_token);
+  return c.json({ ok: true });
+});
+
 function getRequestOriginAndRpId(c: { req: { url: string; header(name: string): string | undefined } }): {
   origin: string;
   rpId: string;
@@ -4602,7 +4653,7 @@ function getRequestOriginAndRpId(c: { req: { url: string; header(name: string): 
 app.post("/api/auth/passkey/register/options", async (c) => {
   const db = c.env.DB;
   const { rpId, isHttps } = getRequestOriginAndRpId(c);
-  let userId = getSessionUserId(c.req.header("cookie"));
+  let userId = sessionUserId(c);
   if (!userId) {
     userId = createGuestUserId();
     c.header("Set-Cookie", buildSetSessionCookie(userId, isHttps));
@@ -4735,7 +4786,7 @@ app.post("/api/auth/passkey/login/verify", async (c) => {
 
 app.post("/message", async (c) => {
   const raw = await c.req.json().catch(() => null);
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   const tz = typeof raw?.timeZone === "string" && raw.timeZone.length <= 64 ? raw.timeZone : "UTC";
   const parsed = NormalizedMessageSchema.safeParse({
     channel: "web",
@@ -4805,7 +4856,7 @@ app.post("/api/upload-pdf", async (c) => {
   if (file.size === 0 || file.size > MAX_PDF_BYTES) {
     return c.json({ error: "PDF must be between 1 byte and 2 MB" }, 413);
   }
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   const rawSender = form?.get("senderId");
   const senderId =
     sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
@@ -4848,7 +4899,7 @@ app.post("/api/upload-pdf", async (c) => {
 });
 
 app.get("/api/messages", async (c) => {
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   if (!sessionUid) return c.json({ messages: [] });
   try {
     await ensureChatTable(c.env.DB);
@@ -4886,7 +4937,7 @@ app.get("/api/messages", async (c) => {
 });
 
 app.delete("/api/messages", async (c) => {
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   if (!sessionUid) return c.json({ ok: true });
   try {
     await ensureChatTable(c.env.DB);
@@ -5909,6 +5960,9 @@ app.delete("/api/credentials/:provider", async (c) => {
   return c.json({ ok: true });
 });
 
+const APP_STATE = "APP-";
+const APP_CALLBACK = "annie://auth/callback";
+
 app.get("/auth/google", async (c) => {
   const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
   if (!clientId) {
@@ -5920,7 +5974,11 @@ app.get("/auth/google", async (c) => {
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const origin = new URL(c.req.url).origin;
   const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${origin}/auth/google/callback`;
-  const returnTo = c.req.query("returnTo") === "chat" ? "CHAT-" : "";
+  const challenge = c.req.query("code_challenge");
+  const isApp = c.req.query("client") === "android";
+  if (isApp && !isPkceChallenge(challenge)) return c.json({ error: "code_challenge must be an S256 challenge" }, 400);
+  // The challenge rides in the state, which only counts if this exact value is in link_codes.
+  const returnTo = isApp ? `${APP_STATE}${challenge}-` : c.req.query("returnTo") === "chat" ? "CHAT-" : "";
   const state = `OAUTH-${returnTo}${randomBytes(16).toString("hex")}`;
   const exp = new Date(Date.now() + 10 * 60_000).toISOString();
   await c.env.DB.prepare("INSERT INTO link_codes (code, user_id, expires_at, used) VALUES (?, ?, ?, 0)").bind(state, userId, exp).run();
@@ -5938,9 +5996,19 @@ app.get("/auth/google", async (c) => {
 });
 
 app.get("/auth/google/callback", async (c) => {
+  const state = c.req.query("state") || "";
+  if (!state.startsWith(`OAUTH-${APP_STATE}`)) return finishGoogleSignIn(c, state, null);
+  if (c.req.query("error") === "access_denied") return c.redirect(`${APP_CALLBACK}?error=cancelled`);
+  const challenge = state.slice(`OAUTH-${APP_STATE}`.length).slice(0, 43);
+  const res = await finishGoogleSignIn(c, state, challenge);
+  // Every web-style error page means the same thing to the app.
+  return res.status === 302 ? res : c.redirect(`${APP_CALLBACK}?error=failed`);
+});
+
+/** Completes Google's redirect. With an app challenge it ends in a one-time code; without, in the web cookie. */
+async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: string, appChallenge: string | null): Promise<Response> {
   try {
     const code = c.req.query("code") || "";
-    const state = c.req.query("state") || "";
     if (!code || !state.startsWith("OAUTH-")) return c.json({ error: "Invalid OAuth state" }, 400);
 
     const row = await c.env.DB.prepare("SELECT user_id, expires_at, used FROM link_codes WHERE code = ?")
@@ -5980,6 +6048,7 @@ app.get("/auth/google/callback", async (c) => {
 
     // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
     let targetUserId = row.user_id;
+    let identified = false;
     const now = new Date().toISOString();
     const userInfoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${tok.access_token}` },
@@ -5991,6 +6060,7 @@ app.get("/auth/google/callback", async (c) => {
         const existingByEmail = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?")
           .bind(info.email)
           .first<{ id: string }>();
+        identified = true;
         targetUserId = existingByEmail?.id ?? `usr-g-${sha256(info.sub).slice(0, 12)}`;
         await c.env.DB.prepare(
           `INSERT INTO users (id, email, name, is_sandbox, created_at) VALUES (?, ?, ?, 0, ?)
@@ -6000,6 +6070,9 @@ app.get("/auth/google/callback", async (c) => {
           .run();
       }
     }
+
+    // The web flow can carry on as the guest who started it. The app has no guest to fall back to.
+    if (appChallenge && !identified) return c.json({ error: "Google did not confirm who signed in" }, 502);
 
     const encAccess = encryptSecret(tok.access_token);
     const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
@@ -6018,6 +6091,9 @@ app.get("/auth/google/callback", async (c) => {
         .run();
     }
 
+    if (appChallenge) {
+      return c.redirect(`${APP_CALLBACK}?code=${await createLoginCode(c.env.DB, targetUserId, appChallenge)}`);
+    }
     const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
     c.header("Set-Cookie", buildSetSessionCookie(targetUserId, isHttps));
     const dest = state.startsWith("OAUTH-CHAT-") ? "/?connected=google&returnTo=chat" : "/?connected=google";
@@ -6025,7 +6101,7 @@ app.get("/auth/google/callback", async (c) => {
   } catch (err) {
     return c.json({ error: `OAuth callback error: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
-});
+}
 
 app.get("/api/events", async (c) => {
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
@@ -6716,7 +6792,7 @@ app.post("/mcp", async (c) => {
     return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
   const db = c.env.DB;
-  const sessionUid = getSessionUserId(c.req.header("cookie"));
+  const sessionUid = sessionUserId(c);
   const userId = sessionUid ?? (await resolveUserId(db, "web", c.req.query("senderId") || "web-sandbox"));
 
   const out = await dispatchMcpJsonRpc(
@@ -6998,7 +7074,7 @@ app.post("/a2a", async (c) => {
   }
   // No user is named in the request, so only a signed session says whose calendar this is.
   // Friends' agents use the HMAC-signed /a2a/peer/:handle instead.
-  const userId = getSessionUserId(c.req.header("cookie"));
+  const userId = sessionUserId(c);
   if (!userId) {
     return c.json({ jsonrpc: "2.0", id: body.id ?? null, error: { code: -32001, message: "Authentication required; paired agents use /a2a/peer/:handle" } }, 401);
   }
