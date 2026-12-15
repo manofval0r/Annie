@@ -114,6 +114,24 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     return c.body(readFileSync(p, "utf8"), 200, { "Content-Type": "application/javascript" });
   });
 
+  // Files crawlers and link previews ask for. Cloudflare serves these from public/ on its own.
+  const rootFiles: Record<string, string> = {
+    "favicon.svg": "image/svg+xml",
+    "robots.txt": "text/plain; charset=utf-8",
+    "sitemap.xml": "application/xml; charset=utf-8",
+    "og-image.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+  };
+  for (const [file, type] of Object.entries(rootFiles)) {
+    app.get(`/${file}`, (c) => {
+      const p = join(publicDir, file);
+      if (!existsSync(p)) return c.notFound();
+      return c.body(readFileSync(p), 200, { "Content-Type": type });
+    });
+  }
+
   app.get("/assets/:filename", (c) => {
     const filename = c.req.param("filename");
     if (!/^[a-zA-Z0-9_-]+\.(js|css|svg|png|woff2|map)$/.test(filename)) return c.notFound();
