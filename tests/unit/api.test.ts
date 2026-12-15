@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,6 +143,58 @@ describe("Hono HTTP API, Sandbox, Artifacts & Proactive Tick", () => {
     const code = await post("/api/link-code", { senderId: "victim-web" });
     expect(((await code.json()) as { userId: string }).userId).toBe("web:victim-web");
     db.close();
+  });
+
+  it("POST /api/debug/tick only runs and returns the HTTP caller's own reminders", async () => {
+    const db = createDb(":memory:");
+    const app = createApp(db, {
+      artifactDir: makeDir(),
+      traceDir: makeDir(),
+      heartbeatDeps: { getRouteEta: async () => null, getWeather: async () => null, notify: async () => {} },
+    });
+    const due = new Date().toISOString();
+    const remind = db.prepare(
+      "INSERT INTO reminders (id, user_id, run_id, title, event_at, notify_at, channel, sender_id) VALUES (?, ?, ?, ?, ?, ?, 'web', 'x')"
+    );
+    remind.run("victim", "usr-g-victim000001", "run-v", "title-victim", due, due);
+    remind.run("own", "web:web-sandbox", "run-o", "title-own", due, due);
+
+    const res = await app.request("/api/debug/tick", { method: "POST" });
+    const tick = (await res.json()) as { processed: number; alerts: Array<{ body: string }> };
+    expect(tick.processed).toBe(1);
+    expect(tick.alerts.map((a) => a.body).join()).toContain("title-own");
+    expect(JSON.stringify(tick)).not.toContain("title-victim");
+    expect(db.prepare("SELECT status FROM reminders WHERE id = 'victim'").get()).toMatchObject({ status: "scheduled" });
+    db.close();
+  });
+
+  it("POST /api/voice-escalate dials a number only with the operator secret", async () => {
+    const dial = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", dial);
+    vi.stubEnv("TELNYX_API_KEY", "key");
+    vi.stubEnv("TELNYX_FROM_NUMBER", "+15550000000");
+    vi.stubEnv("TELEGRAM_WEBHOOK_SECRET", "op-secret");
+    const db = createDb(":memory:");
+    const app = createApp(db, { artifactDir: makeDir(), traceDir: makeDir() });
+    const escalate = (body: unknown, headers: Record<string, string> = {}) =>
+      app.request("/api/voice-escalate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const call = { toNumber: "+15551234567", message: "hi" };
+    try {
+      expect((await escalate(call)).status).toBe(401);
+      expect((await escalate(call, { authorization: "Bearer wrong-one" })).status).toBe(401);
+      expect((await escalate({ message: "hi" })).status).toBe(200);
+      expect(dial).not.toHaveBeenCalled();
+      expect((await escalate(call, { authorization: "Bearer op-secret" })).status).toBe(200);
+      expect(dial).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      db.close();
+    }
   });
 
   it("serves valid built assets and blocks traversal or invalid extensions", async () => {
