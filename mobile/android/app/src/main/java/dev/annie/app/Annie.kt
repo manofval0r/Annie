@@ -1,0 +1,311 @@
+package dev.annie.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.annie_core.Account
+import uniffi.annie_core.Action
+import uniffi.annie_core.AnnieException
+import uniffi.annie_core.Form
+import uniffi.annie_core.Message
+import uniffi.annie_core.Outcome
+import uniffi.annie_core.Progress
+import uniffi.annie_core.Screen
+import uniffi.annie_core.ScreenData
+import uniffi.annie_core.Session
+import uniffi.annie_core.Update
+import uniffi.annie_core.downloadUpdate
+import uniffi.annie_core.findUpdate
+import uniffi.annie_core.isDecision
+
+/** A reply on its way. */
+data class Working(val step: String = "Thinking", val text: String = "", val runId: String? = null)
+
+/**
+ * What the screens show. There is one for the whole process, so turning the phone or a trip to the
+ * browser doesn't lose anything. The rules live in Rust; this only runs them off the main thread.
+ */
+class Annie private constructor(private val context: Context) {
+    private val session = Session("https://anny-bre.pages.dev", KeystoreStore(context, "session"), KeystoreStore(context, "cache"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var account by mutableStateOf(session.account())
+        private set
+    var messages by mutableStateOf(session.messages())
+        private set
+    var working by mutableStateOf<Working?>(null)
+        private set
+    var online by mutableStateOf(true)
+        private set
+    val screens = mutableStateMapOf<Screen, ScreenData>()
+    var loading by mutableStateOf<Screen?>(null)
+        private set
+
+    /** One line for the person to read, then forget. */
+    var notice by mutableStateOf<String?>(null)
+    /** A page or app to open. The activity does it and clears this. */
+    var toOpen by mutableStateOf<String?>(null)
+    var draft by mutableStateOf("")
+    var signingIn by mutableStateOf(false)
+        private set
+    private var retryLink: String? = null
+
+    /** Downloaded and ready to install. */
+    var update by mutableStateOf<Update?>(null)
+        private set
+    var updating by mutableStateOf(false)
+        private set
+
+    init {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        online = network.activeNetwork != null
+        network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) = onMain {
+                online = true
+                catchUp()
+            }
+
+            override fun onLost(n: Network) = onMain { online = false }
+        })
+        findUpdate()
+    }
+
+    // ---- who ----
+
+    fun startAsGuest() = run {
+        work { session.startGuest() }
+        account = session.account()
+    }
+
+    fun startSignIn() {
+        toOpen = session.beginSignIn()
+    }
+
+    fun finishSignIn(link: String) {
+        signingIn = true
+        scope.launch {
+            try {
+                work { session.finishSignIn(link) }
+                forgetScreens()
+            } catch (e: AnnieException) {
+                when {
+                    e is AnnieException.Offline -> retryLink = link
+                    // An old link opened again is nothing to worry someone about.
+                    session.account() is Account.SignedIn -> Unit
+                    else -> notice = explain(e)
+                }
+            } finally {
+                signingIn = false
+                showAccount()
+            }
+            catchUp()
+        }
+    }
+
+    fun signOut() = run {
+        work { session.signOut() }
+        forgetScreens()
+        showAccount()
+    }
+
+    private fun forgetScreens() {
+        screens.clear()
+        draft = ""
+    }
+
+    private fun showAccount() {
+        account = session.account()
+        messages = session.messages()
+    }
+
+    /** Sends what was waiting and fetches what happened elsewhere. Quiet when there's no connection. */
+    fun catchUp() {
+        retryLink?.let { link ->
+            retryLink = null
+            return finishSignIn(link)
+        }
+        if (account is Account.Nobody || working != null) return
+        scope.launch {
+            try {
+                work { session.refreshAccount() }
+                if (messages.any { it.waiting }) deliver()
+                work { session.refreshMessages() }
+            } catch (_: AnnieException.Offline) {
+                // The waiting messages and the offline line already say so.
+            } catch (e: AnnieException) {
+                notice = explain(e)
+            }
+            showAccount()
+        }
+    }
+
+    // ---- chat ----
+
+    fun send(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (isDecision(clean)) return decide(clean)
+        run {
+            work { session.write(clean, now(), zone()) }
+            messages = session.messages()
+            if (working == null) deliver()
+        }
+    }
+
+    private suspend fun deliver() = withProgress { session.deliver(it) }
+
+    private fun decide(text: String) {
+        if (!online) {
+            notice = "You're offline. Answer this when you're connected, so it happens once and on time."
+            return
+        }
+        if (working != null) {
+            notice = "Let Annie finish this first."
+            return
+        }
+        run { withProgress { session.decide(text, now(), zone(), it) } }
+    }
+
+    private suspend fun withProgress(block: (Progress) -> Unit) {
+        working = Working()
+        try {
+            work { block(Report()) }
+        } catch (e: AnnieException.Offline) {
+            if (messages.none { it.waiting }) throw e
+        } finally {
+            working = null
+            messages = session.messages()
+        }
+        // Written while that was sending, so the sender may already have looked.
+        if (online && messages.any { it.waiting }) withProgress(block)
+    }
+
+    private inner class Report : Progress {
+        override fun started(runId: String) = onMain { working = working?.copy(runId = runId, step = "Thinking", text = "") }
+        override fun step(text: String) = onMain { working = working?.copy(step = text) }
+        override fun text(more: String) = onMain { working = working?.let { it.copy(text = it.text + more) } }
+    }
+
+    fun stop() {
+        val runId = working?.runId ?: return
+        working = working?.copy(step = "Stopping", runId = null)
+        run { work { session.stop(runId) } }
+    }
+
+    fun takeBack(message: Message) = run {
+        work { session.unwrite(message.id) }
+        messages = session.messages()
+        draft = message.text
+    }
+
+    fun clearMessages() = run {
+        work { session.clearMessages() }
+        messages = session.messages()
+    }
+
+    // ---- other screens ----
+
+    fun load(screen: Screen) {
+        loading = screen
+        scope.launch {
+            try {
+                screens[screen] = work { session.screen(screen, zone()) }
+            } catch (e: AnnieException) {
+                if (screen !in screens || e !is AnnieException.Offline) notice = explain(e)
+            }
+            if (loading == screen) loading = null
+        }
+    }
+
+    fun perform(action: Action.Call, screen: Screen) = change(screen) { session.call(action.method, action.path, action.body, action.done) }
+
+    fun submit(form: Form, values: Map<String, String>, screen: Screen, saved: () -> Unit) =
+        change(screen, saved) { session.submit(form, values) }
+
+    private fun change(screen: Screen, saved: () -> Unit = {}, block: () -> Outcome) = run {
+        val outcome = work(block)
+        saved()
+        outcome.message.takeIf { it.isNotEmpty() }?.let { notice = it }
+        outcome.open?.let { toOpen = it }
+        load(screen)
+    }
+
+    // ---- updates ----
+
+    /** Looks once per launch and downloads quietly. Problems wait for the next launch. */
+    private fun findUpdate() {
+        scope.launch {
+            try {
+                update = work {
+                    findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also { downloadUpdate(it, Updates.file(context).path) }
+                }
+            } catch (_: AnnieException) {
+            }
+        }
+    }
+
+    fun installUpdate() {
+        updating = true
+        scope.launch {
+            try {
+                work { Updates.install(context) }
+            } catch (_: IOException) {
+                notice = "The update couldn't be installed. Please try again later."
+            }
+            // If it works, Android replaces the app and this line never runs.
+            updating = false
+        }
+    }
+
+    // ---- small tools ----
+
+    private fun run(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: AnnieException) {
+                notice = explain(e)
+                if (e is AnnieException.SignedOut) showAccount()
+            }
+        }
+    }
+
+    private fun onMain(block: () -> Unit) {
+        scope.launch { block() }
+    }
+
+    private suspend fun <T> work(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private fun explain(e: AnnieException): String = when (e) {
+        is AnnieException.Cancelled -> "Sign-in cancelled."
+        is AnnieException.SignInFailed -> "Sign-in didn't finish. Please try again."
+        is AnnieException.SignedOut -> "You've been signed out. Please sign in again."
+        is AnnieException.Offline -> "No connection. Please try again when you're online."
+        is AnnieException.Refused -> e.reason
+        is AnnieException.Server -> "Annie's server had a problem. Please try again."
+    }
+
+    companion object {
+        @Volatile
+        private var instance: Annie? = null
+
+        fun get(context: Context): Annie = instance ?: synchronized(this) {
+            instance ?: Annie(context.applicationContext).also { instance = it }
+        }
+
+        private fun now() = Instant.now().toString()
+        private fun zone() = ZoneId.systemDefault().id
+    }
+}

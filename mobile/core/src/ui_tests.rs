@@ -1,0 +1,152 @@
+use super::*;
+
+fn sent(b: &Button) -> &str {
+    match &b.action {
+        Action::Send { text } | Action::Draft { text } => text,
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_card_the_server_sends_is_drawn() {
+    for (kind, extra) in [
+        ("connect", json!({})), ("calendar", json!({})), ("emails", json!({})), ("briefing", json!({})), ("news_prefs", json!({})),
+        ("browser", json!({})), ("a2a", json!({})), ("watcher", json!({})), ("plan", json!({})), ("search", json!({})),
+        ("currency", json!({ "amount": 1, "converted": 2 })), ("email_detail", json!({})), ("email_draft", json!({})),
+        ("subscriptions", json!({})), ("automation", json!({})),
+    ] {
+        let mut v = extra;
+        v["type"] = kind.into();
+        assert!(card(&v).is_some(), "{kind} with nothing else in it");
+    }
+    assert_eq!(card(&json!({ "type": "hologram" })), None);
+    assert_eq!(card(&json!(null)), None);
+}
+
+#[test]
+fn an_email_draft_asks_before_sending() {
+    let c = card(&json!({ "type": "email_draft", "approvalId": "apr-1a2b3c", "to": "bo@example.com", "subject": "Lease", "body": "Hi" })).unwrap();
+    assert!(c.approval);
+    assert_eq!(c.title, "Send to bo@example.com?");
+    assert_eq!(c.buttons.iter().map(sent).collect::<Vec<_>>(), ["YES apr-1a2b3c", "NO apr-1a2b3c"]);
+    assert!(c.buttons.iter().all(|b| is_decision(sent(b))));
+}
+
+#[test]
+fn a_booking_offers_free_seats_until_one_is_held() {
+    let mut v = json!({ "type": "a2a", "venueName": "Nova", "slotLabel": "8pm", "seatGrid": [
+        { "id": "E1", "status": "taken" }, { "id": "E2", "status": "available" },
+    ] });
+    let c = card(&v).unwrap();
+    assert_eq!(c.buttons.iter().map(sent).collect::<Vec<_>>(), ["Hold seat E2 for Nova"]);
+    assert!(!c.approval);
+    v["approvalId"] = "apr-9".into();
+    assert!(card(&v).unwrap().approval);
+}
+
+#[test]
+fn only_real_decisions_count_as_decisions() {
+    assert!(is_decision("YES apr-1a2b3c"));
+    assert!(is_decision(" no  APR-1a2b3c "));
+    for text in ["yes", "Yes please", "No thanks apr-1", "YES disconnect", ""] {
+        assert!(!is_decision(text), "{text}");
+    }
+}
+
+#[test]
+fn links_from_the_web_cannot_open_anything_else() {
+    for bad in ["javascript:alert(1)", "intent://x#Intent;end", "file:///data", "tel:123", "https://", "https://a b", "annie://auth/callback?code=x"] {
+        assert_eq!(open("Open", bad), None, "{bad}");
+    }
+    assert!(open("Open", " https://example.com/a?b=c ").is_some());
+    let c = card(&json!({ "type": "connect", "ctaLabel": "Go", "actionUrl": "javascript:alert(1)" })).unwrap();
+    assert!(c.buttons.is_empty());
+    let c = card(&json!({ "type": "connect", "ctaLabel": "Connect", "actionUrl": "/auth/google?returnTo=chat" })).unwrap();
+    assert_eq!(c.buttons[0].action, Action::SignIn);
+}
+
+#[test]
+fn money_reads_like_money() {
+    for (amount, want) in [(0.0, "0 NGN"), (5.5, "5.50 NGN"), (1234567.891, "1,234,567.89 NGN"), (-1200.0, "-1,200 NGN"), (999.999, "1,000 NGN"), (-0.5, "-0.50 NGN")] {
+        assert_eq!(money(amount, "NGN"), want);
+    }
+}
+
+#[test]
+fn autopilot_puts_decisions_first_and_hides_finished_things() {
+    let sections = autopilot(&json!({
+        "reminders": [
+            { "id": "r1", "title": "Call mum", "eventAt": "2026-12-16T17:00:00Z", "status": "scheduled" },
+            { "id": "r2", "title": "Old", "status": "sent" },
+        ],
+        "pendingApprovals": [{ "id": "apr-1", "summary": "Send email to Bo: Lease" }],
+        "peerProposals": [{ "id": "p1", "title": "Lunch", "state": "confirmed" }],
+        "automations": [{ "id": "a/1", "title": "Rent", "status": "paused", "nextRunAt": "2026-12-20T08:00:00Z" }],
+    }));
+    let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Waiting for your OK", "Reminders", "Automations"]);
+    assert_eq!(sections[1].rows.len(), 1);
+
+    let rent = &sections[2].rows[0];
+    assert_eq!((rent.detail.as_str(), &rent.at), ("Paused", &None));
+    assert_eq!(rent.buttons[0].label, "Resume");
+    assert!(matches!(&rent.buttons[2], Button { confirm: Some(_), action: Action::Call { path, .. }, .. } if path == "/api/automations/a%2F1"));
+}
+
+#[test]
+fn a_plan_can_only_be_answered_by_the_side_still_deciding() {
+    let plan = |role: &str, guest: &str| {
+        let v = json!({ "peerProposals": [{ "id": "p", "title": "Lunch", "role": role, "hostStatus": "approved", "guestStatus": guest, "state": "pending_guest" }] });
+        autopilot(&v)[0].rows[0].buttons.len()
+    };
+    assert_eq!(plan("guest", "pending"), 2);
+    assert_eq!(plan("host", "pending"), 0);
+    assert_eq!(plan("guest", "approved"), 0);
+}
+
+#[test]
+fn an_empty_autopilot_shows_how_to_start() {
+    assert_eq!(autopilot(&json!({}))[0].buttons.len(), 3);
+}
+
+#[test]
+fn integrations_survive_parts_that_failed_to_load() {
+    let sections = integrations(&json!({}));
+    assert_eq!(sections.len(), 7);
+    assert_eq!(sections[0].rows[0].buttons[0].label, "Connect");
+}
+
+#[test]
+fn integrations_show_what_is_connected() {
+    let sections = integrations(&json!({
+        "connections": { "connections": [{ "provider": "google_gmail" }, { "provider": "github" }], "discordConfigured": true },
+        "digest": { "preferences": [{ "section": "holiday", "muted": 1 }] },
+        "quiet": { "quietEnabled": true, "quietStart": 0, "quietEnd": 7, "timezone": "Africa/Lagos" },
+    }));
+    let labels: Vec<&str> = sections[0].rows.iter().map(|r| r.buttons[0].label.as_str()).collect();
+    assert_eq!(labels, ["Reconnect", "Disconnect", "Connect", "Disconnect", "Connect"]);
+    let prefs = &sections[5].rows;
+    assert_eq!(prefs[0].detail, "0:00 to 7:00");
+    assert_eq!((prefs[4].detail.as_str(), prefs[4].buttons[0].label.as_str()), ("Hidden", "Show"));
+}
+
+#[test]
+fn activity_groups_steps_by_request_in_order() {
+    let sections = activity(&json!({ "events": [
+        { "runId": "r2", "type": "reply", "summary": "Done" },
+        { "runId": "r1", "type": "reply", "summary": "Hi" },
+        { "runId": "r2", "type": "ingress", "summary": "Got it" },
+    ] }));
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[0].rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Ingress", "Reply"]);
+}
+
+#[test]
+fn outcomes_say_what_happened() {
+    let link = outcome("/api/link-code", &json!({ "linkCode": "LINK-123456" }), "");
+    assert_eq!(link.open.as_deref(), Some("https://t.me/nianniebot?start=LINK-123456"));
+    assert_eq!(outcome("/api/runs/r/verify", &json!({ "valid": true, "count": 4 }), "").message, "Not altered: all 4 steps check out");
+    assert_eq!(outcome("/api/runs/r/verify", &json!({ "valid": false }), "").message, "This record has been altered");
+    assert_eq!(outcome("/api/expenses/sync-gmail", &json!({ "added": 1 }), "").message, "Added 1 receipt");
+    assert_eq!(outcome("/api/places", &json!({ "ok": true }), "Saved").message, "Saved");
+}
