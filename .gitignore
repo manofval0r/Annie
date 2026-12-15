@@ -13,3 +13,6 @@ Thumbs.db
 
 # Builds, signing keys and working files kept on this computer only
 local/
+
+# Firebase config for the app (kept in local/firebase/)
+mobile/android/app/google-services.json

@@ -121,4 +121,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.11.0")
+    // Push only. No analytics.
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
 }
+
+// The Firebase file stays out of git. Without it the app still builds, it just can't receive push.
+if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
