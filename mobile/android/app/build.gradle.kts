@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "dev.annie.app"
     compileSdkVersion("android-36.1")
+    buildToolsVersion = "36.1.0" // AGP 8.10 defaults to 35.0.0 and would try to download it
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
@@ -40,7 +41,21 @@ val coreDir = rootDir.resolve("../core")
 val jniOut = layout.buildDirectory.dir("rust/jniLibs")
 val kotlinOut = layout.buildDirectory.dir("rust/kotlin")
 // The Gradle daemon may predate the Rust install, so don't rely on PATH.
-val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "").let { if (it.exists()) it.absolutePath else "cargo" }
+val isWindows = System.getProperty("os.name").startsWith("Windows")
+val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo" + if (isWindows) ".exe" else "").let { if (it.exists()) it.absolutePath else "cargo" }
+
+// The windows-gnu host toolchain needs `dlltool` (for raw-dylib imports in host crates) and the
+// one rustup ships can't run without GNU `as`. The NDK's llvm-dlltool can, under that name.
+val hostTools = layout.buildDirectory.dir("rust/hosttools")
+fun Exec.useRustHostTools() = doFirst {
+    environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
+    if (isWindows) {
+        val tools = hostTools.get().asFile.apply { mkdirs() }
+        android.ndkDirectory.resolve("toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-dlltool.exe")
+            .copyTo(tools.resolve("dlltool.exe"), overwrite = true)
+        environment("PATH", tools.absolutePath + File.pathSeparator + System.getenv("PATH"))
+    }
+}
 
 val cargoNdk by tasks.registering(Exec::class) {
     group = "rust"
@@ -48,7 +63,7 @@ val cargoNdk by tasks.registering(Exec::class) {
     inputs.dir(coreDir.resolve("src"))
     inputs.files(coreDir.resolve("Cargo.toml"), coreDir.resolve("Cargo.lock"), coreDir.resolve(".cargo/config.toml"), coreDir.resolve("../rust-toolchain.toml"))
     outputs.dir(jniOut)
-    doFirst { environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath) }
+    useRustHostTools()
     commandLine(cargo, "ndk", "-t", "arm64-v8a", "--platform", "29", "-o", jniOut.get().asFile.absolutePath, "build", "--release")
 }
 
@@ -59,6 +74,7 @@ val uniffiBindgen by tasks.registering(Exec::class) {
     inputs.dir(jniOut)
     outputs.dir(kotlinOut)
     doFirst { delete(kotlinOut) }
+    useRustHostTools()
     commandLine(
         cargo, "run", "--features", "cli", "--bin", "uniffi-bindgen", "--",
         "generate", "--language", "kotlin", "--no-format",

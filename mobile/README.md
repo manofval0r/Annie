@@ -33,7 +33,13 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 .\gradlew.bat :app:installDebug
 ```
 
-Gradle runs `cargoNdk` (Rust → `libannie_core.so`) and `uniffiBindgen` (Kotlin bindings) before compiling. Rust tests: `cargo test` in `core/`.
+Gradle runs `cargoNdk` (Rust → `libannie_core.so`) and `uniffiBindgen` (Kotlin bindings) before compiling.
+
+Rust tests: `cargo test` in `core/`. On Windows the GNU toolchain needs a working `dlltool` for host builds (the one rustup ships needs GNU `as`, which isn't installed). Gradle handles this itself; to run `cargo` by hand, copy the NDK's `llvm-dlltool.exe` to a folder on your `PATH` as `dlltool.exe` first:
+
+```powershell
+$tools = "$env:LOCALAPPDATA\annie-rust-setup\tools"; New-Item -ItemType Directory -Force $tools | Out-Null; Copy-Item "$env:LOCALAPPDATA\Android\Sdk\ndk\27.1.12297006\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-dlltool.exe" "$tools\dlltool.exe"; $env:Path = "$tools;$env:Path"
+```
 
 ## Why these versions
 
