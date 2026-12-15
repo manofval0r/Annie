@@ -11,7 +11,8 @@ function getSessionSecret(): string {
   return (ephemeralSessionSecret ??= randomBytes(32).toString("hex"));
 }
 
-function hmacSign(data: string): string {
+/** Signs with the session key. Other token kinds must prefix `data` so one can never pass as another. */
+export function hmacSign(data: string): string {
   return createHmac("sha256", getSessionSecret()).update(data, "utf8").digest("base64url");
 }
 

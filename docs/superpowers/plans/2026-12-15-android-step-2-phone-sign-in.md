@@ -49,7 +49,7 @@
 ### Task 1: Token functions
 **Files:** Create `src/core/app-auth.ts`, `migrations/0018_app_sessions.sql`; modify `src/core/session.ts`; test `tests/unit/app-auth.test.ts`.
 
-**Produces:** `signAccessToken(userId, nowMs?)`, `verifyAccessToken(token, nowMs?)`, `isAppToken(authorization)`, `isPkceChallenge(v)`, `createLoginCode(db, userId, challenge, nowMs?)`, `redeemLoginCode(db, code, verifier, nowMs?)`, `refreshAppSession(db, refreshToken, nowMs?)`, `revokeAppSession(db, refreshToken)`.
+**Produces:** `signAccessToken(userId, nowMs?)`, `verifyAccessToken(token, nowMs?)`, `appTokenFromHeader(authorization)`, `isPkceChallenge(v)`, `createLoginCode(db, userId, challenge, nowMs?)`, `redeemLoginCode(db, code, verifier, nowMs?)`, `refreshAppSession(db, refreshToken, nowMs?)`, `revokeAppSession(db, refreshToken)`.
 
 - [ ] Tests: token kinds don't mix; expiry; tampering; code single use, wrong verifier, expiry; rotation, retry within 2 minutes, reuse after it ends the session; revoke; forged token can't end a session.
 - [ ] Watch them fail, implement, watch them pass, commit.
