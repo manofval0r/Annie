@@ -78,6 +78,7 @@ import {
 import { isDemoAgentUrl } from "./tools/cinemas.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
+import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
 import {
   browseUrl,
   checkWatchedUrlSmart,
@@ -382,7 +383,24 @@ function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
   return `${day} at ${time}`;
 }
 
+const chatTableReady = new WeakSet<object>();
+
+/** Which subject group a new message belongs to, judged against the person's last 30 days of questions. */
+async function subjectFor(db: D1Database, userId: string, text: string, intent: string): Promise<SubjectGroup> {
+  const since = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+  const recent = await db
+    .prepare(
+      "SELECT group_id AS groupId, group_name AS groupName, text, created_at AS ts FROM chat_messages WHERE user_id = ? AND role = 'user' AND group_id LIKE 'topic:%' AND created_at >= ? ORDER BY created_at DESC LIMIT 200"
+    )
+    .bind(userId, since)
+    .all<RecentTurn>()
+    .then((r) => r.results)
+    .catch(() => [] as RecentTurn[]);
+  return assignSubject({ text, intent, recent });
+}
+
 async function ensureChatTable(db: D1Database): Promise<void> {
+  if (chatTableReady.has(db)) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS chat_messages (
@@ -405,6 +423,15 @@ async function ensureChatTable(db: D1Database): Promise<void> {
   } catch {
     // column already exists
   }
+  // Subject groups (round: honest booking). Each add is safe to repeat.
+  for (const col of ["group_id TEXT", "group_name TEXT", "small_talk INTEGER NOT NULL DEFAULT 0"]) {
+    try {
+      await db.prepare(`ALTER TABLE chat_messages ADD COLUMN ${col}`).run();
+    } catch {
+      // column already exists
+    }
+  }
+  chatTableReady.add(db);
 }
 
 interface CalendarEventCardItem {
@@ -913,13 +940,16 @@ async function runD1Pipeline(
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
     try {
       await ensureChatTable(db);
+      const subject = await subjectFor(db, userId, msg.text, intent);
       await db
-        .prepare("INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?)")
-        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), msg.channel, runId, now.toISOString())
+        .prepare(
+          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, created_at, group_id, group_name, small_talk) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), msg.channel, runId, now.toISOString(), subject.groupId, subject.groupName, subject.smallTalk ? 1 : 0)
         .run();
       await db
         .prepare(
-          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, reminder_id, ui_card_json, used_tools_json, created_at) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, reminder_id, ui_card_json, used_tools_json, created_at, group_id, group_name, small_talk) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           `a-${runId}`,
@@ -930,7 +960,10 @@ async function runD1Pipeline(
           typeof extra.reminderId === "string" ? extra.reminderId : null,
           uiCard ? JSON.stringify(uiCard) : null,
           Array.isArray(extra.usedTools) ? JSON.stringify(extra.usedTools) : null,
-          doneAt
+          doneAt,
+          subject.groupId,
+          subject.groupName,
+          subject.smallTalk ? 1 : 0
         )
         .run();
     } catch {
@@ -5077,7 +5110,8 @@ app.get("/api/messages", async (c) => {
   try {
     await ensureChatTable(c.env.DB);
     const res = await c.env.DB.prepare(
-      `SELECT id, role, text, channel, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts
+      `SELECT id, role, text, channel, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts,
+              group_id as groupId, group_name as groupName, small_talk as smallTalk
        FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80`
     )
       .bind(sessionUid)
@@ -5091,6 +5125,9 @@ app.get("/api/messages", async (c) => {
         uiCardJson: string | null;
         usedToolsJson: string | null;
         ts: string;
+        groupId: string | null;
+        groupName: string | null;
+        smallTalk: number | null;
       }>();
     const messages = res.results.reverse().map((r) => ({
       id: r.id,
@@ -5102,6 +5139,9 @@ app.get("/api/messages", async (c) => {
       reminderId: r.reminderId ?? undefined,
       uiCard: r.uiCardJson ? JSON.parse(r.uiCardJson) : undefined,
       usedTools: r.usedToolsJson ? JSON.parse(r.usedToolsJson) : undefined,
+      groupId: r.groupId ?? undefined,
+      groupName: r.groupName ?? undefined,
+      smallTalk: r.smallTalk === 1,
     }));
     return c.json({ messages });
   } catch {
