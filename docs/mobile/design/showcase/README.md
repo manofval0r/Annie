@@ -78,7 +78,8 @@ Everything running, as notification-sized cards with one layout per kind of job.
 | Group headings in the chat | A line with Annie's ears on the name | `main.js` | Same groups as the dial |
 | Find, copy as text | Dims what does not match, rolls to the nearest match | `drawer.js` | Nothing needed |
 | Dropdown | Replaces the phone's own, used by the currency card | `drop.js` | Nothing needed |
-| Cinema ticket | Times, seats, hold timer, stub that tears off when booked | `cards.js` | Card type `a2a`. **The server's cinema is simulated, and so is its booking code.** Until a real cinema is connected, people must see "I can't book there yet" |
+| Cinema ticket (card 1) | For cinemas with an agent: times, seats, hold timer, stub that tears off when booked | `cards.js` | Card type `a2a`. **The server's cinema is simulated.** It needs a real agent |
+| Booking in the background (card 2) | For cinemas without an agent: Annie books through their website, steps tick over, paying waits for a yes | `cards.js` | New card type. Annie must tell the two kinds of cinema apart |
 | Page she read | The page, a summary, its links | `cards.js` | Card type `browser` |
 | Page she is watching | Looking, nothing new, changed, stopped | `cards.js` | Card type `watcher`, checked every 5 minutes. Was and now are not in the card yet |
 | Export as JSON | One file, the web's format | `drawer.js` | Built on the web (`handleExportChatJson`), not in the app |

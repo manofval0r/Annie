@@ -14,8 +14,13 @@ export const ticket = `<article class="card tkt" data-s="held"><div class="tmain
     <div class="acts"><button class="b p" data-book>Book 2 seats</button><button class="b" data-nob>Let them go</button></div></div>
   <div class="perf" aria-hidden="true"></div><div class="stub"><div class="bars">${code('dune')}</div><div><b class="cc">Not booked yet</b><span class="cs">Grand Cinema IMAX</span></div></div></article>`;
 
-// When the cinema is not one she can book with, she says so and helps with the rest.
-export const noTicket = `<article class="card nobook">${ears}<div class="pad"><h3 class="lead">I can’t book there yet</h3><p class="sub">Palms Cinema doesn’t take bookings from Annie. You can buy on their page, and I’ll keep the evening free.</p><div class="acts"><button class="b p">Open their page</button><button class="b" data-hold>Hold 7 to 10 PM</button></div></div></article>`;
+// Cinemas with no agent: Annie books through their website, in the background, and says where she is.
+const STEPS = ['Opened palmscinema.ng', 'Picked Dune, 8:30 PM', 'Chose seats F4 and F5', 'Paying ₦9,000'];
+export const noTicket = `<article class="card tkt bg" data-s="run" data-n="0"><div class="tmain"><div class="film"><span>Palms Cinema · through their website</span><h3>Dune</h3></div><div class="tfacts"><div><small>Tonight</small><b>8:30<small>PM</small></b></div><div><small>Seats</small><b>F4, F5</b></div></div></div>
+  <div class="tbody"><div class="bgs">${badge('busy', 'Booking in the background')}<ol class="steps">${STEPS.map((t, i) => `<li data-i="${i}"><i></i><span>${t}</span></li>`).join('')}</ol></div>
+    <div class="shotbox"><div class="wbar"><i></i><i></i><i></i><span>palmscinema.ng</span></div><div class="wpg"><u></u><u></u><u></u><b class="mini"></b></div></div>
+    <p class="tnote2">You can leave. She tells you when the ticket is in your email.</p><div class="acts"><button class="b p" data-pay hidden>Pay ₦9,000</button><button class="b" data-stopbook>Stop</button></div></div>
+  <div class="perf" aria-hidden="true"></div><div class="stub"><div class="bars">${code('palms')}</div><div><b class="cc">Not booked yet</b><span class="cs">Palms Cinema</span></div></div></article>`;
 
 // ---- a page she read ----
 const win = (domain, body, cls = '') => `<div class="win ${cls}"><div class="wbar"><i></i><i></i><i></i><span>${domain}</span></div><div class="wpage">${body}</div></div>`;
@@ -37,7 +42,12 @@ export function mount(chat, { toast, pageArt, go }) {
   setInterval(() => { if (t.dataset.s !== 'held' || !t.offsetParent) return; left = Math.max(0, left - 1); const e = $('.left2', t); if (e) e.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }, 1000);
   $('[data-book]', t).onclick = async () => { t.dataset.s = 'booked'; await wait(420); $('.cc', t).textContent = 'TKT-4F91C2'; $('.cs', t).textContent = 'Show this at the door'; };
   $('[data-nob]', t).onclick = () => { t.dataset.s = 'gone'; $('.cc', t).textContent = 'Seats released'; seats = []; paint(); };
-  $('[data-hold]').onclick = (e) => { e.target.textContent = 'Held'; e.target.disabled = true; };
+  // Background booking: each step lights in turn. Paying waits for a yes, and she says so.
+  const bg = $('.tkt.bg'), steps = [...bg.querySelectorAll('.steps li')]; let run = 0;
+  const play = async () => { const r = ++run; bg.dataset.s = 'run'; steps.forEach((x) => x.removeAttribute('data-d')); $('[data-pay]', bg).hidden = true; $('.bgs .tag', bg).outerHTML = badge('busy', 'Booking in the background'); for (let i = 0; i < 3; i++) { await wait(1500); if (r !== run) return; steps[i].dataset.d = 1; bg.dataset.n = i + 1; } await wait(1200); if (r !== run) return; bg.dataset.s = 'ask'; $('.bgs .tag', bg).outerHTML = badge('wait', 'Needs your OK to pay'); $('[data-pay]', bg).hidden = false; };
+  new IntersectionObserver((es) => { if (es[0].isIntersecting && !bg.dataset.seen) { bg.dataset.seen = 1; play(); } }, { threshold: .5 }).observe(bg);
+  $('[data-pay]', bg).onclick = async () => { $('[data-pay]', bg).hidden = true; bg.dataset.s = 'paying'; $('.bgs .tag', bg).outerHTML = badge('busy', 'Paying'); await wait(1600); steps[3].dataset.d = 1; bg.dataset.s = 'booked'; $('.bgs .tag', bg).outerHTML = badge('ok', 'Booked'); $('.cc', bg).textContent = 'PAL-7Q2K9X'; $('.cs', bg).textContent = 'Sent to your email too'; };
+  $('[data-stopbook]', bg).onclick = () => { run++; bg.dataset.s = 'stopped'; $('.bgs .tag', bg).outerHTML = badge('off', 'Stopped. Nothing paid'); $('[data-pay]', bg).hidden = true; };
   // Watching: in this mockup the first check finds nothing and the second finds a new price.
   const w = $('[data-w]'); let n = 0, busy = false;
   $('[data-check]', w).onclick = async () => { if (busy) return; busy = true; w.dataset.w = 'check'; $('.wst', w).innerHTML = badge('busy', 'Looking'); pageArt.replay(); await wait(1900); n++; if (n % 2) { w.dataset.w = 'on'; $('.wst', w).innerHTML = badge('watch', 'On the lookout'); $('.wl', w).textContent = 'Checked just now. Nothing has changed'; $('.wp', w).textContent = '₦612,000'; } else { w.dataset.w = 'new'; $('.wst', w).innerHTML = badge('wait', 'It changed'); $('.wp', w).innerHTML = '<s>₦612,000</s>₦589,000'; $('.wl', w).textContent = '₦23,000 less than this morning'; } busy = false; };

@@ -71,7 +71,7 @@ const turns = [
   ['watch', 'Watching a page', 'Tell me if it gets cheaper', 'I’ll keep an eye on it.', Cards.watch],
   ['thx', '', 'Thanks', 'Any time.', ''],
   ['ticket', 'Cinema ticket', 'Two tickets for Dune tonight at Grand Cinema', 'These two are the best left in the middle.', Cards.ticket],
-  ['noticket', 'Cinema not supported', 'Can you book Palms Cinema instead?', '', Cards.noTicket],
+  ['noticket', 'Cinema without an agent', 'Can you book Palms Cinema instead?', 'Palms doesn’t offer bookings to assistants, so I’m using their website.', Cards.noTicket],
   ['holiday', 'Brief on a holiday', 'Brief me for today', 'Merry Christmas. Nothing needs you until 2.', `<article class="card brief holi"><div class="band sceneCard">${scene}<div class="date"><p>Friday 25 December</p><h3>Christmas<br>Day</h3><p>Public holiday</p></div><div class="wx"><b>−2°</b>Snowing</div></div>
     <section class="sec"><h4>Today <span>1 thing</span></h4><div class="day">${ev('f', '2 PM', '3 h', 'Lunch at mum’s', 'Family', 'leave by 1:20', 74)}</div></section>
     <div class="two"><div class="mod"><h4>Unread</h4><div class="big">2</div><ul class="who"><li>Tobi <span>Merry Christmas!</span></li></ul></div><div class="mod"><h4>Next up</h4><div class="big">Mon 28</div><ul class="who"><li>Stand-up <span>9:00</span></li></ul></div></div>
