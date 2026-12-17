@@ -57,7 +57,7 @@ const activity = `${run('Call mum at 6', 'You asked at 9:38', [['Understood', 'A
   ${run('Email to Ife', 'You asked at 9:40', [['Understood', 'Tell Ife you’ll be there by 1:30'], ['Wrote a draft', 'Nothing has been sent'], ['Waiting', 'Only you can send it']], ['wait', 'Needs your OK'])}
   ${run('PS5 on Jumia', 'On repeat, 9:39', [['Opened the page', 'jumia.com.ng'], ['Compared prices', 'Down from ₦612,000 to ₦589,000']], ['ok', 'Told you'])}
   <p class="hint">Every step is kept in a record that can’t be changed quietly.</p>`;
-export const html = `<div class="segm" role="tablist" data-cat-perch><button role="tab" aria-selected="true" data-p="services">Services</button><button role="tab" aria-selected="false" data-p="activity">Activity</button></div><div class="part" data-part="services">${services}</div><div class="part" data-part="activity" hidden>${activity}</div>`;
+export const html = `<div class="segm" role="tablist"><button role="tab" aria-selected="true" data-p="services">Services</button><button role="tab" aria-selected="false" data-p="activity">Activity</button></div><div class="part" data-part="services">${services}</div><div class="part" data-part="activity" hidden>${activity}</div>`;
 
 const sheetHtml = (s) => `<div class="grab"></div><div class="shh ${s.id}"><h3 id="shT">${s.name}</h3><p>${s.st ? s.as : s.line}</p>${s.st ? badge(...s.st) : ''}</div>
   ${s.st?.[0] === 'wait' ? `<p class="why2">${s.fact}. Your other calendars still work.</p>` : ''}

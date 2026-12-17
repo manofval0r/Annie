@@ -5,6 +5,7 @@ A phone-sized, working mockup: the chat with seven finished cards, plus Autopilo
 ![Dark](preview-dark.jpg)
 ![Light, rain and sent states](preview-light.jpg)
 ![Autopilot and Integrations](preview-screens.jpg)
+![Empty chat, chat menu, Settings, bottom bar](preview-app.jpg)
 ![What 3D Annie can do](preview-annie.jpg)
 ![2D Annie, drawn from the same skeleton](preview-annie-2d.png)
 
@@ -66,6 +67,26 @@ Everything running, as notification-sized cards with one layout per kind of job.
 - **2D Annie tours the blocks,** and the one she is on shows something recent. Hold her to carry her.
 - **Linked chats, places and preferences** follow. The map is a drawing, not a real map.
 - **Activity** tells each request as a short story in plain words.
+
+## The chat's furniture, and Settings
+
+| Part | What it does | Where | Behind it today |
+|---|---|---|---|
+| Top-right pill | Menu and Settings on the chat, Settings alone elsewhere | `drawer.js` | Nothing needed |
+| Find, topics, copy as text | Search and filter what is on the phone | `drawer.js` | Topics exist on the web (`structuredTurns` in `App.tsx`) |
+| Export as JSON | One file, the web's format | `drawer.js` | Built on the web (`handleExportChatJson`), not in the app |
+| Fold small talk, clean page | Hide fillers, or start blank with history one tap away | `drawer.js` | Both on the web |
+| Clear this chat | Asks in place, then offers Undo | `drawer.js` | Server call exists. **Undo needs the call held back about 5 seconds** |
+| Attach | Photo, camera or file, up to four, shown above the input | `drawer.js` | **The server takes PDF only, up to 2 MB** (`/api/upload-pdf`). Photos and other files must be built |
+| Empty chat | 3D Annie on the app's own background, lit for the hour. She follows your finger and looks down as you type | `empty.js` | Suggestions should come from what is connected, as on the web |
+| Theme, text size | Drag the sun across to change it | `settings.js` | Phone only |
+| Quiet hours | Drag either end, whole hours | `settings.js` | `/api/preferences/quiet-hours` |
+| Your brief | Pick the sections | `settings.js` | `/api/digest/preferences`. Section names to be matched |
+| Passkey, this phone | Add, see | `settings.js` | Endpoints exist |
+| Export everything, delete account | | `settings.js` | **Not built on the server.** Google Play requires account deletion |
+| Check for updates | Looking, latest, new version, downloading, restart | `settings.js` | The app already updates itself (`Updates.kt`). It needs a button |
+
+`slide()` in `pill.js` gives any group of options the moving marker. `hop()` moves the ears on the bottom bar.
 
 ## Annie's own language
 

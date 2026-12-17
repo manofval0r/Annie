@@ -52,7 +52,7 @@ export const flowFor = (h = new Date().getHours()) => (h >= 19 || h < 5 ? 'rise'
 const at = (rows, s) => { let i = 0; while (i < rows.length - 2 && s > rows[i + 1][0]) i++; const a = rows[i], b = rows[i + 1], k = clamp((s - a[0]) / (b[0] - a[0])); return [a, b, k]; };
 const curve = (rows, s) => { const [a, b, k] = at(rows, s); return a.slice(1).map((v, i) => mix(v, b[i + 1], k)); };
 
-class Actor {
+export class Actor {
   constructor(cat, x, f) { Object.assign(this, { cat, x, f, q: [], t: 0, T: 0, p: null, was: null, loop: null, i: 0, show: 0, want: 0 }); }
   play(list, loop) { this.q = list; this.loop = loop; this.i = 0; this.next(); }
   next() { this.now = this.q.shift() || (this.loop ? this.loop.do[this.i++ % this.loop.do.length] : ['sit', 4]); this.t = 0; this.was = this.p; this.x0 = this.x; this.f0 = this.f; const o = this.now[2]; this.x1 = o?.x ?? (this.loop && !this.q.length ? this.loop.x : this.x); this.f1 = o?.f ?? (this.q.length || o ? this.f : this.loop?.f ?? this.f); this.plan = null; if (this.now[0] === 'jump') { this.plan = jumpPlan(Math.abs(this.x1 - this.x) / this.cat.size); this.now = ['jump', this.plan.end, o]; } }
@@ -62,7 +62,7 @@ class Actor {
   act(m, d) { if (this.plan) return; const l = this.loop; this.q = [[m, d, { x: this.x, f: this.f }]]; this.loop = l; this.next(); }
   step(dt, look) {
     this.t += dt; this.T += dt; if (this.now && this.t >= this.now[1]) this.next(); const [m, d] = this.now, J = this.plan && jumpAt(this.t, this.plan);
-    let p = J ? J.p : MOVES[m](this.t, { t: this.T, look }); const e = J ? .10 : m === 'crouch' ? .30 : .5; if (this.was && this.t < e) p = blend(this.was, p, sm(this.t / e)); this.p = p;
+    let p = J ? J.p : MOVES[m](m === 'walk' ? Math.abs(this.x - this.x0) / this.cat.size : this.t, { t: this.T, look }); const e = J ? .10 : m === 'crouch' ? .30 : .5; if (this.was && this.t < e) p = blend(this.was, p, sm(this.t / e)); this.p = p;
     this.x = J ? this.x0 + Math.sign(this.x1 - this.x0) * J.x * this.cat.size : mix(this.x0, this.x1, m === 'walk' ? mix(this.t / d, sm(this.t / d), .3) : sm(this.t / .5)); this.f = mix(this.f0, this.f1, sm(this.t / .55));
     this.show += (this.want - this.show) * Math.min(1, dt * 6); return p;
   }

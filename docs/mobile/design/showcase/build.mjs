@@ -8,6 +8,6 @@ const here = dirname(fileURLToPath(import.meta.url)), dep = resolve(process.argv
 const root = createRequire(here + '/../../../../package.json'), esbuild = root('esbuild');
 const r = await esbuild.build({ entryPoints: [here + '/src/main.js'], bundle: true, minify: true, format: 'iife', write: false, nodePaths: [dep + '/node_modules'], legalComments: 'inline', target: 'es2022' });
 const font = readFileSync(dep + '/font/package/files/nunito-latin-wght-normal.woff2').toString('base64');
-const css = readFileSync(here + '/src/style.css', 'utf8').replace('%NUNITO%', 'data:font/woff2;base64,' + font);
+const css = ['style', 'app'].map((f) => readFileSync(here + '/src/' + f + '.css', 'utf8')).join('\n').replace('%NUNITO%', 'data:font/woff2;base64,' + font);
 const html = readFileSync(here + '/src/index.html', 'utf8').replace('/*CSS*/', () => css).replace('/*JS*/', () => r.outputFiles[0].text.replaceAll('</script', '<\\/script'));
 writeFileSync(out, html); console.log(out, (html.length / 1024 | 0) + ' KB');

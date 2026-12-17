@@ -70,6 +70,8 @@ export function jumpAt(t, q) {
 }
 
 const DEMO = jumpPlan(1.8);
+/** How far one full step cycle carries her. MOVES.walk takes distance, not seconds, so her paws never slide. */
+export const STRIDE = .90;
 // ---- moves: (seconds into the move, { t, look }) -> pose ----
 export const MOVES = {
   sit: (t, c) => { const p = copy('sit'); p.look = [...c.look]; p.roll = S(c.t * .7) * .03; p.ears = bump(c.t % 5.3, 4.6, 4.95) * .30; return flick(breathe(p, c.t), c.t); },
@@ -82,7 +84,7 @@ export const MOVES = {
   bow: (t, c) => { const k = sm(t / .75) * sm((2.7 - t) / .5), p = blend(copy('stand'), copy('bow'), k), r = bump(t, .8, 2.2); p.paws[0][2] += r * .08; p.paws[1][2] += r * .08; p.pel[1] += r * .03; p.lid = mix(.30, 1, k); p.look = [0, .20 * k]; p.ears = k * .55; p.mouth = bump(t, 1.1, 2.2); return flick(p, c.t, .4); },
   reach: (t, c) => { const k = sm(t / .6) * sm((1.8 - t) / .45), p = blend(copy('stand'), copy('reach'), k); p.paws[2][2] -= bump(t, .5, 1.4) * .05; p.lid = mix(.30, .9, k); p.look = [0, .22 * k]; return flick(p, c.t, .5); },
   arch: (t, c) => { const k = sm(t / .65) * sm((2 - t) / .5), p = blend(copy('stand'), copy('arch'), k); p.lid = mix(.30, 1, k); p.look = [0, -.35 * k]; p.ears = k * .4; return flick(p, c.t, .4); },
-  walk: (t, c) => { const p = copy('stand'), w = t * 1.25; gait(p, w, [.25, .75, 0, .5], .20, .085, .64, [.36, -.43]); p.pel[1] += S(w * 4 * PI) * .010; p.s1[1] = S(w * 2 * PI) * .07; p.s2[1] = -S(w * 2 * PI + .5) * .08; p.s2[0] += S(w * 4 * PI + 1) * .02; p.nk[0] += S(w * 4 * PI) * .05 - .22; p.look = [c.look[0] * .2, -.05]; p.lid = .34; p.tail = [-.35 + S(w * 2 * PI) * .05, .16, S(w * 2 * PI) * .10, .03]; return p; },
+  walk: (t, c) => { const p = copy('stand'), w = t / STRIDE; gait(p, w, [.25, .75, 0, .5], STRIDE * .32, .10, .64, [.37, -.40]); p.pel[1] += S(w * 4 * PI) * .012 - .025; p.s1[1] = S(w * 2 * PI) * .07; p.s2[1] = -S(w * 2 * PI + .5) * .08; p.s2[0] += S(w * 4 * PI + 1) * .02; p.nk[0] += S(w * 4 * PI) * .05 - .22; p.look = [c.look[0] * .2, -.05]; p.lid = .34; p.tail = [-.35 + S(w * 2 * PI) * .05, .16, S(w * 2 * PI) * .10, .03]; return p; },
   run: (t) => { const w = (t * 2.5) % 1, g = .5 + .5 * C(w * 2 * PI), p = blend(copy('leap'), copy('gather'), g); gait(p, w, [.0, .10, .52, .62], .52, .26, .34, [.30, -.30]); p.pel[1] = .70 + S(w * 4 * PI) * .035; p.pitch = S(w * 2 * PI) * .10; p.nk[0] = .40; p.ears = .35; p.lid = .12; p.pupil = .6; return p; },
   groom: (t, c) => { const p = copy('sit'), l = S(t * 6.8), k = sm(t / .5) * sm((5 - t) / .5), face = sm((t - 2.4) / .5) * sm((4.5 - t) / .4), sw = S((t - 2.4) * 4.6); p.nk[0] = mix(1.30, .98, k); p.paws[1] = blend(p.paws[1], blend([.045, .86 + l * .02, .60], [.12 + sw * .02, 1.06 + sw * .09, .54], face), k); p.foot[1] = mix(1.5, 1.15, k); p.look = [mix(.06, .22 + sw * .06, face) * k, mix(-.52 + l * .08, -.40, face) * k]; p.lid = mix(.30, .95, k); p.mouth = (1 - face) * k * .22 * (.5 + .5 * l); p.roll = face * .16 * k; return flick(p, c.t, .7); },
   scratch: (t, c) => { const p = copy('sit'), k = sm(t / .4) * sm((2 - t) / .4), s = S(t * 33) * .035 * k; p.paws[3] = blend(p.paws[3], [.24, .98 + s, .36 + s], k); p.foot[3] = mix(.06, .9, k); p.s1[1] = -.16 * k; p.s2[1] = -.28 * k; p.nk[1] = -.10 * k; p.roll = -.42 * k + s; p.lid = mix(.30, .9, k); p.ears = k * .4; return flick(p, c.t, .5); },
@@ -114,10 +116,11 @@ const ROUTINE = {
 ROUTINE.rest = ROUTINE.dawn;
 for (const k in ROUTINE) { let x = 0, f = 'front', at = 0; ROUTINE[k] = ROUTINE[k].map(([m, d, x2 = x, f2 = f]) => { const plan = m === 'jump' ? jumpPlan(Math.abs(x2 - x) / SIZE) : null, o = { m, d: d = plan ? plan.end : d, plan, at, x0: x, x1: x2, f0: F[f], f1: F[f2] }; x = x2; f = f2; at += d; return o; }); ROUTINE[k].len = at; }
 const EASE = { jump: .10, crouch: .30, stand: .30 };
+const walked = (s, u) => (s.m === 'walk' ? Math.abs(s.x1 - s.x0) / SIZE * mix(u / s.d, sm(u / s.d), .35) : u);
 export function routineAt(name, t, look) {
   const r = ROUTINE[name]; t = ((t % r.len) + r.len) % r.len;
   const i = r.findIndex((s) => t < s.at + s.d), s = r[i], u = t - s.at, pr = r[(i + r.length - 1) % r.length], c = { t, look };
-  const J = s.plan && jumpAt(u, s.plan); let p = J ? J.p : MOVES[s.m](u, c); const e = EASE[s.m] || .5; if (u < e) p = blend(pr.plan ? jumpAt(pr.d, pr.plan).p : MOVES[pr.m](pr.d, { t, look }), p, sm(u / e));
+  const J = s.plan && jumpAt(u, s.plan); let p = J ? J.p : MOVES[s.m](walked(s, u), c); const e = EASE[s.m] || .5; if (u < e) p = blend(pr.plan ? jumpAt(pr.d, pr.plan).p : MOVES[pr.m](walked(pr, pr.d), { t, look }), p, sm(u / e));
   const go = s.m === 'walk' ? mix(u / s.d, sm(u / s.d), .35) : sm(u / .4);
   return { p, x: J ? s.x0 + Math.sign(s.x1 - s.x0) * J.x * SIZE : mix(s.x0, s.x1, go), yaw: mix(s.f0, s.f1, sm(u / (s.m === 'walk' ? .7 : .5))), move: s.m, u };
 }

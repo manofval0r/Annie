@@ -5,9 +5,13 @@ import { badge, ears, cut } from './badge.js';
 import * as Auto from './autopilot.js';
 import * as Integ from './integrations.js';
 import { roam } from './roam.js';
+import { ICON, slide, hop } from './pill.js';
+import * as Draw from './drawer.js';
+import * as Prefs from './settings.js';
+import { Empty } from './empty.js';
 import * as Onb from './onboard.js';
 import { lab as catLab } from './lab.js';
-import { painter } from './cat2d.js';
+import { painter, flying } from './cat2d.js';
 import { FRAMES } from './cat-data.js';
 
 const $ = (s, r = document) => r.querySelector(s), chat = $('#chat');
@@ -19,7 +23,10 @@ const SIGN = {
   cloud: ['.........', '...www...', '..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'wwwwwwwww', 'sssssssss', '.........', '.........'],
   rain: ['...www...', '..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'sssssssss', '.........', '.r..r..r.', 'r..r..r..', '.........'],
   snow: ['...www...', '..wwwww..', '.wwwwwww.', 'wwwwwwwww', 'sssssssss', '.........', '.w..w..w.', '...w..w..', '.w..w..w.'],
-}, SC = { y: '#FFD166', o: '#FFB02E', m: '#E6ECFA', w: '#F4F6F8', s: '#AEB9C8', r: '#7CC8FF' };
+  cal: ['.c.....c.', 'ccccccccc', 'ccccccccc', 'w.w.w.w.w', 'wwwwwwwww', 'w.w.c.w.w', 'wwwwwwwww', 'w.w.w.w.w', 'wwwwwwwww'],
+  bell: ['....y....', '...ooo...', '..yoooo..', '..yoooo..', '..yoooo..', '.yoooooo.', '.ooooooo.', '.........', '....s....'],
+  coin: ['..ooooo..', '.oyyyyyo.', 'oyyoooyyo', 'oyoyyyyyo', 'oyyoooyyo', 'oyyyyyoyo', 'oyyoooyyo', '.oyyyyyo.', '..ooooo..'],
+}, SC = { y: '#FFD166', o: '#FFB02E', m: '#E6ECFA', w: '#F4F6F8', s: '#AEB9C8', r: '#7CC8FF', c: '#E5685F' };
 
 const WX = {
   night: ['Clear night', 24, 'Feels like 26°. No rain tonight.', ['moon', 24], ['moon', 23], ['cloud', 23], ['cloud', 22], ['moon', 22]],
@@ -57,8 +64,10 @@ const turns = [
     <div class="two"><div class="mod"><h4>Unread</h4><div class="big">2</div><ul class="who"><li>Tobi <span>Merry Christmas!</span></li></ul></div><div class="mod"><h4>Next up</h4><div class="big">Mon 28</div><ul class="who"><li>Stand-up <span>9:00</span></li></ul></div></div>
     <div class="end"><div class="acts" style="margin-top:10px"><button class="b p">Plan my day</button><button class="b">Read unread</button></div></div></article>`],
 ];
-$('#introHere').outerHTML = Onb.html;
-chat.innerHTML = turns.map(([id, , me, say, card]) => `<section class="turn" id="t-${id}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
+$('#introHere').outerHTML = Onb.html; $('#topHere').outerHTML = Draw.topHtml + Draw.drawerHtml;
+{ const d = $('.dockrow'); d.innerHTML = d.innerHTML.replace('<!--ATTACH-->', Draw.attachHtml).replace('<!--TRAY-->', [['photo', 'Photo', 'accept="image/*"'], ['camera', 'Camera', 'accept="image/*" capture="environment"'], ['page', 'File', '']].map(([i, n, a]) => `<label>${ICON[i]}<span>${n}</span><input type="file" ${a} multiple></label>`).join('')); }
+for (const b of document.querySelectorAll('footer button')) $('em', b).innerHTML = ICON[b.dataset.t];
+chat.innerHTML = Draw.emptyHtml + turns.map(([id, , me, say, card]) => `<section class="turn" id="t-${id}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
 
 function pixels(root) {
   const dark = document.documentElement.dataset.app === 'dark';
@@ -78,10 +87,12 @@ async function start() {
   const mailState = (sent) => { mail.classList.toggle('sent', sent); $('.lead', mail).textContent = sent ? 'Sent to Ife' : 'Send this email?'; $('.st', mail).innerHTML = sent ? badge('ok', 'You said yes, 9:43') : badge('wait', 'Needs your OK'); env.seal(sent); };
 
   const mid = () => { const r = chat.getBoundingClientRect(), y = r.top + r.height * .42; let best = null, d = 1e9; for (const t of turns) { const q = $('.card', el(t[0])).getBoundingClientRect(), k = y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0; if (k < d) { d = k; best = t[0]; } } return best; };
-  let cur = null, n = 0, walker = null; const phoneIntro = () => $('#phone').classList.contains('intro');
+  let cur = null, n = 0, walker = null, hero = null, hush = false, strolls = true, stepOut = null, was2d = false, was3d = false; const phone0 = $('#phone');
+  // Where 3D Annie stands on her card, so the small one can step out of it.
+  const scene3 = () => { const w = scenes.find((s) => s.hasCat > .5 && s.stage.seen > .1); if (!w) return null; const v = w.cat.root.position.clone(); v.y += .1; v.project(w.cam); const r = w.stage.passes[1].canvas.getBoundingClientRect(), p = phone0.getBoundingClientRect(); return { x: r.left - p.left + (v.x * .5 + .5) * r.width, y: r.top - p.top + (.5 - v.y * .5) * r.height }; }; const phoneIntro = () => $('#phone').classList.contains('intro');
   run(() => {
     // One Annie at a time: whichever living scene is most in view has her.
-    let top = null, s = .12; for (const w of scenes) if (w.stage.seen > s) { s = w.stage.seen; top = w; } if (walker && !$('#intro').hidden) walker.show(false); else if (walker) { const busy = walker.busy(); for (const w of scenes) w.wantCat = (w === top && !busy) || (hub.frozen !== null && !busy); walker.show(busy || !top); const s = walker.at; if (n % 12 === 0) document.querySelectorAll('.blk').forEach((b) => b.classList.toggle('here', !!s && s.el === b)); }
+    let top = null, s = .12; for (const w of scenes) if (w.stage.seen > s) { s = w.stage.seen; top = w; } const none = chat.classList.contains('blank') && !chat.hidden && !hush; if (none) top = hero; if (hero) hero.wantCat = none && $('#intro').hidden && !(walker && walker.busy()); if (walker && !$('#intro').hidden) walker.show(false); else if (walker) { const busy = walker.busy(); for (const w of scenes) w.wantCat = (w === top && !busy) || (hub.frozen !== null && !busy); const out = strolls && (busy || !top); if (out && !was2d) stepOut = was3d ? hero.where(phone0) : scene3(); walker.show(out, stepOut); was2d = out; was3d = none; const s = walker.at; if (n % 12 === 0) document.querySelectorAll('.blk').forEach((b) => b.classList.toggle('here', !!s && s.el === b)); }
     if (n++ % 10 === 0 && !chat.hidden) { const m = mid(); if (m !== cur) { cur = m; $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.v === m)); } }
     if (env.gone) mailState(true);
   });
@@ -121,29 +132,38 @@ async function start() {
   fx();
 
   // ---- the other two screens ----
-  const phone = $('#phone'), PAGE = { chat, autopilot: $('#autopilot'), integrations: $('#integrations') }; let tab = 'chat';
-  PAGE.autopilot.innerHTML = Auto.html; PAGE.integrations.innerHTML = Integ.html; pixels(phone);
+  const phone = $('#phone'), PAGE = { chat, autopilot: $('#autopilot'), integrations: $('#integrations'), settings: $('#settings') }, ORDER = ['chat', 'autopilot', 'integrations', 'settings']; let last = 'chat', menu = null, tab = 'chat';
+  PAGE.autopilot.innerHTML = Auto.html; PAGE.integrations.innerHTML = Integ.html; PAGE.settings.innerHTML = Prefs.html; pixels(phone);
   const auto = Auto.mount(PAGE.autopilot); scenes.push(auto.band); const integ = Integ.mount(PAGE.integrations, phone);
-  const open = (t) => { tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; $('.composer').hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
+  const open = (t) => { if (t !== 'settings') last = t; PAGE[t].style.setProperty('--from', (ORDER.indexOf(t) < ORDER.indexOf(tab) ? -1 : 1) * 26 + 'px'); $('.topill').dataset.tab = t; menu?.open(false); tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; for (const s of ['.dockrow', '.files', '.sift']) $(s).hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
   $('footer').onclick = (e) => { const b = e.target.closest('button'); if (b) open(b.dataset.t); };
-  for (const p of [PAGE.autopilot, PAGE.integrations]) p.querySelector('.segm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; p.querySelectorAll('.segm button').forEach((x) => x.setAttribute('aria-selected', x === b)); p.querySelectorAll('.part').forEach((x) => { x.hidden = x.dataset.part !== b.dataset.p; }); p.scrollTop = 0; $('.pills', p)?.toggleAttribute('hidden', b.dataset.p !== 'running'); };
-  $('#jump').insertAdjacentHTML('beforeend', '<button data-v="autopilot">Autopilot screen</button><button data-v="integrations">Integrations screen</button>');
-  $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('#intro').hidden = true; phone.classList.remove('intro'); const v = b.dataset.v; if (PAGE[v]) open(v); else { open('chat'); go(v); } sheet(false); };
+  for (const p of [PAGE.autopilot, PAGE.integrations]) p.querySelector('.segm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; p.querySelectorAll('.segm button').forEach((x) => x.setAttribute('aria-selected', x === b)); p.style.setProperty('--from', (b.previousElementSibling?.matches('button') ? 1 : -1) * 34 + 'px'); p.querySelectorAll('.part').forEach((x) => { x.hidden = x.dataset.part !== b.dataset.p; }); p.scrollTop = 0; $('.pills', p)?.toggleAttribute('hidden', b.dataset.p !== 'running'); };
+  $('#jump').insertAdjacentHTML('beforeend', '<button data-v="autopilot">Autopilot screen</button><button data-v="integrations">Integrations screen</button><button data-v="settings">Settings screen</button><button data-v="blank">Empty chat</button>');
+  $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('#intro').hidden = true; phone.classList.remove('intro'); const v = b.dataset.v; if (v === 'blank') { open('chat'); menu.setBlank('new'); } else if (PAGE[v]) open(v); else { open('chat'); if (menu.blank) menu.setBlank(null); go(v); } sheet(false); };
+  for (const s of phone.querySelectorAll('#autopilot .segm, #integrations .segm, #autopilot .pills')) slide(s); hop($('footer'));
+  menu = Draw.mount(phone, { chat, pixels, openSettings: () => open('settings'), send: (t) => { $('#ask').value = t; $('.composer').requestSubmit(); } });
+  const press = (id, v) => $(id).querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.v === v));
+  Prefs.mount(PAGE.settings, phone, { theme: (v) => { document.documentElement.dataset.app = v; pixels(phone); press('#theme', v); }, size: (v) => document.documentElement.style.setProperty('--fs', v), walk: (on) => { strolls = on; }, close: () => open(last), toast: menu.toast });
   open('chat');
 
   // ---- 2D Annie, on every screen ----
   const ask = $('#ask'), pen2 = document.createElement('canvas').getContext('2d');
   const typing = () => { if (document.activeElement !== ask || !ask.value) return null; pen2.font = '600 16px Nunito'; const r = ask.getBoundingClientRect(), p = phone.getBoundingClientRect(); return { x: r.left - p.left + Math.min(r.width - 10, pen2.measureText(ask.value).width), y: r.top - p.top + 22 }; };
-  const on = (els, x) => [...els].filter((e) => e.offsetParent).map((e, i) => ({ key: e.id || e.dataset.s || 'k' + i, el: e, ledge: e.closest('.brow') || e, x }));
-  for (const e of phone.querySelectorAll('#chat .card:not(.weather):not(.brief), #autopilot .card:not(.watchband), #autopilot .cd, #integrations .card')) e.dataset.catLedge = 'bar';
-  const STOPS = { chat: () => [{ key: 'd1', id: 'dock', x: .24 }, ...on(phone.querySelectorAll('#chat .card:not(.weather):not(.brief)'), .42), { key: 'd2', id: 'dock', x: .70, behav: 'loaf' }], autopilot: () => [...on(phone.querySelectorAll('#autopilot .card:not(.watchband), #autopilot .cd'), .62), { key: 't', id: 'tabs', x: .30, behav: 'loaf' }], integrations: () => [...on(phone.querySelectorAll('#integrations .blk'), .74), ...on(phone.querySelectorAll('#integrations .card'), .6)] };
-  walker = roam(phone, { layer: $('#catLayer'), hit: $('#catHit'), getTab: () => tab, stops: (t) => STOPS[t](), typing });
+  hero = new Empty($('.estage'), { typing });
+  // How high she may climb: on screen, and clear of the tabs she would otherwise sit on.
+  const ceiling = () => { const c = $('.ctl:not(.up)', PAGE[tab]); return c ? c.getBoundingClientRect().bottom - phone.getBoundingClientRect().top - 14 : 0; };
+  walker = roam(phone, { layer: $('#catLayer'), hit: $('#catHit'), getTab: () => tab, typing, ceiling });
 
   // ---- asking something: she thinks, types, then answers ----
   const KNOW = [[/weather|rain|sun|hot|cold/i, 'weather'], [/brief|today/i, 'brief'], [/remind|call/i, 'reminder'], [/mail|send|tell/i, 'approval'], [/week|calendar|event/i, 'calendar'], [/convert|naira|dollar|pound|rate/i, 'currency'], [/christmas|holiday/i, 'holiday']], wait = (ms) => new Promise((r) => setTimeout(r, ms));
   $('.composer').onsubmit = async (e) => {
-    e.preventDefault(); const text = ask.value.trim(); if (!text || walker.working) return; walker.working = true; ask.value = ''; const turn = document.createElement('section'); turn.className = 'turn'; turn.innerHTML = '<div class="me"></div><p class="say pend">Thinking</p>'; $('.me', turn).textContent = text; chat.append(turn); chat.scrollTop = chat.scrollHeight;
-    const p = $('.pend', turn); walker.work('think'); await wait(2600); p.textContent = 'Working on it'; walker.work('type'); await wait(3400); const hitCard = KNOW.find(([q]) => q.test(text)); p.className = 'say'; p.textContent = hitCard ? 'Here you go.' : 'In the app I’d answer that here. Try the weather, your week, or a currency.'; walker.work(null); walker.working = false; chat.scrollTop = chat.scrollHeight; if (hitCard) { await wait(1500); go(hitCard[1]); }
+    e.preventDefault(); const text = ask.value.trim(); if ((!text && !menu.files.any) || walker.working) return;
+    const files = menu.files.take(); walker.working = true; hush = true; ask.value = ''; $('#empty').hidden = true;
+    const turn = document.createElement('section'); turn.className = 'turn new'; turn.innerHTML = '<div class="me"></div><p class="say pend">Thinking</p>'; const me = $('.me', turn); me.textContent = text; for (const f of files) { const d = document.createElement('div'); d.className = 'sent1'; d.innerHTML = f.url ? `<img src="${f.url}" alt="">` : ICON.page; d.append(f.name); me.append(d); } chat.append(turn); chat.scrollTop = chat.scrollHeight;
+    // She thinks where she is, comes to the bar, thinks there, then types.
+    const p = $('.pend', turn), began = performance.now(); walker.work('think'); while (performance.now() - began < 2600 || (strolls && !walker.atBar && performance.now() - began < 9000)) await wait(120); await wait(1300);
+    p.textContent = 'Working on it'; walker.work('type'); await wait(3200); const hitCard = KNOW.find(([q]) => q.test(text)); p.className = 'say'; p.textContent = files.length ? 'Got it. In the app I’d read that and tell you what matters.' : hitCard ? 'Here you go.' : 'In the app I’d answer that here. Try the weather, your week, or a currency.'; walker.work(null); walker.working = false; hush = false; if (menu.blank) menu.setBlank(null); chat.scrollTop = chat.scrollHeight;
+    if (hitCard && !files.length) { await wait(1500); go(hitCard[1]); }
   };
 
   // For checking and exporting frames: any card, at any second.
@@ -152,6 +172,6 @@ async function start() {
   $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; for (const [b, f] of [['#pDay', 'set'], ['#pNight', 'rise']]) $(b).onclick = () => { sheet(false); onb.play(true, f); };
   if (location.hash !== '#app') onb.play(true);
 
-  window.annie = { catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
+  window.annie = { flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }
 start();

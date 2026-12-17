@@ -19,10 +19,12 @@
   <div id="chat" tabindex="0" data-cat-scroll></div>
   <div class="page" id="autopilot" tabindex="0" data-cat-scroll hidden></div>
   <div class="page" id="integrations" tabindex="0" data-cat-scroll hidden></div>
-  <form class="composer" data-cat-dock><input id="ask" aria-label="Ask Annie" placeholder="Ask Annie…" autocomplete="off" maxlength="300"><button aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"/></svg></button></form>
-  <footer data-cat-tabs><button data-t="chat" aria-current="page"><em><svg viewBox="0 0 24 24"><path d="M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2z"/></svg></em>Chat</button><button data-t="autopilot"><em><svg viewBox="0 0 24 24"><path d="M11,21h-1l1,-7H7.5c-0.88,0 -0.33,-0.75 -0.31,-0.78C8.48,10.94 10.42,7.54 13.01,3h1l-1,7h3.51c0.4,0 0.62,0.19 0.4,0.66C12.97,17.55 11,21 11,21z"/></svg></em>Autopilot</button><button data-t="integrations"><em><svg viewBox="0 0 24 24"><path d="M4,4h7v7H4zM13,4h7v7h-7zM4,13h7v7H4zM13,13h7v7h-7z"/></svg></em>Integrations</button></footer>
+  <div class="page" id="settings" tabindex="0" data-cat-scroll hidden></div>
+  <div class="files"></div><div class="dockrow"><!--ATTACH--><form class="composer" data-cat-dock><input id="ask" aria-label="Ask Annie" placeholder="Ask Annie…" autocomplete="off" maxlength="300"><button aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"/></svg></button></form><div class="tray pnl" inert><!--TRAY--></div></div>
+  <footer data-cat-tabs><button data-t="chat" aria-current="page"><em></em>Chat</button><button data-t="autopilot"><em></em>Autopilot</button><button data-t="integrations"><em></em>Integrations</button></footer>
+  <div class="sift"></div><div class="toast" role="status"></div>
   <canvas id="catLayer"></canvas><div id="catHit" role="img" aria-label="Annie the cat. Tap to pet, hold to pick up."></div>
-  <div id="introHere"></div>
+  <div id="topHere"></div><div id="introHere"></div>
   <div id="scrim"></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT" inert></div>
 </main>
 <script>/*JS*/</script></body></html>

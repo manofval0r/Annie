@@ -11,10 +11,10 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | The cat badge is the one way to show a state | Locked |
 | Integrations as drawn in the showcase | Approved 17 December 2026. Grows as services are added |
 | Autopilot cards | Approved. The filter pills were added after review and wait for a look |
-| 3D and 2D Annie, third version | Waiting for the owner's review |
-| No title bar at the top of any screen | Locked. Account and sign out live under Integrations, Preferences |
+| No title bar at the top of any screen | Locked. A floating pill at the top right holds Settings, plus the menu on the chat |
 | Splash (under 2 seconds) and the sunset onboarding flow, with its arc | Flow and arc approved |
-| Night onboarding (7 PM to 5 AM), real fur, planned jumps, fluffy friend, calmer colours | Waiting for the owner's review |
+| Night onboarding (7 PM to 5 AM), real fur, planned jumps, fluffy friend, calmer colours | Approved 17 December 2026 |
+| 2D Annie climbs to the top and stays; menu, attachments, empty chat, Settings, new Autopilot icon | Waiting for the owner's review |
 | "Spending" is called **Money** | Waiting for the owner's review |
 | Order of work after that | Build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
 
@@ -45,14 +45,18 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 - Cool and quiet, never frightening. People should feel safe with her.
 - Every jump goes somewhere: give it a landing spot and let `jumpPlan` work out the rest. No hopping on the spot.
 - 3D and 2D Annie share one skeleton (`rig.js`), so a move is written once, in `MOVES`. Bone lengths never change.
-- 2D Annie is on every screen. She walks the edges of cards, sits by the message box while you type, thinks and types while Annie works, and gives way when a 3D scene shows her.
-- Put down on a card she stretches, waits, moves to the card beside it, then returns to the main one.
+- **2D Annie likes the highest spot.** She starts at the bottom, climbs over whatever is there with pauses between jumps, and stays at the top. Every 13 seconds she changes what she is doing, not where she is. She rarely stretches. Drop her lower and she climbs again by another route.
+- She always walks at one calm pace, and her paws move by distance, so they never slide.
+- She can stand on every element: cards, badges, buttons, pills, the input bar. A new component joins by being added to `LEDGES` in `roam.js`.
+- **Thinking is hers.** She starts thinking wherever she is, then comes to the input bar and works there. If a 3D scene had her, the small one steps out of it.
 - The scene follows the weather, the time of day and the place. A new city is one function in `places.js`.
 
 ## Reusable parts (`design/showcase/src/badge.js`)
 
 | Part | Use |
 |---|---|
+| `slide(group)` | The marker behind a chosen option slides to the next one. Never let it blink across |
+| `ICON` | Line icons in one weight, with moving parts and no background |
 | `badge(state, text)` | Any state: `watch`, `wait`, `ok`, `off`, `busy`. Always with words; the eyes only decorate |
 | `toggle(on, label)` | Any switch. She is awake when on, asleep when off |
 | `ears` | The top edge of a card that has no picture on the left |
