@@ -413,7 +413,10 @@ async function ensureChatTable(db: D1Database): Promise<void> {
         reminder_id TEXT,
         ui_card_json TEXT,
         used_tools_json TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        group_id TEXT,
+        group_name TEXT,
+        small_talk INTEGER NOT NULL DEFAULT 0
       )`
     )
     .run();
