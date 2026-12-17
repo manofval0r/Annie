@@ -16,14 +16,17 @@
 <button id="more" aria-expanded="false" aria-controls="panel">Mockup options</button>
 <main id="phone" aria-label="Annie app">
   <div class="status"><span>9:41</span><i class="cam"></i><svg width="46" height="12" viewBox="0 0 46 12" fill="currentColor"><path d="M0 9h2v3H0zM4 6h2v6H4zM8 3h2v9H8zM12 0h2v12h-2z"/><rect x="21" y="1" width="21" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="23" y="3" width="14" height="6" rx="1.4"/><path d="M43.4 4h1.4v4h-1.4z"/></svg></div>
+  <div id="screen">
   <div id="chat" tabindex="0" data-cat-scroll></div>
   <div class="page" id="autopilot" tabindex="0" data-cat-scroll hidden></div>
   <div class="page" id="integrations" tabindex="0" data-cat-scroll hidden></div>
   <div class="page" id="settings" tabindex="0" data-cat-scroll hidden></div>
   <div class="files"></div><div class="dockrow"><!--ATTACH--><form class="composer" data-cat-dock><input id="ask" aria-label="Ask Annie" placeholder="Ask Annie…" autocomplete="off" maxlength="300"><button aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"/></svg></button></form><div class="tray pnl" inert><!--TRAY--></div></div>
   <footer data-cat-tabs><button data-t="chat" aria-current="page"><em></em>Chat</button><button data-t="autopilot"><em></em>Autopilot</button><button data-t="integrations"><em></em>Integrations</button></footer>
-  <div class="sift"></div><div class="toast" role="status"></div>
+  
   <canvas id="catLayer"></canvas><div id="catHit" role="img" aria-label="Annie the cat. Tap to pet, hold to pick up."></div>
+  <div class="veil" aria-hidden="true"></div></div>
+  <div class="toast" role="status"></div>
   <div id="topHere"></div><div id="introHere"></div>
   <div id="scrim"></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT" inert></div>
 </main>

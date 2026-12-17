@@ -72,8 +72,15 @@ Everything running, as notification-sized cards with one layout per kind of job.
 
 | Part | What it does | Where | Behind it today |
 |---|---|---|---|
-| Top-right pill | Menu and Settings on the chat, Settings alone elsewhere | `drawer.js` | Nothing needed |
-| Find, topics, copy as text | Search and filter what is on the phone | `drawer.js` | Topics exist on the web (`structuredTurns` in `App.tsx`) |
+| Top-right pill | Menu and Settings on the chat, Settings alone elsewhere. Level with the back button in Settings | `drawer.js` | Nothing needed |
+| The drawer | Pushes the whole screen down; the chat stays in view below it | `drawer.js` | Nothing needed |
+| The dial | Every message is a notch, related ones share a colour and a name. Turning it moves the chat | `dial.js` | **Groups by subject are new.** The web groups by five fixed topics only |
+| Group headings in the chat | A line with Annie's ears on the name | `main.js` | Same groups as the dial |
+| Find, copy as text | Dims what does not match, rolls to the nearest match | `drawer.js` | Nothing needed |
+| Dropdown | Replaces the phone's own, used by the currency card | `drop.js` | Nothing needed |
+| Cinema ticket | Times, seats, hold timer, stub that tears off when booked | `cards.js` | Card type `a2a`. **The server's cinema is simulated, and so is its booking code.** Until a real cinema is connected, people must see "I can't book there yet" |
+| Page she read | The page, a summary, its links | `cards.js` | Card type `browser` |
+| Page she is watching | Looking, nothing new, changed, stopped | `cards.js` | Card type `watcher`, checked every 5 minutes. Was and now are not in the card yet |
 | Export as JSON | One file, the web's format | `drawer.js` | Built on the web (`handleExportChatJson`), not in the app |
 | Fold small talk, clean page | Hide fillers, or start blank with history one tap away | `drawer.js` | Both on the web |
 | Clear this chat | Asks in place, then offers Undo | `drawer.js` | Server call exists. **Undo needs the call held back about 5 seconds** |
@@ -85,6 +92,8 @@ Everything running, as notification-sized cards with one layout per kind of job.
 | Passkey, this phone | Add, see | `settings.js` | Endpoints exist |
 | Export everything, delete account | | `settings.js` | **Not built on the server.** Google Play requires account deletion |
 | Check for updates | Looking, latest, new version, downloading, restart | `settings.js` | The app already updates itself (`Updates.kt`). It needs a button |
+
+Cards are conditional. Each shows only when an answer calls for it.
 
 `slide()` in `pill.js` gives any group of options the moving marker. `hop()` moves the ears on the bottom bar.
 

@@ -9,6 +9,10 @@ import { ICON, slide, hop } from './pill.js';
 import * as Draw from './drawer.js';
 import * as Prefs from './settings.js';
 import { Empty } from './empty.js';
+import * as Cards from './cards.js';
+import { drop } from './drop.js';
+import * as AppIcon from './appicon.js';
+import { Page } from './icons2.js';
 import * as Onb from './onboard.js';
 import { lab as catLab } from './lab.js';
 import { painter, flying } from './cat2d.js';
@@ -59,15 +63,27 @@ const turns = [
     </div><div class="end"><div class="acts" style="margin-top:10px"><button class="b p">Add event</button></div></div></article>`],
   ['currency', 'Currency', 'Convert $100 to naira', '', `<article class="card pop">${ears}<div class="art"><canvas></canvas></div><div class="pad"><h3 class="lead clear" id="fxT">Dollars to naira</h3><div class="money a"><input id="fxA" inputmode="decimal" autocomplete="off" aria-label="Amount to convert" value="100"><label><span id="fxAc">USD</span><select id="fxAs" aria-label="From currency"></select></label></div><div class="money b2"><input id="fxB" inputmode="decimal" autocomplete="off" aria-label="Converted amount"><label><span id="fxBc">NGN</span><select id="fxBs" aria-label="To currency"></select></label></div>
     <div class="quick mod" id="fxQ"></div><div class="src" id="fxN"></div><div class="acts"><button class="b p" id="fxE">Change amount</button><button class="b" id="swap">Swap</button></div></div></article>`],
+  ['g1', '', 'Tell me about godfatherism', 'In Nigerian politics, a godfather is a powerful backer who helps someone into office and expects loyalty or favours in return.', ''],
+  ['g2', '', 'How does it affect elections?', 'Candidates can end up chosen by one person instead of by party members, and public money can follow the debt.', ''],
+  ['g3', '', 'What has been done about it?', 'The 2022 Electoral Act set rules for party primaries, so candidates are picked in the open and can be challenged in court.', ''],
+  ['hi', '', 'Hello, how are you?', 'Awake, mostly. You?', ''],
+  ['read', 'Web page', 'What does this Jumia page say about the PS5?', '', Cards.read],
+  ['watch', 'Watching a page', 'Tell me if it gets cheaper', 'I’ll keep an eye on it.', Cards.watch],
+  ['thx', '', 'Thanks', 'Any time.', ''],
+  ['ticket', 'Cinema ticket', 'Two tickets for Dune tonight at Grand Cinema', 'These two are the best left in the middle.', Cards.ticket],
+  ['noticket', 'Cinema not supported', 'Can you book Palms Cinema instead?', '', Cards.noTicket],
   ['holiday', 'Brief on a holiday', 'Brief me for today', 'Merry Christmas. Nothing needs you until 2.', `<article class="card brief holi"><div class="band sceneCard">${scene}<div class="date"><p>Friday 25 December</p><h3>Christmas<br>Day</h3><p>Public holiday</p></div><div class="wx"><b>−2°</b>Snowing</div></div>
     <section class="sec"><h4>Today <span>1 thing</span></h4><div class="day">${ev('f', '2 PM', '3 h', 'Lunch at mum’s', 'Family', 'leave by 1:20', 74)}</div></section>
     <div class="two"><div class="mod"><h4>Unread</h4><div class="big">2</div><ul class="who"><li>Tobi <span>Merry Christmas!</span></li></ul></div><div class="mod"><h4>Next up</h4><div class="big">Mon 28</div><ul class="who"><li>Stand-up <span>9:00</span></li></ul></div></div>
     <div class="end"><div class="acts" style="margin-top:10px"><button class="b p">Plan my day</button><button class="b">Read unread</button></div></div></article>`],
 ];
+// Related messages share a group. In the app the server decides; here it is written down.
+const GROUP = { weather: 'This morning', brief: 'This morning', reminder: 'Reminders', approval: 'Mail', calendar: 'Your week', currency: 'Money', g1: 'Godfatherism', g2: 'Godfatherism', g3: 'Godfatherism', hi: 'Just chatting', read: 'PS5 price', watch: 'PS5 price', thx: 'PS5 price', ticket: 'Cinema', noticket: 'Cinema', holiday: 'Christmas' }, SMALL = ['hi', 'thx'], AT = ['Mon, 8:02 AM', 'Mon, 8:03 AM', 'Mon, 9:15 AM', 'Mon, 9:41 AM', 'Mon, 12:20 PM', 'Mon, 4:06 PM', 'Tue, 10:11 AM', 'Tue, 10:12 AM', 'Tue, 10:15 AM', 'Tue, 6:30 PM', 'Wed, 1:08 PM', 'Wed, 1:10 PM', 'Wed, 1:10 PM', 'Today, 2:22 PM', 'Today, 2:24 PM', 'Today, 2:40 PM'];
+const heading = (g, small) => `<div class="grp2 ${small ? 'small' : ''}"><span><svg viewBox="0 0 36 8" aria-hidden="true"><path d="M0 8V2h2V0h2v2h2v2h2v2h2v2zM26 8V6h2V4h2V2h2V0h2v2h2v6z"/></svg>${g}</span></div>`;
 $('#introHere').outerHTML = Onb.html; $('#topHere').outerHTML = Draw.topHtml + Draw.drawerHtml;
 { const d = $('.dockrow'); d.innerHTML = d.innerHTML.replace('<!--ATTACH-->', Draw.attachHtml).replace('<!--TRAY-->', [['photo', 'Photo', 'accept="image/*"'], ['camera', 'Camera', 'accept="image/*" capture="environment"'], ['page', 'File', '']].map(([i, n, a]) => `<label>${ICON[i]}<span>${n}</span><input type="file" ${a} multiple></label>`).join('')); }
 for (const b of document.querySelectorAll('footer button')) $('em', b).innerHTML = ICON[b.dataset.t];
-chat.innerHTML = Draw.emptyHtml + turns.map(([id, , me, say, card]) => `<section class="turn" id="t-${id}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
+chat.innerHTML = Draw.emptyHtml + turns.map(([id, , me, say, card], i) => `${GROUP[id] !== GROUP[turns[i - 1]?.[0]] ? heading(GROUP[id], SMALL.includes(id)) : ''}<section class="turn ${SMALL.includes(id) ? 'small' : ''}" id="t-${id}" data-g="${GROUP[id]}" data-at="${AT[i]}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
 
 function pixels(root) {
   const dark = document.documentElement.dataset.app === 'dark';
@@ -82,12 +98,12 @@ async function start() {
   try { await document.fonts.load('900 40px Nunito', '₦$17'); await document.fonts.load('800 40px Nunito', 'DECEMBER'); } catch { /* the fallback font is fine */ }
   const el = (id) => $('#t-' + id), art = (id, make) => { const c = $('.art', el(id)); return make(c, $('canvas', c)); };
   const W = new Weather($('.weather'), { cond: 'night', pop: 40, catX: .42 }), B = new Weather($('#t-brief .band'), { cond: 'day', pop: 34, catX: .62 }), H = new Weather($('#t-holiday .band'), { cond: 'snow', pop: 34, tree: true, place: 'toronto', catX: .34, focus: .16 });
-  const bell = art('reminder', Bell), env = art('approval', Envelope), cal = art('calendar', Calendar), coin = art('currency', Coin);
-  const by = { weather: W.stage, brief: B.stage, reminder: bell, approval: env, calendar: cal, currency: coin, holiday: H.stage }, scenes = [W, B, H], mail = $('.mail');
+  const bell = art('reminder', Bell), env = art('approval', Envelope), cal = art('calendar', Calendar), coin = art('currency', Coin), eyes = art('watch', Page);
+  const by = { weather: W.stage, brief: B.stage, reminder: bell, approval: env, calendar: cal, currency: coin, watch: eyes, holiday: H.stage }, scenes = [W, B, H], mail = $('.mail');
   const mailState = (sent) => { mail.classList.toggle('sent', sent); $('.lead', mail).textContent = sent ? 'Sent to Ife' : 'Send this email?'; $('.st', mail).innerHTML = sent ? badge('ok', 'You said yes, 9:43') : badge('wait', 'Needs your OK'); env.seal(sent); };
 
-  const mid = () => { const r = chat.getBoundingClientRect(), y = r.top + r.height * .42; let best = null, d = 1e9; for (const t of turns) { const q = $('.card', el(t[0])).getBoundingClientRect(), k = y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0; if (k < d) { d = k; best = t[0]; } } return best; };
-  let cur = null, n = 0, walker = null, hero = null, hush = false, strolls = true, stepOut = null, was2d = false, was3d = false; const phone0 = $('#phone');
+  const mid = () => { const r = chat.getBoundingClientRect(), y = r.top + r.height * .42; let best = null, d = 1e9; for (const t of turns) { const q = ($('.card', el(t[0])) || el(t[0])).getBoundingClientRect(), k = y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0; if (k < d) { d = k; best = t[0]; } } return best; };
+  let cur = null, n = 0, walker = null, hero = null, hush = false, strolls = true, stepOut = null, was2d = false, was3d = false; const phone0 = $('#screen');
   // Where 3D Annie stands on her card, so the small one can step out of it.
   const scene3 = () => { const w = scenes.find((s) => s.hasCat > .5 && s.stage.seen > .1); if (!w) return null; const v = w.cat.root.position.clone(); v.y += .1; v.project(w.cam); const r = w.stage.passes[1].canvas.getBoundingClientRect(), p = phone0.getBoundingClientRect(); return { x: r.left - p.left + (v.x * .5 + .5) * r.width, y: r.top - p.top + (.5 - v.y * .5) * r.height }; }; const phoneIntro = () => $('#phone').classList.contains('intro');
   run(() => {
@@ -98,7 +114,7 @@ async function start() {
   });
 
   const go = (id) => { const t = el(id), room = chat.clientHeight - t.offsetHeight; chat.scrollTo({ top: Math.max(0, t.offsetTop - Math.max(0, room / 2)), behavior: still ? 'auto' : 'smooth' }); };
-  $('#jump').innerHTML = turns.map(([id, name]) => `<button data-v="${id}">${name}</button>`).join('');
+  $('#jump').innerHTML = turns.filter((t) => t[1]).map(([id, name]) => `<button data-v="${id}">${name}</button>`).join('');
   $('#cond').innerHTML = [['night', 'Night'], ['day', 'Sunny'], ['sunset', 'Sunset'], ['wind', 'Windy'], ['rain', 'Rain'], ['snow', 'Snow']].map(([v, l], i) => `<button data-v="${v}" aria-pressed="${!i}">${l}</button>`).join('');
   const sheet = (o) => { $('#panel').classList.toggle('open', o); $('#more').setAttribute('aria-expanded', o); $('#more').textContent = o ? 'Close' : 'Options'; };
   $('#more').onclick = () => sheet(!$('#panel').classList.contains('open'));
@@ -109,7 +125,7 @@ async function start() {
   pick('#theme', (v) => { document.documentElement.dataset.app = v; pixels(document); });
   pick('#size', (v) => document.documentElement.style.setProperty('--fs', v));
   $('#send').onclick = () => (still || hub.paused ? mailState(true) : env.send());
-  $('#replay').onclick = () => { if (cur === 'approval') mailState(false); else by[cur].replay(); sheet(false); };
+  $('#replay').onclick = () => { if (cur === 'approval') mailState(false); else by[cur]?.replay(); sheet(false); };
   $('#pause').onclick = (e) => { hub.paused = !hub.paused; document.body.classList.toggle('paused', hub.paused); e.target.setAttribute('aria-pressed', hub.paused); e.target.textContent = hub.paused ? 'Play motion' : 'Pause motion'; };
 
   // ---- currency: type on either side, or pick another currency; the other side follows ----
@@ -135,31 +151,33 @@ async function start() {
   const phone = $('#phone'), PAGE = { chat, autopilot: $('#autopilot'), integrations: $('#integrations'), settings: $('#settings') }, ORDER = ['chat', 'autopilot', 'integrations', 'settings']; let last = 'chat', menu = null, tab = 'chat';
   PAGE.autopilot.innerHTML = Auto.html; PAGE.integrations.innerHTML = Integ.html; PAGE.settings.innerHTML = Prefs.html; pixels(phone);
   const auto = Auto.mount(PAGE.autopilot); scenes.push(auto.band); const integ = Integ.mount(PAGE.integrations, phone);
-  const open = (t) => { if (t !== 'settings') last = t; PAGE[t].style.setProperty('--from', (ORDER.indexOf(t) < ORDER.indexOf(tab) ? -1 : 1) * 26 + 'px'); $('.topill').dataset.tab = t; menu?.open(false); tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; for (const s of ['.dockrow', '.files', '.sift']) $(s).hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
+  const open = (t) => { if (t !== 'settings') last = t; PAGE[t].style.setProperty('--from', (ORDER.indexOf(t) < ORDER.indexOf(tab) ? -1 : 1) * 26 + 'px'); $('.topill').dataset.tab = t; menu?.open(false); tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; for (const s of ['.dockrow', '.files']) $(s).hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
   $('footer').onclick = (e) => { const b = e.target.closest('button'); if (b) open(b.dataset.t); };
   for (const p of [PAGE.autopilot, PAGE.integrations]) p.querySelector('.segm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; p.querySelectorAll('.segm button').forEach((x) => x.setAttribute('aria-selected', x === b)); p.style.setProperty('--from', (b.previousElementSibling?.matches('button') ? 1 : -1) * 34 + 'px'); p.querySelectorAll('.part').forEach((x) => { x.hidden = x.dataset.part !== b.dataset.p; }); p.scrollTop = 0; $('.pills', p)?.toggleAttribute('hidden', b.dataset.p !== 'running'); };
   $('#jump').insertAdjacentHTML('beforeend', '<button data-v="autopilot">Autopilot screen</button><button data-v="integrations">Integrations screen</button><button data-v="settings">Settings screen</button><button data-v="blank">Empty chat</button>');
   $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('#intro').hidden = true; phone.classList.remove('intro'); const v = b.dataset.v; if (v === 'blank') { open('chat'); menu.setBlank('new'); } else if (PAGE[v]) open(v); else { open('chat'); if (menu.blank) menu.setBlank(null); go(v); } sheet(false); };
   for (const s of phone.querySelectorAll('#autopilot .segm, #integrations .segm, #autopilot .pills')) slide(s); hop($('footer'));
-  menu = Draw.mount(phone, { chat, pixels, openSettings: () => open('settings'), send: (t) => { $('#ask').value = t; $('.composer').requestSubmit(); } });
+  const screen = $('#screen'); menu = Draw.mount(phone, { chat, pixels, openSettings: () => open('settings'), send: (t) => { $('#ask').value = t; $('.composer').requestSubmit(); } });
   const press = (id, v) => $(id).querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.v === v));
   Prefs.mount(PAGE.settings, phone, { theme: (v) => { document.documentElement.dataset.app = v; pixels(phone); press('#theme', v); }, size: (v) => document.documentElement.style.setProperty('--fs', v), walk: (on) => { strolls = on; }, close: () => open(last), toast: menu.toast });
+  Cards.mount(chat, { toast: menu.toast, pageArt: eyes, go });
+  const money2 = (o) => ({ mark: FX[o.value][1], name: o.value, line: FX[o.value][2] }); drop($('#fxAs'), screen, money2); drop($('#fxBs'), screen, money2);
   open('chat');
 
   // ---- 2D Annie, on every screen ----
   const ask = $('#ask'), pen2 = document.createElement('canvas').getContext('2d');
-  const typing = () => { if (document.activeElement !== ask || !ask.value) return null; pen2.font = '600 16px Nunito'; const r = ask.getBoundingClientRect(), p = phone.getBoundingClientRect(); return { x: r.left - p.left + Math.min(r.width - 10, pen2.measureText(ask.value).width), y: r.top - p.top + 22 }; };
+  const typing = () => { if (document.activeElement !== ask || !ask.value) return null; pen2.font = '600 16px Nunito'; const r = ask.getBoundingClientRect(), p = screen.getBoundingClientRect(); return { x: r.left - p.left + Math.min(r.width - 10, pen2.measureText(ask.value).width), y: r.top - p.top + 22 }; };
   hero = new Empty($('.estage'), { typing });
   // How high she may climb: on screen, and clear of the tabs she would otherwise sit on.
-  const ceiling = () => { const c = $('.ctl:not(.up)', PAGE[tab]); return c ? c.getBoundingClientRect().bottom - phone.getBoundingClientRect().top - 14 : 0; };
-  walker = roam(phone, { layer: $('#catLayer'), hit: $('#catHit'), getTab: () => tab, typing, ceiling });
+  const ceiling = () => { const c = $('.ctl:not(.up)', PAGE[tab]); return c ? c.getBoundingClientRect().bottom - screen.getBoundingClientRect().top - 14 : 0; };
+  walker = roam(screen, { layer: $('#catLayer'), hit: $('#catHit'), getTab: () => tab, typing, ceiling });
 
   // ---- asking something: she thinks, types, then answers ----
-  const KNOW = [[/weather|rain|sun|hot|cold/i, 'weather'], [/brief|today/i, 'brief'], [/remind|call/i, 'reminder'], [/mail|send|tell/i, 'approval'], [/week|calendar|event/i, 'calendar'], [/convert|naira|dollar|pound|rate/i, 'currency'], [/christmas|holiday/i, 'holiday']], wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const KNOW = [[/weather|rain|sun|hot|cold/i, 'weather'], [/brief|today/i, 'brief'], [/remind|call/i, 'reminder'], [/mail|send|tell/i, 'approval'], [/week|calendar|event/i, 'calendar'], [/ticket|cinema|movie|seat/i, 'ticket'], [/watch|changes|cheaper/i, 'watch'], [/page|website|jumia/i, 'read'], [/convert|naira|dollar|pound|rate/i, 'currency'], [/christmas|holiday/i, 'holiday']], wait = (ms) => new Promise((r) => setTimeout(r, ms));
   $('.composer').onsubmit = async (e) => {
     e.preventDefault(); const text = ask.value.trim(); if ((!text && !menu.files.any) || walker.working) return;
     const files = menu.files.take(); walker.working = true; hush = true; ask.value = ''; $('#empty').hidden = true;
-    const turn = document.createElement('section'); turn.className = 'turn new'; turn.innerHTML = '<div class="me"></div><p class="say pend">Thinking</p>'; const me = $('.me', turn); me.textContent = text; for (const f of files) { const d = document.createElement('div'); d.className = 'sent1'; d.innerHTML = f.url ? `<img src="${f.url}" alt="">` : ICON.page; d.append(f.name); me.append(d); } chat.append(turn); chat.scrollTop = chat.scrollHeight;
+    const turn = document.createElement('section'); turn.className = 'turn new'; { const k = KNOW.find(([q]) => q.test(text)), g = k ? GROUP[k[1]] : 'Just chatting', was = [...chat.querySelectorAll('.turn')].pop(); turn.dataset.g = g; if (was?.dataset.g !== g) { chat.insertAdjacentHTML('beforeend', heading(g)); chat.lastElementChild.classList.add('new'); } } turn.innerHTML = '<div class="me"></div><p class="say pend">Thinking</p>'; const me = $('.me', turn); me.textContent = text; for (const f of files) { const d = document.createElement('div'); d.className = 'sent1'; d.innerHTML = f.url ? `<img src="${f.url}" alt="">` : ICON.page; d.append(f.name); me.append(d); } chat.append(turn); chat.scrollTop = chat.scrollHeight;
     // She thinks where she is, comes to the bar, thinks there, then types.
     const p = $('.pend', turn), began = performance.now(); walker.work('think'); while (performance.now() - began < 2600 || (strolls && !walker.atBar && performance.now() - began < 9000)) await wait(120); await wait(1300);
     p.textContent = 'Working on it'; walker.work('type'); await wait(3200); const hitCard = KNOW.find(([q]) => q.test(text)); p.className = 'say'; p.textContent = files.length ? 'Got it. In the app I’d read that and tell you what matters.' : hitCard ? 'Here you go.' : 'In the app I’d answer that here. Try the weather, your week, or a currency.'; walker.work(null); walker.working = false; hush = false; if (menu.blank) menu.setBlank(null); chat.scrollTop = chat.scrollHeight;
@@ -172,6 +190,6 @@ async function start() {
   $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; for (const [b, f] of [['#pDay', 'set'], ['#pNight', 'rise']]) $(b).onclick = () => { sheet(false); onb.play(true, f); };
   if (location.hash !== '#app') onb.play(true);
 
-  window.annie = { flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
+  window.annie = { AppIcon, flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }
 start();

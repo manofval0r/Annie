@@ -150,7 +150,7 @@ footer button{flex:1;text-align:center;font-size:12px;font-weight:700;color:var(
 #catLayer{transition:opacity .22s}
 
 /* Splash and onboarding */
-.intro>#chat,.intro>.page,.intro>.composer,.intro>footer{display:none!important}.intro .status{color:#fff;position:relative;z-index:42}
+.intro .status{color:#fff;position:relative;z-index:42}
 #intro{position:absolute;inset:0;z-index:40;overflow:hidden;color:#fff;background:#e7a39a;container-type:size;touch-action:pan-y;user-select:none;clip-path:circle(150% at 50% 50%)}#intro[hidden],#intro [hidden]{display:none!important}#intro>canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:0}
 #intro.iris{clip-path:circle(0% at var(--ix) var(--iy));transition:clip-path .6s cubic-bezier(.6,0,.3,1)}
 .oveil{position:absolute;inset:0 0 auto;height:44%;background:linear-gradient(#0d182a78,#0d182a40 45%,#0d182a00);pointer-events:none;transition:opacity .5s}.splash .oveil{opacity:0}

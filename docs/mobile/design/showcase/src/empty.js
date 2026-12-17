@@ -18,7 +18,7 @@ export class Empty {
     this.me = new Actor(this.cat, -.10, -.2); this.me.show = 0;
     const L = { x: -.36, f: .32 }, R = { x: .36, f: -.34 };
     this.me.play([], { x: -.36, f: .32, do: [['sit', 5, L], ['groom', 5, L], ['glare', 4, L], ['crouch', .9, { x: -.36, f: 1.44 }], ['jump', 0, { x: .36, f: 1.44 }], ['sit', 4, R], ['loaf', 9, R], ['yawn', 1.8, R], ['sit', 5, R], ['crouch', .9, { x: .36, f: -1.44 }], ['jump', 0, { x: -.36, f: -1.44 }]] });
-    const phone = el.closest('#phone'); phone.addEventListener('pointermove', (e) => { const r = el.getBoundingClientRect(); if (!r.width) return; this.aim = [Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1 - this.me.x)), Math.max(-.6, Math.min(.7, .55 - (e.clientY - r.top) / r.height))]; this.aimed = performance.now(); });
+    const phone = el.closest('#screen'); phone.addEventListener('pointermove', (e) => { const r = el.getBoundingClientRect(); if (!r.width) return; this.aim = [Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1 - this.me.x)), Math.max(-.6, Math.min(.7, .55 - (e.clientY - r.top) / r.height))]; this.aimed = performance.now(); });
     el.addEventListener('click', () => { if (!this.me.plan) this.me.act('pleased', 1.6); });
     this.stage = new Stage(el, [{ canvas: el.querySelector('canvas'), scene: this.scene, camera: this.cam, resize: (w, h) => { this.cam.aspect = w / h; this.cam.position.set(0, 1.0, 5.9); this.cam.lookAt(0, .72, 0); this.cam.updateProjectionMatrix(); } }], (t, dt) => this.update(t, dt), { length: 3, max: 2 });
   }

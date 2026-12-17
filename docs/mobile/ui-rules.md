@@ -14,7 +14,9 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | No title bar at the top of any screen | Locked. A floating pill at the top right holds Settings, plus the menu on the chat |
 | Splash (under 2 seconds) and the sunset onboarding flow, with its arc | Flow and arc approved |
 | Night onboarding (7 PM to 5 AM), real fur, planned jumps, fluffy friend, calmer colours | Approved 17 December 2026 |
-| 2D Annie climbs to the top and stays; menu, attachments, empty chat, Settings, new Autopilot icon | Waiting for the owner's review |
+| Settings screen | **Locked.** The owner: "no need to change anything" |
+| 2D Annie climbs to the top and stays, attachments, empty chat, new Autopilot icon | Approved 17 December 2026 |
+| Drawer that pushes the chat down, the dial, ticket and web cards, dropdown, app icon | Drawn to the owner's notes. To be built |
 | "Spending" is called **Money** | Waiting for the owner's review |
 | Order of work after that | Build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
 
