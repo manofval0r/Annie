@@ -203,6 +203,7 @@ interface WorkerEnv {
   VAPID_SUBJECT?: string;
   FIREBASE_SERVICE_ACCOUNT?: string;
   SEARXNG_URL?: string;
+  TAVILY_API_KEY?: string;
   BROWSER_CDP_URL?: string;
 }
 
@@ -237,6 +238,7 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "VAPID_SUBJECT",
   "FIREBASE_SERVICE_ACCOUNT",
   "SEARXNG_URL",
+  "TAVILY_API_KEY",
   "AI_GATEWAY_URL",
   "BROWSER_CDP_URL",
 ];

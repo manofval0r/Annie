@@ -71,16 +71,58 @@ export function parseDuckDuckGoHtml(html: string, limit = 6): WebSearchItem[] {
   return results;
 }
 
+/** Optional keyed search (Tavily free tier: no card). Returns [] on any problem so the free tiers take over. */
+async function searchTavily(query: string, apiKey: string, signal?: AbortSignal): Promise<WebSearchItem[]> {
+  const url = "https://api.tavily.com/search";
+  if (!apiKey || !isUrlAllowed(url).allowed) return [];
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ query, max_results: 6, search_depth: "basic" }),
+      signal: signal ?? AbortSignal.timeout(8_000),
+      redirect: "manual",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { results?: Array<{ title?: string; url?: string; content?: string }> };
+    const out: WebSearchItem[] = [];
+    for (const item of data.results ?? []) {
+      if (out.length >= 6) break;
+      if (!item?.url || !item.title || !/^https:\/\//i.test(item.url)) continue;
+      let domain = "";
+      try {
+        domain = new URL(item.url).hostname.replace(/^www\./, "");
+      } catch {
+        continue;
+      }
+      if (out.some((r) => r.url === item.url)) continue;
+      out.push({
+        title: sanitiseExternalData(decodeEntities(item.title)).clean.slice(0, 140),
+        url: item.url,
+        domain,
+        snippet: sanitiseExternalData(decodeEntities(item.content || "")).clean.slice(0, 260),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function searchWebOpen(
   query: string,
   signal?: AbortSignal,
-  options?: { searxngUrl?: string }
+  options?: { searxngUrl?: string; tavilyKey?: string }
 ): Promise<WebSearchResponse> {
   const cleanQuery = query.trim().slice(0, 200);
   if (!cleanQuery) return { query: "", results: [], source: "duckduckgo" };
 
   let abstract: string | undefined;
   let results: WebSearchItem[] = [];
+
+  // -1. Tavily (hosted, free monthly credits, only when a key is configured)
+  const tavily = await searchTavily(cleanQuery, (options?.tavilyKey ?? process.env.TAVILY_API_KEY ?? "").trim(), signal);
+  if (tavily.length > 0) return { query: cleanQuery, results: tavily, source: "Tavily" };
 
   // 0. Optional Self-Hosted SearXNG JSON API (unthrottled multi-engine metasearch when SEARXNG_URL is configured)
   const searxBase = (options?.searxngUrl || process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");
