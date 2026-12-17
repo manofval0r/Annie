@@ -78,6 +78,8 @@ import {
 import { isDemoAgentUrl } from "./tools/cinemas.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
+import { buildWeatherCard, parseWeatherQuestion } from "./tools/weather-card.js";
+import { buildWatcherFields } from "./tools/watcher-card.js";
 import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
 import {
   browseUrl,
@@ -2764,6 +2766,41 @@ async function runD1Pipeline(
     });
   }
 
+  // A plain weather question gets a weather card from Open-Meteo, not a web search.
+  if (parsed.intent === "web_search" || parsed.intent === "lookup_info" || parsed.intent === "help") {
+    const ask = parseWeatherQuestion(sanitised.clean);
+    if (ask) {
+      let where: { lat: number; lon: number; name: string } | null = null;
+      if (ask.place) {
+        const coords = await resolvePlaceCoordsD1(db, ask.place);
+        if (coords) where = { lat: coords.lat, lon: coords.lon, name: ask.place };
+      } else {
+        const home = await db
+          .prepare("SELECT lat, lon, address FROM saved_places WHERE user_id = ? AND label = 'home'")
+          .bind(userId)
+          .first<{ lat: number; lon: number; address: string }>()
+          .catch(() => null);
+        if (home) where = { lat: home.lat, lon: home.lon, name: "home" };
+      }
+      if (!where) {
+        return finish(
+          parsed.intent,
+          "completed",
+          ask.place
+            ? `I could not find **${ask.place}** on the map. Try the city and country, like "weather in ${ask.place}, Nigeria".`
+            : "Tell me the city, like *weather in Lagos*, or save a home place and I will use it.",
+          { usedTools: ["Open-Meteo"] }
+        );
+      }
+      const w = await fetchOpenMeteoWeather(where.lat, where.lon).catch(() => null);
+      if (w) {
+        const { card, text } = buildWeatherCard(where.name === "home" ? "your home" : where.name, w, now.toISOString());
+        return finish(parsed.intent, "completed", text, { usedTools: ["Open-Meteo"], card });
+      }
+      // No data: fall through to the normal answer rather than claiming a reading.
+    }
+  }
+
   if (parsed.intent === "web_search") {
     const query = String(parsed.params.query || sanitised.clean).trim();
     const checkGmailFirst = Boolean(parsed.params.checkGmailFirst);
@@ -3700,6 +3737,7 @@ async function runD1Pipeline(
               label: target.label,
               lastHash: nextHash,
               status: "active",
+              ...buildWatcherFields({ previous: target.lastSnippet, current: nextSummary, changed, checkedAt: now.toISOString() }),
             },
           }
         );
@@ -3723,6 +3761,8 @@ async function runD1Pipeline(
               label: target.label,
               lastHash: target.lastHash || "",
               status: "active",
+              changed: false,
+              ...(target.lastCheckedAt ? { lastCheckedAt: target.lastCheckedAt } : {}),
             },
           }
         );

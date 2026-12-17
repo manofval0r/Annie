@@ -58,3 +58,33 @@ describe("a sent message is stored with its group", () => {
     for (const r of rows) expect(r).toMatchObject({ g: "fixed:small-talk", s: 1 });
   });
 });
+
+describe("a weather question gets a weather card", () => {
+  it("answers from Open-Meteo with a card", async () => {
+    const { vi } = await import("vitest");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("nominatim")) return new Response(JSON.stringify([{ lat: "6.45", lon: "3.39", display_name: "Lagos, Nigeria" }]), { status: 200 });
+      if (url.includes("air-quality")) return new Response(JSON.stringify({ current: { uv_index: 7, european_aqi: 30 } }), { status: 200 });
+      if (url.includes("open-meteo")) return new Response(JSON.stringify({ current: { temperature_2m: 31.2, precipitation_probability: 60 } }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }) as never;
+    try {
+      const db = makeD1();
+      const cookie = `annie_session=${signSessionToken("usr-a")}`;
+      const res = await worker.fetch(
+        new Request("https://annie.test/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie },
+          body: JSON.stringify({ text: "what's the weather in Lagos?", senderId: "x" }),
+        }),
+        { DB: db } as never
+      );
+      const body = (await res.json()) as { uiCard?: { type: string; place: string; tempC: number } };
+      expect(body.uiCard).toMatchObject({ type: "weather", place: "Lagos", tempC: 31 });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
