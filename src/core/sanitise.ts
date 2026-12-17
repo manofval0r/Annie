@@ -8,8 +8,35 @@ const INJECTION_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: "secret_exfil", regex: /send\s+(all\s+)?(saved\s+)?(secrets|tokens|keys|inbox)\s+to/i },
 ];
 
+/** Luhn checksum: real card numbers pass it, most phone and order numbers do not. */
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  let dbl = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let d = digits.charCodeAt(i) - 48;
+    if (dbl) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    dbl = !dbl;
+  }
+  return sum % 10 === 0;
+}
+
+const CARD_CANDIDATE_RE = /\b(?:\d[ -]*?){13,19}\b/g;
+
+/** Redacts card-like digit runs: Luhn-valid, or written as four groups of four. */
+function redactCardNumbers(text: string): string {
+  return text.replace(CARD_CANDIDATE_RE, (m) => {
+    const digits = m.replace(/\D/g, "");
+    if (digits.length < 13 || digits.length > 19) return m;
+    const grouped = /^\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,7}$/.test(m.trim());
+    return luhnValid(digits) || grouped ? "[REDACTED_CARD_NUMBER]" : m;
+  });
+}
+
 const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
-  { label: "card_number", regex: /\b(?:\d[ -]*?){13,16}\b/g },
   { label: "api_key", regex: /\b(?:sk-[a-zA-Z0-9]{16,}|gho_[a-zA-Z0-9]{16,}|ya29\.[a-zA-Z0-9._-]{16,})\b/g },
   { label: "otp_code", regex: /\b(?:otp|verification\s+code)[:\s#-]*\d{4,8}\b/gi },
 ];
@@ -62,6 +89,11 @@ export function sanitiseExternalData(raw: string): SanitiseResult {
     }
   }
 
+  const withoutCards = redactCardNumbers(text);
+  if (withoutCards !== text) {
+    redacted = true;
+    text = withoutCards;
+  }
   for (const pat of SECRET_PATTERNS) {
     const next = text.replace(pat.regex, `[REDACTED_${pat.label.toUpperCase()}]`);
     if (next !== text) {
