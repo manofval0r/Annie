@@ -21,6 +21,12 @@ renderer.domElement.addEventListener('webglcontextrestored', () => { hub.dead = 
 const pmrem = new THREE.PMREMGenerator(renderer);
 export const studio = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
 
+/** Draw a small scene straight into a 2D canvas. */
+export function snap(scene, camera, ctx, w, h) {
+  if (hub.dead) return; renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+  ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'copy'; ctx.drawImage(renderer.domElement, 0, MAX_H - h, w, h, 0, 0, w, h);
+}
+
 /** passes: [{ canvas, scene, camera }] ; update(t, dt) is given seconds since the card was first seen. */
 export class Stage {
   constructor(el, passes, update, { length = 5, max = 2.5 } = {}) {

@@ -9,9 +9,12 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | Chat cards as drawn in the showcase | **Locked.** Change only when the owner asks |
 | Corner and padding rules below | Locked |
 | The cat badge is the one way to show a state | Locked |
-| Autopilot and Integrations as drawn in the showcase | Waiting for the owner's review |
+| Integrations as drawn in the showcase | Approved 17 December 2026. Grows as services are added |
+| Autopilot cards | Approved. The filter pills were added after review and wait for a look |
+| 3D and 2D Annie, third version | Waiting for the owner's review |
+| No title bar at the top of any screen | Locked. Account and sign out live under Integrations, Preferences |
 | "Spending" is called **Money** | Waiting for the owner's review |
-| Order of work after that | Splash screen, then onboarding, then build on Android, then bring the cards, Autopilot and Integrations to the web |
+| Order of work after that | Finish this mockup, splash screen, onboarding, build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
 
 ## Corners
 
@@ -36,7 +39,10 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 ## Annie
 
 - **One living Annie on screen at a time.** 3D in scenes, 2D on Integrations. Cut-outs of the pixel art (ears, a peeking face, paws) may repeat.
-- 3D Annie does what 2D Annie does. New moves go in `MOVES` in `cat3d.js`, then into a routine.
+- **She is a real cat with a cool, brooding look**, not a cute toy: natural proportions, short shiny coat, slit pupils, heavy slanted lids.
+- 3D and 2D Annie share one skeleton (`rig.js`), so a move is written once, in `MOVES`. Bone lengths never change.
+- 2D Annie is on every screen. She walks the edges of cards, sits by the message box while you type, thinks and types while Annie works, and gives way when a 3D scene shows her.
+- Put down on a card she stretches, waits, moves to the card beside it, then returns to the main one.
 - The scene follows the weather, the time of day and the place. A new city is one function in `places.js`.
 
 ## Reusable parts (`design/showcase/src/badge.js`)
@@ -47,6 +53,11 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | `toggle(on, label)` | Any switch. She is awake when on, asleep when off |
 | `ears` | The top edge of a card that has no picture on the left |
 | `cut(...)`, `faceSvg(...)` | Crops and faces of the mascot. A friend's Annie gets other colours |
+
+## Long screens
+
+- Give them filter pills, centred, wrapping to a second line instead of scrolling sideways. "All" is the default. A pill changes the state of the same screen: one group, opened up, with its buttons showing.
+- The controls step aside when you scroll down and come back when you scroll up.
 
 ## Motion
 

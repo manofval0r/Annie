@@ -254,6 +254,8 @@
     bang: ['#', '#', '#', '.', '#'],
     heart: ['.#.#.', '#####', '.###.', '..#..'],
     spark: ['.#.', '###', '.#.'],
+    bit: ['##', '##'],
+    dot: ['##.##.##', '##.##.##'],
   };
 
   /* --------------------------------------------------------------- Brain */
@@ -273,7 +275,7 @@
       pace: { dir: 1, pause: 0 }, circle: 0, zoom: null, carried: null, theta: 0, thv: 0, fade: 1,
       taps: [], lastActive: 0, settled: false, tailT: 0, tailStep: 0, sub: 0, subT: 0,
     };
-    const parts = [];
+    const parts = []; let frameDt = .016;
     let surfs = {}, ctx = {}, lastT = performance.now(), started = false;
 
     /* ---- geometry from the UI ---- */
@@ -284,7 +286,7 @@
       const pr = phone.getBoundingClientRect();
       const out = {};
       const add = (id, x1, x2, y, kind, el) => { if (x2 - x1 > 30) out[id] = { id, x1, x2, y, kind, el }; };
-      const q = (s) => phone.querySelector(s);
+      const q = (s) => [...phone.querySelectorAll(s)].find((e) => e.getClientRects().length) || null;   // the one on the screen that is open
       const header = q('[data-cat-perch]'), dock = q('[data-cat-dock]'), nav = q('[data-cat-tabs]'), scroll = q('[data-cat-scroll]');
       const visible = (el) => el && el.getClientRects().length && !el.closest('[hidden]');
       if (visible(header)) {
@@ -310,7 +312,7 @@
     }
 
     /* ---- planner: which hop next ---- */
-    const UP = () => 110 * Pc, DOWN = () => 100 * Pc, GAP = () => 60 * Pc;
+    const far = opts.reach || 1, UP = () => 110 * far * Pc, DOWN = () => 100 * far * Pc, GAP = () => 60 * Pc;
     function hop(u, v) {
       const dy = v.y - u.y;
       if (dy < -UP()) return null;
@@ -385,7 +387,7 @@
       if (S.prey) return { s: S.prey.surf, x: clamp(S.prey.x, surfs[S.prey.surf].x1 + 4 * Pc, surfs[S.prey.surf].x2 - 4 * Pc), behav: 'hunt' };
       if (S.visit && now > S.visit.until) S.visit = null;
       if (S.visit && surfs[S.visit.id]) { const v = surfs[S.visit.id]; return at(v.id, (v.x1 + v.x2) / 2, 'visit'); }   // waits for it to scroll into view
-      if (c.roam) { const g2 = surfs[idOf(c.roam.el)] && at(idOf(c.roam.el), c.roam.x, 'home'); if (g2) return g2; }   // a page may send her to one of its own ledges
+      if (c.roam) { const id = c.roam.id || idOf(c.roam.el), g2 = at(id, c.roam.x, c.roam.behav || 'home'); if (g2) return g2; }   // a page may send her to one of its own ledges
       if (c.tab && c.tab !== 'chat') return at('perch', c.homeX, 'home');
       if (!surfs.dock) return at('perch', c.homeX, 'home');
       if (c.offline) return at('dock', surfs.dock.x1 + 30 * Pc, 'sleep');
@@ -446,7 +448,7 @@
       const hx = S.x + S.dir * 3 * Pc, hy = S.y - 26 * Pc;
       for (let i = 0; i < n; i++) {
         if (type === 'dust') parts.push({ type, x: S.x + rnd(-8, 8) * Pc, y: S.y - Pc, vx: (Math.random() < 0.5 ? -1 : 1) * rnd(20, 60) * Pc / 2, vy: -rnd(5, 25), t: 0, life: rnd(0.35, 0.6) });
-        else parts.push({ type, x: hx + S.dir * rnd(1, 4) * Pc, y: hy - rnd(9, 11) * Pc, vx: S.dir * rnd(4, 10), vy: -rnd(14, 22), t: 0, life: type === 'z' ? 2.2 : type === 'bang' ? 0.7 : 1.3 });
+        else parts.push({ type, x: hx + S.dir * rnd(1, 4) * Pc, y: hy - rnd(9, 11) * Pc, vx: S.dir * rnd(4, 10), vy: -rnd(14, 22), t: 0, life: type === 'z' ? 2.2 : type === 'bang' ? 0.7 : type === 'bit' ? .8 : 1.3 });
       }
     }
 
@@ -714,7 +716,7 @@
           else if (S.groom > 0 && !ctx.working) base = 'groom';
           else base = S.still < 0.22 && S.behav !== 'home' ? 'stand' : 'sit';   // arrive standing, then sit
       }
-      if (S.mode === 'ground' && sp > 1) S.gait = (S.gait + dt * (base === 'run' ? 2.6 : 1.1 + sp / 40)) % 1;
+      if (S.mode === 'ground' && sp > 1) S.gait = (S.gait + dt * (opts.painter ? sp / (base === 'run' ? 34 : 11.5) : base === 'run' ? 2.6 : 1.1 + sp / 40)) % 1;
       A.base = base; A.phase = S.gait;
       const q8 = Math.floor(S.gait * 8) / 8;
       A.bob = base === 'walk' ? ((q8 * 2) % 1 >= 0.5 ? 1 : 0) : base === 'run' ? [0, 1, 2, 1][Math.floor(S.gait * 4) % 4] : 0;
@@ -759,6 +761,8 @@
       if (S.blink > 0 && eyes !== 'happy') eyes = 'closed';
       A.eyes = eyes;
 
+      if (S.behav === 'type' && S.settled && S.t % .22 < dt) spawn('bit', 1);
+      if (S.behav === 'think' && S.settled && S.t % .9 < dt) spawn('dot', 1);
       if (sleeping && S.t % 1.6 < dt) spawn('z', 1);
       if (S.purr > 0 && S.t % 0.45 < dt) spawn('purr', 1);
     }
@@ -776,13 +780,15 @@
         g.fillStyle = light ? `rgba(20,24,30,${0.14 * sh.a})` : `rgba(168,176,184,${0.2 * sh.a})`;
         g.fillRect(fx - Math.round(w / 2), sy - K, w, K);
       }
-      const cv = pix.paint(A, light);
+      const P = opts.painter, cv = P ? P.paint(A, S, frameDt, K) : pix.paint(A, light);
       g.globalAlpha = S.fade;
       const top = fy - (GY + 1) * K;
-      if (S.dir > 0) g.drawImage(cv, fx - CX * K, top, SW * K, SH * K);
+      if (P) g.drawImage(cv, fx - P.cx * K, fy - P.gy * K, P.w * K, P.h * K);
+      else if (S.dir > 0) g.drawImage(cv, fx - CX * K, top, SW * K, SH * K);
       else { g.save(); g.translate(fx, 0); g.scale(-1, 1); g.drawImage(cv, -CX * K, top, SW * K, SH * K); g.restore(); }
       g.globalAlpha = 1;
       drawParticles(light, K);
+      if (P) { const q = P.bounds; return placeHit({ l: S.x + (q.x0 - P.cx) * Pc, r: S.x + (q.x1 - P.cx) * Pc, t: S.y + (q.y0 - P.gy) * Pc, b: S.y + Math.min(2, q.y1 - P.gy) * Pc }); }
       const b = pix.bounds;
       if (b.x1 < 0) return placeHit(null);
       const l = S.dir > 0 ? b.x0 - CX : CX - b.x1 - 1, r = S.dir > 0 ? b.x1 + 1 - CX : CX - b.x0;
@@ -808,7 +814,7 @@
       if (S.mode === 'ground' || S.mode === 'land' || S.mode === 'turn' || S.mode === 'crouch') below = surfs[S.surf];
       else for (const s of Object.values(surfs)) if (S.x >= s.x1 && S.x <= s.x2 && s.y >= S.y - 1 && (!below || s.y < below.y)) below = s;
       if (!below || below.kind === 'floor' || S.mode === 'carried') return null;
-      const h = Math.max(0, below.y - S.y), b = pix.bounds, wide = b.x1 >= 0 ? b.x1 - b.x0 - 3 : 12;
+      const h = Math.max(0, below.y - S.y), b = opts.painter ? opts.painter.bounds : pix.bounds, wide = b.x1 >= 0 ? b.x1 - b.x0 - 3 : 12;
       return { y: below.y, a: clamp(1 - h / (90 * Pc), 0.15, 1), w: clamp(wide * (1 - h / (200 * Pc)), 4, 26) };
     }
     let hitBox = null;
@@ -881,7 +887,7 @@
 
     function loop(t) {
       const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
-      if (PW) { step(dt); frame(); }
+      frameDt = dt; if (PW && layer.style.opacity !== '0') { step(dt); frame(); }
       requestAnimationFrame(loop);
     }
     requestAnimationFrame((t) => { lastT = t; loop(t); });

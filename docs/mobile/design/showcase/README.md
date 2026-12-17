@@ -6,6 +6,7 @@ A phone-sized, working mockup: the chat with seven finished cards, plus Autopilo
 ![Light, rain and sent states](preview-light.jpg)
 ![Autopilot and Integrations](preview-screens.jpg)
 ![What 3D Annie can do](preview-annie.jpg)
+![2D Annie, drawn from the same skeleton](preview-annie-2d.png)
 
 ## Build
 
@@ -31,20 +32,22 @@ Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, t
 
 Everything running, as notification-sized cards with one layout per kind of job. Tap a card for its buttons.
 
+- **Filter pills** under the tabs narrow Running to one group: needs you, coming up, counting down, watching, on repeat.
 - **Running:** a scene with Annie and a count, then what needs an answer, what is coming up, countdowns, watched pages (was and now), and repeating jobs with the days they run.
 - **Money** was "Spending". It is what the user tells Annie they spent, plus receipts she finds in Gmail, against a budget. It is not a bank feed. Subscriptions about to renew sit here too.
 
 ## Integrations
 
 - **Services** are a wall of blocks with no gaps and no corners, each drawn for its service. Colour means connected; an outline means not yet. Tapping one opens what she can do, what she asks about first, and what disconnecting changes.
-- **2D Annie walks the seams** between rows. Hold her to carry her to another block, which then shows something recent. It uses the mascot engine in [annie-cat.js](../../annie-cat.js).
+- **2D Annie tours the blocks,** and the one she is on shows something recent. Hold her to carry her.
 - **Linked chats, places and preferences** follow. The map is a drawing, not a real map.
 - **Activity** tells each request as a short story in plain words.
 
 ## Annie's own language
 
 - **One live Annie.** Only the scene most in view has her; she leaves the others. She follows the butterfly, pounces, and sits under an umbrella in the rain.
-- **Sculpted in 3D** from the mascot's markings, with a skeleton. She sits, walks, bats, crouches and wiggles, pounces, lands, bows, stretches, arches, grooms, scratches, yawns, shakes, loafs, rolls and sleeps. Each weather has its own routine.
+- **3D Annie** is a short-haired black cat built on a real cat's skeleton (`rig.js`): fixed bone lengths, raised hocks, shoulders that slide. The coat's shine follows the lie of the hair. She keeps the mascot's silver ear tips, forehead patch and tail tip. Each weather has its own routine.
+- **2D Annie** is the same skeleton drawn small in the mascot's flat colours and chunky pixels (`cat2d.js`), so she turns, runs, pounces, types and dangles in real depth. The brain in [annie-cat.js](../../annie-cat.js) decides where she goes; `roam.js` gives each screen its stops. On Android, save these frames as sprite sheets.
 - **The place is on the horizon:** the Lekki-Ikoyi bridge and palms for Lagos, the CN Tower and pines for Toronto.
 - **Cut-outs** of the original pixel art are allowed to repeat: ears on the top edge of cards, a face peeking over the reminder's buttons, a paw stamp on the letter.
 - **Badges are small Annies.** Ears on the edge, and eyes that act out the state: watching, waiting (amber, restless), happy (green), asleep. Text always says the state too.
@@ -58,7 +61,7 @@ Everything running, as notification-sized cards with one layout per kind of job.
 
 ## How the cards stay crash-proof
 
-In this mockup there is one graphics context for all cards, cards off screen are not drawn, and if the context is lost the last frame stays. Measured on the development laptop (Quadro M1200) with the weather card in view: 52 to 61 frames a second. If a device falls behind, the page draws fewer pixels on its own.
+In this mockup there is one graphics context for all cards, cards off screen are not drawn, and if the context is lost the last frame stays. Measured on the development laptop (Quadro M1200) with the weather card in view: 45 to 56 frames a second with her fur, 61 on Integrations. If a device falls behind, the page draws fewer pixels on its own.
 
 For Android, do not run three.js on the phone. Render these same scenes to animated WebP and play them with the built-in `AnimatedImageDrawable`:
 

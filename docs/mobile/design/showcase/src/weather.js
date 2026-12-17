@@ -3,7 +3,7 @@
 // condition, so changing the weather is a crossfade between two palettes.
 import * as THREE from 'three';
 import { Stage, hub, studio, seg, inOut, outCubic, mix, clamp } from './stage.js';
-import { Cat3D, routineAt } from './cat3d.js';
+import { Cat3D, routineAt } from './annie3d.js';
 import { skyline } from './places.js';
 
 const P = {
@@ -245,7 +245,7 @@ export class Weather {
     const look = c.rain > .4 ? [Math.sin(t * .5) * .4, .3] : [clamp((f.x - near) * 1.25 - peek.yaw * .6, -1, 1), clamp((f.y - .70) * 1.4, -.4, .9)];
     const now = routineAt(name, t, look), x = this.catX + now.x; this.cat.root.position.set(x, groundY(x, 0) + .015 + now.p.y * this.cat.size, 0); u.cat.value.set(x, this.hasCat * (1 - clamp(now.p.y * 1.2) * .7), 0);
     const L = (o, k2) => new THREE.Color(o).multiplyScalar(k2); this.cat.lines = this.stage ? this.stage.passes[1].canvas.height : 800;
-    this.cat.light({ dir: (this.kd ||= new THREE.Vector3()).copy(this.key.position).normalize(), key: L(c.key, .55 + c.keyI * .62), sky: L(c.sky, .55 + c.hemi * .35), gnd: L(c.gnd, .55 + c.hemi * .2), rim: L(c.key, c.keyI * .9) });
+    this.cat.light({ dir: (this.kd ||= new THREE.Vector3()).copy(this.key.position).normalize(), key: L(new THREE.Color(c.key).lerp(new THREE.Color('#dfe6f2'), .55), .55 + c.keyI * .62), sky: L(c.sky, .55 + c.hemi * .35), gnd: L(c.gnd, .55 + c.hemi * .2), rim: L(c.key, c.keyI * .7) });
     if (this.hasCat > .01) this.cat.pose(t, now); this.cat.appear(this.hasCat);
     this.umb.visible = c.rain > .02 && this.hasCat > .05; this.umb.scale.setScalar(Math.max(.001, c.rain * this.hasCat)); this.umb.rotation.set(0, t * .25, -.10 + Math.sin(t * 1.3) * .03 * (1 + c.wind)); this.umb.position.y = groundY(this.catX, 0) + 1.05 * mix(.5, 1, c.rain);
     if (this.tree) { this.bulbs.forEach((b, j) => { b.material.emissiveIntensity = .5 + 1.5 * (.5 + .5 * Math.sin(t * 2.4 + j * 1.7)); }); this.star.rotation.y = Math.sin(t * .7) * .6; }

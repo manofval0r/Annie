@@ -1,7 +1,6 @@
 // Integrations: services as a wall of flush blocks. Each block is drawn for its service; a connected
 // block is in colour, an unconnected one is only an outline. Annie (2D here) walks the seams between
 // rows, and can be picked up and put down on another block, which then says what she did there.
-import '../../../annie-cat.js';
 import { badge, toggle, faceSvg, ears } from './badge.js';
 import { FRAMES } from './cat-data.js';
 import { Plane, Bubble } from './icons2.js';
@@ -53,7 +52,7 @@ const services = `<div class="wall">${row('google')}${row('github', 'discord')}$
   <h3 class="sh">Places<span>3 saved</span></h3>
   <article class="card mapc"><div class="map">${map}</div><div class="end" style="padding-top:10px"><button class="b" style="width:100%">Add a place</button></div></article>
   <h3 class="sh">Preferences</h3>
-  <div class="card prefs"><div><div><b>Quiet hours</b><span>10 PM to 7 AM. Alerts wait until morning</span></div>${toggle(true, 'Quiet hours')}</div><div><div><b>Morning brief</b><span>Weather, schedule, email, spending</span></div>${toggle(true, 'Morning brief')}</div></div>`;
+  <div class="card prefs"><div><div><b>Quiet hours</b><span>10 PM to 7 AM. Alerts wait until morning</span></div>${toggle(true, 'Quiet hours')}</div><div><div><b>Morning brief</b><span>Weather, schedule, email, spending</span></div>${toggle(true, 'Morning brief')}</div><div><div><b>Account</b><span>ife@example.com</span></div><button class="lnk">Sign out</button></div></div>`;
 const activity = `${run('Call mum at 6', 'You asked at 9:38', [['Understood', 'A reminder for today, 6:00 PM'], ['Checked it’s allowed', 'Reminders never need your OK'], ['Saved', 'She’ll also check weather and traffic at 5:30']], ['ok', 'Done'])}
   ${run('Email to Ife', 'You asked at 9:40', [['Understood', 'Tell Ife you’ll be there by 1:30'], ['Wrote a draft', 'Nothing has been sent'], ['Waiting', 'Only you can send it']], ['wait', 'Needs your OK'])}
   ${run('PS5 on Jumia', 'On repeat, 9:39', [['Opened the page', 'jumia.com.ng'], ['Compared prices', 'Down from ₦612,000 to ₦589,000']], ['ok', 'Told you'])}
@@ -66,7 +65,7 @@ const sheetHtml = (s) => `<div class="grab"></div><div class="shh ${s.id}"><h3 i
   ${s.field ? `<label class="fld">${s.field}<input type="text" id="tok" autocomplete="off" placeholder="Paste it here"></label><p class="hint" style="margin:8px 4px 0">Stored encrypted. You can remove it any time.</p>` : `<p class="hint" style="margin:14px 4px 0">If you disconnect: ${s.off}</p>`}
   <div class="acts">${s.st ? `${s.st[0] === 'wait' ? '<button class="b p" data-close>Sign in again</button>' : '<button class="b p" data-close>Done</button>'}<button class="b d" data-close>Disconnect</button>` : '<button class="b p" data-close>Connect</button><button class="b" data-close>Cancel</button>'}</div>`;
 
-export function mount(page, phone, isOpen) {
+export function mount(page, phone) {
   const art = { plane: Plane, bubble: Bubble }, stages = [...page.querySelectorAll('[data-art]')].map((e) => art[e.dataset.art](e, e.querySelector('canvas')));
   const sheet = phone.querySelector('#sheet'), scrim = phone.querySelector('#scrim'); let back = null;
   const show = (id) => { const s = by[id]; sheet.innerHTML = sheetHtml(s); sheet.classList.add('on'); scrim.classList.add('on'); sheet.inert = false; back = document.activeElement; sheet.querySelector('[data-close]').focus({ preventScroll: true }); };
@@ -74,22 +73,5 @@ export function mount(page, phone, isOpen) {
   scrim.onclick = hide; sheet.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) hide(); }); addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   page.addEventListener('click', (e) => { const b = e.target.closest('.blk'); if (b) show(b.dataset.s); const t = e.target.closest('.tog'); if (t) t.setAttribute('aria-checked', t.getAttribute('aria-checked') !== 'true'); });
 
-  // Annie visits blocks on her own; put down somewhere, she stays a while.
-  const layer = phone.querySelector('#catLayer'), hit = phone.querySelector('#catHit'), rows = [...page.querySelectorAll('.brow')]; let want = { row: 0, x: .74, until: 0 }, i = 0;
-  const TOUR = [[0, .74], [1, .86], [1, .40], [2, .38], [3, .88], [3, .40], [2, .88], [0, .30]];
-  const cat = window.AnnieCat.create({ phone, layer, hit, scale: () => 1.18, onLand() { if (!carried) return; carried = false; const s = cat.state, r = rows.findIndex((q) => cat.surfaces()[s.surf]?.el === q); if (r >= 0) want = { row: r, x: s.x / phone.clientWidth, until: performance.now() + 9000 }; },
-    getCtx() {
-      const now = performance.now(); if (cat?.state.mode === 'carried') carried = true;
-      if (now > want.until) { i = (i + 1) % TOUR.length; want = { row: TOUR[i][0], x: TOUR[i][1], until: now + 6500 }; }
-      return { tab: 'integrations', homeX: phone.clientWidth * .5, roam: { el: rows[want.row], x: want.x * phone.clientWidth } };
-    } }); let carried = false;
-  setInterval(() => {
-    if (!isOpen()) return; const view = page.getBoundingClientRect(), away = !rows.some((q) => { const y = q.getBoundingClientRect().top; return y > view.top + 30 && y < view.bottom - 10; }); layer.style.visibility = hit.style.visibility = away ? 'hidden' : ''; const s = cat.state;
-    // Scrolled off her ledge? She drops in on a row you can see instead of hiding under the tabs.
-    if (s.surf === 'floor' && s.mode !== 'carried') { const top = phone.getBoundingClientRect().top, q = rows.find((x) => { const y = x.getBoundingClientRect().top; return y > view.top + 70 && y < view.bottom - 20; }); if (q) { Object.assign(cat.debug, { mode: 'air', jump: null, vx: 0, vy: 0, exiting: 0, x: phone.clientWidth * .86, y: q.getBoundingClientRect().top - top - 46 }); want = { row: rows.indexOf(q), x: .86, until: performance.now() + 6000 }; } else layer.style.visibility = hit.style.visibility = 'hidden'; }
-    const r = cat.surfaces()[s.surf]?.el; let at = null;
-    if (r?.classList.contains('brow') && s.mode === 'ground') { const b = phone.getBoundingClientRect(); at = [...r.children].find((c) => { const q = c.getBoundingClientRect(); return s.x >= q.left - b.left && s.x < q.right - b.left; }); }
-    page.querySelectorAll('.blk').forEach((c) => c.classList.toggle('here', c === at));
-  }, 250);
-  return { stages, cat, show, hide };
+  return { stages, show, hide };
 }
