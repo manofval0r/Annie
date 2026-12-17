@@ -76,6 +76,7 @@ import {
   runA2ANegotiation,
 } from "./tools/a2a.js";
 import { isDemoAgentUrl } from "./tools/cinemas.js";
+import { deleteUserAccount, exportUserData, type AccountDb } from "./core/account.js";
 import {
   browseUrl,
   checkWatchedUrlSmart,
@@ -5059,6 +5060,33 @@ app.delete("/api/messages", async (c) => {
   } catch {
     // ignore
   }
+  return c.json({ ok: true });
+});
+
+/** Everything Annie holds for the signed-in person, as a JSON download. No tokens or secrets. */
+app.get("/api/export", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  await ensureChatTable(c.env.DB);
+  const data = await exportUserData(c.env.DB as unknown as AccountDb, uid);
+  c.header("Cache-Control", "no-store");
+  c.header("Content-Disposition", `attachment; filename="annie-export-${new Date().toISOString().slice(0, 10)}.json"`);
+  return c.json(data);
+});
+
+/** Deletes the account and all its data. Needs the exact words so a stray call cannot do it. */
+app.delete("/api/account", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  if (uid === "usr-sandbox") return c.json({ error: "The shared demo account cannot be deleted" }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as { confirm?: string };
+  if (body.confirm !== "DELETE MY ACCOUNT") {
+    return c.json({ error: 'Send {"confirm":"DELETE MY ACCOUNT"} to delete the account' }, 400);
+  }
+  await ensureChatTable(c.env.DB);
+  await deleteUserAccount(c.env.DB as unknown as AccountDb, uid, c.env.VECTORIZE);
+  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  c.header("Set-Cookie", buildClearSessionCookie(isHttps));
   return c.json({ ok: true });
 });
 
