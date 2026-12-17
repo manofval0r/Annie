@@ -1,4 +1,4 @@
-# Annie app showcase (design rounds 2 and 3)
+# Annie app showcase
 
 A phone-sized, working mockup: the chat with seven finished cards, plus Autopilot and Integrations behind the bottom tabs. It replaces the round 1 mockups. The rules it follows are in [ui-rules.md](../../ui-rules.md). Mockup only: no app code has changed, and all data is sample data.
 
@@ -27,6 +27,29 @@ Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, t
 | Approval | Envelope flies in, opens, the letter rises; on Send it seals and leaves | The question | To, subject, full text, then a one-line receipt |
 | Calendar | Pages curl over to today | The week | Week strip, then one bordered block per day with a large date; free time is shown too |
 | Currency | Coin spins to the new currency | Both amounts. Tap either to type; the other follows. Tap a code to pick another currency | Common amounts, rate and source |
+
+## Splash and onboarding
+
+![Splash and onboarding](preview-onboarding.jpg)
+
+One continuous shot (`journey.js`), with the steps on top (`onboard.js`).
+
+- **Splash, 1.6 seconds:** Annie backlit by the rising sun, tail swaying, eyes opening. A new person then sees the camera pull back into the onboarding. Anyone else goes straight into the app as the sun closes.
+- **Seven steps, one sunset.** Every Next lowers the same sun: noon, gold, sunset, dusk, then the moon. Clouds race and the wind rises while it moves. The small arc by the button shows how much of the day is left.
+- **Annie winds down with it:** chasing a butterfly, sitting, grooming, yawning, lying down, asleep. Tap her on any step. Asleep, she half opens her eyes, nods twice and goes back.
+- **Every step can be played with:** ask for something, send or hold a reply, watch two Annies agree a time, switch chat apps, clear alerts. Steps 2 and 4 play themselves once if left alone.
+- Skip is on every step, swipe and arrow keys work, and "reduce motion" shows still pictures.
+
+| Step | Shows | Already built? |
+|---|---|---|
+| Say it once | Reminder, day, currency | Yes |
+| She reads. You decide | Gmail summary, draft, approval | Yes |
+| Your Annie talks to theirs | Two Annies finding a time | Yes |
+| Same Annie, every chat | Telegram, Discord, WhatsApp | WhatsApp is written and tested but has no live number, so it says "soon" |
+| She keeps watch | Page watching, travel time, weather | Yes |
+| Rest. She's on it | Guest or Google | Yes. A guest session lasts a week and **its data does not move over on sign-in** (`mobile/core/src/session.rs`), so the words don't promise that |
+
+On Android, use the system splash for the first still and hand over to a pre-rendered clip. Each step needs one loop and one transition clip. Their size is not measured.
 
 ## Autopilot
 

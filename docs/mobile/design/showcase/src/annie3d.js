@@ -6,7 +6,7 @@ export { routineAt } from './rig.js';
 
 const N = 32; // bones: 4 torso, 20 legs, 8 tail
 const FRAG = `precision highp float;
-uniform vec3 A[${N}],B[${N}];uniform vec2 R[${N}];uniform vec4 gb[6];uniform vec3 sd1,sd2,hd,lo,hi,cam,key,keyC,sky,gnd,rimC;uniform mat3 headInv;uniform float hs,px,fade,eyeS;uniform vec4 face;/*lid,mouth,ears,pupil*/uniform vec2 gaze;uniform mat4 inv,toClip;
+uniform vec3 A[${N}],B[${N}];uniform vec2 R[${N}];uniform vec4 gb[6];uniform vec3 coat,mark,irisC;uniform vec3 sd1,sd2,hd,lo,hi,cam,key,keyC,sky,gnd,rimC;uniform mat3 headInv;uniform float hs,px,fade,eyeS;uniform vec4 face;/*lid,mouth,ears,pupil*/uniform vec2 gaze;uniform mat4 inv,toClip;
 varying vec3 wp;
 float smin(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
 float smax(float a,float b,float k){return -smin(-a,-b,k);}
@@ -62,12 +62,12 @@ void main(){
   if(!hit){cover=1.-smoothstep(-.2,1.9,best-str*1.5+.25);if(cover<.02)discard;}
   vec2 e=vec2(1.,-1.)*.0016;vec3 n=normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));
   vec3 v=-rd;float ax=abs(q.x);
-  vec3 c=vec3(.0075,.0078,.0105),silver=vec3(.27,.30,.36);float gloss=0.,bare=0.,ragged=(str-.5)*.05;int mark=0;
+  vec3 c=coat,silver=mark;float pale=smoothstep(.02,.2,dot(coat,vec3(.33)));float gloss=0.,bare=0.,ragged=(str-.5)*.05;int mark=0;
   if(head){
     float tip=smoothstep(.225,.252,q.y+ragged*.5)*(1.-face.z);c=mix(c,silver*.85,tip*.85);
     float st=smoothstep(.050,.028,ax+ragged)*smoothstep(.078,.094,q.y+ragged*.4)*smoothstep(.150,.130,q.y+ragged*.4)*smoothstep(-.02,.05,q.z);c=mix(c,silver*.8,st*.80);if(max(tip,st)>.5)mark=1;
-    vec3 ip=vec3(ax,q.yz)-vec3(.094,.175,.020);float inner=smoothstep(.060,.018,length(ip*vec3(1.2,.60,1.)))*step(0.,q.z+.012)*smoothstep(.115,.135,q.y);c=mix(c,vec3(.085,.062,.068),inner*.75);if(inner>.5)mark=2;
-    float nose=smoothstep(.0200,.0155,length((q-vec3(0.,-.0135,.2000))*vec3(1.0+.9*smoothstep(.0,-.02,q.y+.010),1.30,.8)));c=mix(c,vec3(.050,.052,.062),nose);gloss=max(gloss,nose*.75);bare=max(bare,nose);if(nose>.4)mark=1;
+    vec3 ip=vec3(ax,q.yz)-vec3(.094,.175,.020);float inner=smoothstep(.060,.018,length(ip*vec3(1.2,.60,1.)))*step(0.,q.z+.012)*smoothstep(.115,.135,q.y);c=mix(c,mix(vec3(.085,.062,.068),vec3(.50,.26,.22),pale),inner*.75);if(inner>.5)mark=2;
+    float nose=smoothstep(.0200,.0155,length((q-vec3(0.,-.0135,.2000))*vec3(1.0+.9*smoothstep(.0,-.02,q.y+.010),1.30,.8)));c=mix(c,mix(vec3(.050,.052,.062),vec3(.38,.16,.14),pale),nose);gloss=max(gloss,nose*.75);bare=max(bare,nose);if(nose>.4)mark=1;
     float lip=smoothstep(.0042,.0012,abs(q.y+.052-.10*ax+1.2*ax*ax))*smoothstep(.055,.035,ax)*step(.12,q.z)*.7+smoothstep(.003,.001,ax)*step(-.052,q.y)*step(q.y,-.024)*step(.15,q.z);c=mix(c,vec3(.0015),clamp(lip,0.,1.)*(1.-smoothstep(.05,.2,face.y)));
     if(face.y>.02){float jaw=face.y*.085,m=egg(vec3(q.x,q.y+.062+jaw*.5,q.z-.154),vec3(.045,.014+jaw*.66,.098));float in_=smoothstep(.006,-.004,m);vec3 mc=mix(vec3(.060,.010,.014),vec3(.46,.15,.16),smoothstep(-.070-jaw*.45,-.078-jaw*.85,q.y));c=mix(c,mc,in_);gloss=max(gloss,in_*.6);bare=max(bare,in_);if(in_>.5)mark=3;
       float th=min(limb(vec3(ax,q.yz),vec3(.020,-.050,.180),vec3(.019,-.080,.181),.0065,.0015),limb(vec3(ax,q.yz),vec3(.016,-.066-jaw*.92,.164-jaw*.2),vec3(.016,-.042-jaw*.92,.168-jaw*.2),.0055,.0015));float tt=smoothstep(.0022,.0008,th);c=mix(c,vec3(.72,.69,.60),tt);bare=max(bare,tt);}
@@ -88,7 +88,7 @@ void main(){
   vec3 col;
   if(eye){
     vec3 w=normalize(vec3(ax,q.yz)-EC);float g=sign(q.x);vec2 u=vec2(w.x*g-gaze.x*.36-.06*g,w.y-gaze.y*.26);float r=length(u),an=atan(u.y,u.x);
-    float fib=noise(vec3(an*9.,r*5.,2.))*.6+noise(vec3(an*24.,r*9.,5.))*.4;vec3 iris=mix(vec3(.70,.78,.80),vec3(.36,.45,.49),smoothstep(.10,.62,r));iris*=.62+.62*fib;iris=mix(iris,vec3(.78,.74,.50),smoothstep(.34,.10,r)*.30);iris*=1.-.88*smoothstep(.52,.66,r);
+    float fib=noise(vec3(an*9.,r*5.,2.))*.6+noise(vec3(an*24.,r*9.,5.))*.4;vec3 iris=mix(irisC*1.7,irisC,smoothstep(.10,.62,r));iris*=.62+.62*fib;iris=mix(iris,vec3(.78,.74,.50),smoothstep(.34,.10,r)*.30);iris*=1.-.88*smoothstep(.52,.66,r);
     vec2 sl=vec2(abs(u.x)/mix(.050,.36,face.w),abs(u.y)/mix(.47,.40,face.w));float slit=smoothstep(1.06,.94,sl.x+sl.y*sl.y),disc=smoothstep(1.05,.95,length(sl)),pu=mix(slit,disc,smoothstep(.2,.5,face.w));
     iris=mix(iris,vec3(.0015),pu);float shade=smoothstep(0.,.0105,el)*.62+.38;
     vec3 amb=mix(gnd,sky,.75);col=iris*(amb*.50+keyC*(.30+.35*max(dot(n,key),0.))*sh+.14)*shade;
@@ -96,7 +96,7 @@ void main(){
   } else {
     n=normalize(n+(vec3(s1,s2,noise(lc*vec3(90.,90.,20.)+3.))-.5)*.22*(1.-bare));
     vec3 T=normalize(comb-n*dot(comb,n)+n*.16+(str-.5)*.5*cross(n,comb));
-    c*=mix(.78+.44*str,1.,bare);
+    c*=mix(mix(.78+.44*str,.50+1.0*str,pale),1.,bare);if(!head&&part<24)c*=1.-pale*(1.-bare)*.42*smoothstep(.15,.75,sin(lc.z*34.+s2*1.6+float(part)*1.7));if(head)c*=1.-pale*(1.-bare)*.38*smoothstep(.2,.8,sin(ax*120.+q.y*30.))*smoothstep(.04,.09,q.y)*step(q.y,.17);
     float nl=dot(n,key),wr=clamp(nl*.72+.28,0.,1.);vec3 amb=mix(gnd,sky,n.y*.5+.5)*ao*(low*.4+.6);
     col=c*(keyC*wr*sh+amb*1.25);
     // Hair shine (Kajiya-Kay): light runs across the lie of the coat in bands, not spots.
@@ -113,11 +113,11 @@ void main(){
 
 const V = () => new THREE.Vector3();
 export class Cat3D {
-  constructor({ toon = false, head = 1.30, fat = 1.16, size = .66 } = {}) {
+  constructor({ coat = null, mark = null, iris = null, toon = false, head = 1.30, fat = 1.16, size = .66 } = {}) {
     Object.assign(this, { toon, headScale: head, fat, size, lines: 800, root: new THREE.Group(), v: Array.from({ length: 4 }, V), e: new THREE.Euler(), m4: new THREE.Matrix4() });
     this.tilt = new THREE.Group(); this.root.add(this.tilt);
     const arr = (n, f) => ({ value: Array.from({ length: n }, f) }), vec = () => ({ value: V() }), col = () => ({ value: new THREE.Color() });
-    this.u = { A: arr(N, V), B: arr(N, V), R: arr(N, () => new THREE.Vector2()), gb: arr(6, () => new THREE.Vector4()), sd1: vec(), sd2: vec(), hd: vec(), lo: vec(), hi: vec(), cam: vec(), key: { value: new THREE.Vector3(.5, .7, .5).normalize() }, keyC: col(), sky: col(), gnd: col(), rimC: col(), headInv: { value: new THREE.Matrix3() }, hs: { value: head }, px: { value: .002 }, fade: { value: 1 }, eyeS: { value: toon ? 1.42 : 1 }, face: { value: new THREE.Vector4() }, gaze: { value: new THREE.Vector2() }, inv: { value: new THREE.Matrix4() }, toClip: { value: new THREE.Matrix4() } };
+    this.u = { coat: { value: coat ? new THREE.Color(coat) : new THREE.Color().setRGB(.0075, .0078, .0105) }, mark: { value: mark ? new THREE.Color(mark) : new THREE.Color().setRGB(.27, .30, .36) }, irisC: { value: iris ? new THREE.Color(iris) : new THREE.Color().setRGB(.36, .45, .49) }, A: arr(N, V), B: arr(N, V), R: arr(N, () => new THREE.Vector2()), gb: arr(6, () => new THREE.Vector4()), sd1: vec(), sd2: vec(), hd: vec(), lo: vec(), hi: vec(), cam: vec(), key: { value: new THREE.Vector3(.5, .7, .5).normalize() }, keyC: col(), sky: col(), gnd: col(), rimC: col(), headInv: { value: new THREE.Matrix3() }, hs: { value: head }, px: { value: .002 }, fade: { value: 1 }, eyeS: { value: toon ? 1.42 : 1 }, face: { value: new THREE.Vector4() }, gaze: { value: new THREE.Vector2() }, inv: { value: new THREE.Matrix4() }, toClip: { value: new THREE.Matrix4() } };
     const m = this.skin = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: this.u, defines: toon ? { TOON: 1 } : {}, vertexShader: 'varying vec3 wp;void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}', fragmentShader: FRAG, side: THREE.BackSide, transparent: true, toneMapped: false, depthTest: !toon, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
     m.frustumCulled = false; m.renderOrder = 5; this.tilt.add(m);
     m.onBeforeRender = (r, s, cam) => { const u = this.u, w = this.tilt.matrixWorld; u.inv.value.copy(w).invert(); u.toClip.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).multiply(w); u.cam.value.setFromMatrixPosition(cam.matrixWorld); u.px.value = 2 * Math.tan(cam.fov * PI / 360) / this.lines; m.material.uniformsNeedUpdate = true; };

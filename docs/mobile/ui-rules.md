@@ -13,8 +13,9 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | Autopilot cards | Approved. The filter pills were added after review and wait for a look |
 | 3D and 2D Annie, third version | Waiting for the owner's review |
 | No title bar at the top of any screen | Locked. Account and sign out live under Integrations, Preferences |
+| Splash (under 2 seconds) and the sunset onboarding | Waiting for the owner's review |
 | "Spending" is called **Money** | Waiting for the owner's review |
-| Order of work after that | Finish this mockup, splash screen, onboarding, build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
+| Order of work after that | Build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
 
 ## Corners
 
@@ -53,6 +54,12 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | `toggle(on, label)` | Any switch. She is awake when on, asleep when off |
 | `ears` | The top edge of a card that has no picture on the left |
 | `cut(...)`, `faceSvg(...)` | Crops and faces of the mascot. A friend's Annie gets other colours |
+
+## Over a scene
+
+- Text never sits on the sun, the moon or a cloud. Keep the sky's objects below the text and darken the top of the sky a little.
+- Things people can use sit on the app's own cards.
+- Promise only what works today. Mark the rest "soon".
 
 ## Long screens
 

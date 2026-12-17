@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const MAX_W = 1080, MAX_H = 1320;
+const MAX_W = 1080, MAX_H = 1560;
 export const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const hub = { quality: 1, stages: [], dead: false, frozen: null, paused: false };
 
@@ -71,13 +71,13 @@ export class Stage {
 }
 
 export function run(before) {
-  let lost = 0, prev = 0, slow = 0, count = 0, last = 0;
+  let lost = 0, prev = 0, last = 0, gaps = [];
   const loop = (real) => {
     requestAnimationFrame(loop);
     if (hub.dead || document.hidden) return;
     if (hub.paused) lost += real - prev; prev = real; const now = real - lost;
-    // Too slow for half a second of frames? Draw fewer pixels, once per step, never below half.
-    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { slow += gap; if (++count === 24) { if (slow / count > 27 && hub.quality > .5) { hub.quality = Math.max(.5, hub.quality - .17); hub.stages.forEach((s) => s.measure()); } slow = count = 0; } }
+    // Slow for a whole second, not just a hiccup? Draw fewer pixels, one step at a time, never below 60%.
+    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { gaps.push(gap); if (gaps.length === 45) { const mid = gaps.sort((a, b) => a - b)[22]; if (mid > 27 && hub.quality > .6) { hub.quality = Math.max(.6, hub.quality - .13); hub.stages.forEach((s) => s.measure()); } gaps = []; } }
     before?.(now);
     for (const s of hub.stages) if ((s.seen > 0 || hub.frozen !== null) && s.el.offsetParent) if (!(still && s.drawn)) s.frame(now);
   };

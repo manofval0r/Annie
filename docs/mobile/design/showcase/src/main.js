@@ -5,6 +5,7 @@ import { badge, ears, cut } from './badge.js';
 import * as Auto from './autopilot.js';
 import * as Integ from './integrations.js';
 import { roam } from './roam.js';
+import * as Onb from './onboard.js';
 import { painter } from './cat2d.js';
 import { FRAMES } from './cat-data.js';
 
@@ -55,6 +56,7 @@ const turns = [
     <div class="two"><div class="mod"><h4>Unread</h4><div class="big">2</div><ul class="who"><li>Tobi <span>Merry Christmas!</span></li></ul></div><div class="mod"><h4>Next up</h4><div class="big">Mon 28</div><ul class="who"><li>Stand-up <span>9:00</span></li></ul></div></div>
     <div class="end"><div class="acts" style="margin-top:10px"><button class="b p">Plan my day</button><button class="b">Read unread</button></div></div></article>`],
 ];
+$('#introHere').outerHTML = Onb.html;
 chat.innerHTML = turns.map(([id, , me, say, card]) => `<section class="turn" id="t-${id}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
 
 function pixels(root) {
@@ -75,10 +77,10 @@ async function start() {
   const mailState = (sent) => { mail.classList.toggle('sent', sent); $('.lead', mail).textContent = sent ? 'Sent to Ife' : 'Send this email?'; $('.st', mail).innerHTML = sent ? badge('ok', 'You said yes, 9:43') : badge('wait', 'Needs your OK'); env.seal(sent); };
 
   const mid = () => { const r = chat.getBoundingClientRect(), y = r.top + r.height * .42; let best = null, d = 1e9; for (const t of turns) { const q = $('.card', el(t[0])).getBoundingClientRect(), k = y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0; if (k < d) { d = k; best = t[0]; } } return best; };
-  let cur = null, n = 0, walker = null;
+  let cur = null, n = 0, walker = null; const phoneIntro = () => $('#phone').classList.contains('intro');
   run(() => {
     // One Annie at a time: whichever living scene is most in view has her.
-    let top = null, s = .12; for (const w of scenes) if (w.stage.seen > s) { s = w.stage.seen; top = w; } if (walker) { const busy = walker.busy(); for (const w of scenes) w.wantCat = (w === top && !busy) || (hub.frozen !== null && !busy); walker.show(busy || !top); const s = walker.at; if (n % 12 === 0) document.querySelectorAll('.blk').forEach((b) => b.classList.toggle('here', !!s && s.el === b)); }
+    let top = null, s = .12; for (const w of scenes) if (w.stage.seen > s) { s = w.stage.seen; top = w; } if (walker && !$('#intro').hidden) walker.show(false); else if (walker) { const busy = walker.busy(); for (const w of scenes) w.wantCat = (w === top && !busy) || (hub.frozen !== null && !busy); walker.show(busy || !top); const s = walker.at; if (n % 12 === 0) document.querySelectorAll('.blk').forEach((b) => b.classList.toggle('here', !!s && s.el === b)); }
     if (n++ % 10 === 0 && !chat.hidden) { const m = mid(); if (m !== cur) { cur = m; $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.v === m)); } }
     if (env.gone) mailState(true);
   });
@@ -125,7 +127,7 @@ async function start() {
   $('footer').onclick = (e) => { const b = e.target.closest('button'); if (b) open(b.dataset.t); };
   for (const p of [PAGE.autopilot, PAGE.integrations]) p.querySelector('.segm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; p.querySelectorAll('.segm button').forEach((x) => x.setAttribute('aria-selected', x === b)); p.querySelectorAll('.part').forEach((x) => { x.hidden = x.dataset.part !== b.dataset.p; }); p.scrollTop = 0; $('.pills', p)?.toggleAttribute('hidden', b.dataset.p !== 'running'); };
   $('#jump').insertAdjacentHTML('beforeend', '<button data-v="autopilot">Autopilot screen</button><button data-v="integrations">Integrations screen</button>');
-  $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v; if (PAGE[v]) open(v); else { open('chat'); go(v); } sheet(false); };
+  $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('#intro').hidden = true; phone.classList.remove('intro'); const v = b.dataset.v; if (PAGE[v]) open(v); else { open('chat'); go(v); } sheet(false); };
   open('chat');
 
   // ---- 2D Annie, on every screen ----
@@ -144,6 +146,11 @@ async function start() {
   };
 
   // For checking and exporting frames: any card, at any second.
-  window.annie = { painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
+  // ---- splash and onboarding ----
+  const onb = Onb.mount(phone, { done: () => { open('chat'); chat.scrollTop = 0; } });
+  $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; $('#pOnb').onclick = () => { sheet(false); onb.play(true); };
+  if (location.hash !== '#app') onb.play(true);
+
+  window.annie = { onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }
 start();
