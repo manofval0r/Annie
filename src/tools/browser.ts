@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
+import { extractJsonLdFromHtml, formatStructured, parseJsonLdBlocks, type StructuredItem } from "./structured.js";
 
 const BLOCKED_SESSION_DOMAINS = [
   "accounts.google.com",
@@ -45,6 +46,36 @@ export interface BrowseResult {
   latencyMs: number;
   requiresAuth?: boolean;
   usedSavedSession?: boolean;
+  /** schema.org data the page publishes (showtimes, prices, events), read without scraping the layout */
+  structured?: StructuredItem[];
+}
+
+/** Puts the exact structured lines first, so the model sees times and prices before the messy page text. */
+function withStructured(pageText: string, items: StructuredItem[]): string {
+  const lines = formatStructured(items);
+  return lines ? `${lines}\n${pageText}` : pageText;
+}
+
+const MAX_FETCH_REDIRECTS = 4;
+
+/** Plain fetch that follows redirects by hand, so every hop passes the same URL rules as the first request. */
+async function fetchFollowingSafeRedirects(startUrl: string, signal?: AbortSignal): Promise<{ res: Response; finalUrl: string }> {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
+    const res = await fetch(current, {
+      headers: { "User-Agent": "AnnieLifeAdmin/1.0 (+https://anny-bre.pages.dev)" },
+      signal: signal ?? AbortSignal.timeout(10_000),
+      redirect: "manual",
+    });
+    if (res.status < 300 || res.status >= 400) return { res, finalUrl: current };
+    const loc = res.headers.get("location");
+    const next = loc ? validateBrowseUrl(new URL(loc, current).toString()) : null;
+    if (!next || !next.ok) {
+      throw new Error(`Blocked redirect (${res.status}) to ${loc ?? "unknown"} for SSRF safety`);
+    }
+    current = next.url.toString();
+  }
+  throw new Error("Too many redirects");
 }
 
 export function parseCookieInput(raw: string, domain: string): BrowserCookieInput[] {
@@ -340,7 +371,10 @@ export async function browseUrl(
             }))
             .filter((l) => l.text.length >= 3 && l.href.startsWith("https://"))
             .slice(0, 5);
-          return { title, finalUrl, bodyText, hasPasswordInput, hasSignInButton, links };
+          const jsonLd = Array.from(document.querySelectorAll('script[type="application/ld+json"]'))
+            .slice(0, 10)
+            .map((s) => (s.textContent || "").slice(0, 200000));
+          return { title, finalUrl, bodyText, hasPasswordInput, hasSignInButton, links, jsonLd };
         })()`)) as {
           title: string;
           finalUrl: string;
@@ -348,6 +382,7 @@ export async function browseUrl(
           hasPasswordInput: boolean;
           hasSignInButton: boolean;
           links: Array<{ text: string; href: string }>;
+          jsonLd?: string[];
         };
 
         let screenshotDataUrl: string | undefined;
@@ -365,11 +400,13 @@ export async function browseUrl(
           extracted.hasPasswordInput ||
           (Boolean(options.wantsAuthContext) && extracted.hasSignInButton && !usedSavedSession);
 
+        const structured = parseJsonLdBlocks(extracted.jsonLd ?? []);
         return {
           url: targetUrl,
           domain,
           title: extracted.title || domain,
-          summary: san.clean.slice(0, 900),
+          summary: withStructured(san.clean, structured).slice(0, 900),
+          structured,
           links: extracted.links ?? [],
           screenshotDataUrl,
           mode: "headless-chromium",
@@ -395,27 +432,22 @@ export async function browseUrl(
   }
 
   // Fallback: safe HTTPS fetch (used on local Node, unit tests, or if Cloudflare free browser cap is reached)
-  const res = await fetch(targetUrl, {
-    headers: { "User-Agent": "AnnieLifeAdmin/1.0 (+https://anny-bre.pages.dev)" },
-    signal: options.signal ?? AbortSignal.timeout(10_000),
-    redirect: "manual",
-  });
-  if (res.status >= 300 && res.status < 400) {
-    const loc = res.headers.get("location");
-    throw new Error(`Blocked redirect (${res.status}) to ${loc ?? "unknown"} for SSRF safety`);
-  }
+  const { res, finalUrl } = await fetchFollowingSafeRedirects(targetUrl, options.signal);
   if (!res.ok) {
     throw new Error(`Website returned HTTP ${res.status}`);
   }
   const rawBody = (await res.text()).slice(0, 120_000);
   const parsed = stripHtmlToText(rawBody);
+  const structured = extractJsonLdFromHtml(rawBody);
   const san = sanitiseExternalData(parsed.text || parsed.title || targetUrl);
+  const finalHost = new URL(finalUrl).hostname.toLowerCase();
 
   return {
-    url: targetUrl,
-    domain,
-    title: parsed.title || domain,
-    summary: san.clean.slice(0, 900),
+    url: finalUrl,
+    domain: finalHost,
+    title: parsed.title || finalHost,
+    summary: withStructured(san.clean, structured).slice(0, 900),
+    structured,
     links: parsed.links,
     mode: "fetch-fallback",
     contentHash: hashText(san.clean),
