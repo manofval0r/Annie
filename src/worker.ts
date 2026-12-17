@@ -77,6 +77,7 @@ import {
 } from "./tools/a2a.js";
 import { isDemoAgentUrl } from "./tools/cinemas.js";
 import { deleteUserAccount, exportUserData, type AccountDb } from "./core/account.js";
+import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
 import {
   browseUrl,
   checkWatchedUrlSmart,
@@ -5011,6 +5012,63 @@ app.post("/api/upload-pdf", async (c) => {
     }
   );
   return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
+});
+
+const VISION_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+
+/** A message with up to four attached photos, PDFs or text files. The files are read first, then Annie answers as usual. */
+app.post("/api/attachments", async (c) => {
+  const contentLength = Number(c.req.header("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > (MAX_ATTACHMENTS * 5 + 1) * 1024 * 1024) {
+    return c.json({ error: "Attachments are too large" }, 413);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const message = typeof form?.get("message") === "string" ? String(form?.get("message")).trim().slice(0, 2000) : "";
+  const files = (form?.getAll("file") ?? []).filter((f): f is File => f instanceof File);
+  if (files.length === 0 && !message) return c.json({ error: "Send a message or at least one file" }, 400);
+
+  const ai = c.env.AI as { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined;
+  const prepared = await prepareAttachments(
+    await Promise.all(files.slice(0, MAX_ATTACHMENTS + 1).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))),
+    {
+      extractPdf: (bytes) => extractSafePdfText(bytes),
+      describeImage: async (bytes) => {
+        if (!ai || typeof ai.run !== "function") throw new Error("Workers AI binding unavailable");
+        const out = (await ai.run(VISION_MODEL, {
+          image: [...bytes],
+          prompt: "Describe this image in two sentences and copy any text you can read in it.",
+          max_tokens: 300,
+        })) as { description?: string };
+        if (!out?.description) throw new Error("No description");
+        return out.description;
+      },
+    }
+  );
+  if (prepared.items.length === 0 && !message) {
+    return c.json({ error: prepared.errors[0] ?? "I could not read those files", errors: prepared.errors }, 400);
+  }
+
+  const sessionUid = sessionUserId(c);
+  const rawSender = form?.get("senderId");
+  const senderId =
+    sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
+  const forwardedHost = c.req.header("x-forwarded-host");
+  const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+  const text = [message, prepared.promptBlock].filter(Boolean).join("\n\n");
+  const result = await runD1Pipeline(
+    c.env.DB,
+    {
+      channel: "web",
+      senderId,
+      text,
+      messageId: `att-${Date.now()}-${randomBytes(3).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+    },
+    await resolveHttpUserId(c, senderId),
+    "UTC",
+    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin }
+  );
+  return c.json({ ...result, attachments: prepared.items.map((i) => ({ name: i.name, kind: i.kind, note: i.note })), attachmentErrors: prepared.errors });
 });
 
 app.get("/api/messages", async (c) => {
