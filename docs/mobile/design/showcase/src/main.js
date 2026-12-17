@@ -6,6 +6,7 @@ import * as Auto from './autopilot.js';
 import * as Integ from './integrations.js';
 import { roam } from './roam.js';
 import * as Onb from './onboard.js';
+import { lab as catLab } from './lab.js';
 import { painter } from './cat2d.js';
 import { FRAMES } from './cat-data.js';
 
@@ -148,9 +149,9 @@ async function start() {
   // For checking and exporting frames: any card, at any second.
   // ---- splash and onboarding ----
   const onb = Onb.mount(phone, { done: () => { open('chat'); chat.scrollTop = 0; } });
-  $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; $('#pOnb').onclick = () => { sheet(false); onb.play(true); };
+  $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; for (const [b, f] of [['#pDay', 'set'], ['#pNight', 'rise']]) $(b).onclick = () => { sheet(false); onb.play(true, f); };
   if (location.hash !== '#app') onb.play(true);
 
-  window.annie = { onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
+  window.annie = { catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }
 start();
