@@ -1,9 +1,11 @@
-# Annie cards in motion (design round 2)
+# Annie app showcase (design rounds 2 and 3)
 
-A phone-sized, scrollable mockup of the chat with seven finished cards. It replaces [cards.html](../cards.html) after the owner's review of round 1. Mockup only: no app code has changed, and all data is sample data.
+A phone-sized, working mockup: the chat with seven finished cards, plus Autopilot and Integrations behind the bottom tabs. It replaces the round 1 mockups. The rules it follows are in [ui-rules.md](../../ui-rules.md). Mockup only: no app code has changed, and all data is sample data.
 
 ![Dark](preview-dark.jpg)
 ![Light, rain and sent states](preview-light.jpg)
+![Autopilot and Integrations](preview-screens.jpg)
+![What 3D Annie can do](preview-annie.jpg)
 
 ## Build
 
@@ -11,7 +13,7 @@ A phone-sized, scrollable mockup of the chat with seven finished cards. It repla
 npm pack three@0.187.0 @fontsource-variable/nunito@5.3.1
 ```
 
-Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, then run `node build.mjs <deps>`. The result, `showcase.html` (about 710 KB, self-contained), is git-ignored. `shot.mjs` captures any card at any second for checking.
+Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, then run `node build.mjs <deps>`. The result, `showcase.html` (about 800 KB, self-contained), is git-ignored. `shot.mjs` captures any card at any second for checking.
 
 ## What each card shows
 
@@ -23,12 +25,27 @@ Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, t
 | Reminder | Bell with a clapper that swings as its own pendulum | The time | Change, Delete |
 | Approval | Envelope flies in, opens, the letter rises; on Send it seals and leaves | The question | To, subject, full text, then a one-line receipt |
 | Calendar | Pages curl over to today | The week | Week strip, then one bordered block per day with a large date; free time is shown too |
-| Currency | Coin spins from $ to ₦; Swap flips it | The result | Common amounts, rate and source |
+| Currency | Coin spins to the new currency | Both amounts. Tap either to type; the other follows. Tap a code to pick another currency | Common amounts, rate and source |
+
+## Autopilot
+
+Everything running, as notification-sized cards with one layout per kind of job. Tap a card for its buttons.
+
+- **Running:** a scene with Annie and a count, then what needs an answer, what is coming up, countdowns, watched pages (was and now), and repeating jobs with the days they run.
+- **Money** was "Spending". It is what the user tells Annie they spent, plus receipts she finds in Gmail, against a budget. It is not a bank feed. Subscriptions about to renew sit here too.
+
+## Integrations
+
+- **Services** are a wall of blocks with no gaps and no corners, each drawn for its service. Colour means connected; an outline means not yet. Tapping one opens what she can do, what she asks about first, and what disconnecting changes.
+- **2D Annie walks the seams** between rows. Hold her to carry her to another block, which then shows something recent. It uses the mascot engine in [annie-cat.js](../../annie-cat.js).
+- **Linked chats, places and preferences** follow. The map is a drawing, not a real map.
+- **Activity** tells each request as a short story in plain words.
 
 ## Annie's own language
 
 - **One live Annie.** Only the scene most in view has her; she leaves the others. She follows the butterfly, pounces, and sits under an umbrella in the rain.
-- **Sculpted in 3D** from the mascot's markings: near-black fur, silver ear tips, silver stripe, half-lidded white eyes, silver tail tip.
+- **Sculpted in 3D** from the mascot's markings, with a skeleton. She sits, walks, bats, crouches and wiggles, pounces, lands, bows, stretches, arches, grooms, scratches, yawns, shakes, loafs, rolls and sleeps. Each weather has its own routine.
+- **The place is on the horizon:** the Lekki-Ikoyi bridge and palms for Lagos, the CN Tower and pines for Toronto.
 - **Cut-outs** of the original pixel art are allowed to repeat: ears on the top edge of cards, a face peeking over the reminder's buttons, a paw stamp on the letter.
 - **Badges are small Annies.** Ears on the edge, and eyes that act out the state: watching, waiting (amber, restless), happy (green), asleep. Text always says the state too.
 - **No icon backgrounds**, and no stock icons on cards. The hourly signs are drawn in the mascot's pixels.
@@ -41,7 +58,7 @@ Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, t
 
 ## How the cards stay crash-proof
 
-In this mockup there is one graphics context for all cards, cards off screen are not drawn, and if the context is lost the last frame stays. Measured on the development laptop (Quadro M1200, 1280x860): 53 frames a second with the weather card in view.
+In this mockup there is one graphics context for all cards, cards off screen are not drawn, and if the context is lost the last frame stays. Measured on the development laptop (Quadro M1200) with the weather card in view: 52 to 61 frames a second. If a device falls behind, the page draws fewer pixels on its own.
 
 For Android, do not run three.js on the phone. Render these same scenes to animated WebP and play them with the built-in `AnimatedImageDrawable`:
 
@@ -51,6 +68,8 @@ For Android, do not run three.js on the phone. Render these same scenes to anima
 - Weather needs one clip per condition, so download those on demand or ship fewer. The web app can run the live version.
 
 ## What the server would need to add
+
+For the new screens: connection expiry and last use, what a watched page showed before and now, budgets with the month's total, deadlines and countdowns, pausing from a switch, and linking a personal Discord chat (a Discord bot already exists on the server). For currency: one rate per pair is enough, the phone multiplies. Picking another currency needs a small rate request. Rates in the mockup other than naira are samples.
 
 The brief sends temperature, summary and rain chance only. Hourly weather, feels-like, calendar labels, event durations, unread senders and a reminder card are new fields. Any of them missing should simply drop its line.
 

@@ -302,7 +302,7 @@
           const r = rel(el.getBoundingClientRect(), pr);
           if (r.w < 60 || r.t < sr.t + catH * 0.55 || r.t > sr.b - 8) continue;
           if (el.closest('[data-cat-scroll]') !== scroll && !el.matches('[data-cat-ledge-out]')) continue;
-          add(idOf(el), r.l + 6, r.r - 6, r.t, 'box', el);
+          add(idOf(el), r.l + 6, r.r - 6, r.t, el.dataset.catLedge || 'box', el);
         }
       }
       out.floor = { id: 'floor', x1: -1e5, x2: 1e5, y: PH - 1, kind: 'floor' };
@@ -385,6 +385,7 @@
       if (S.prey) return { s: S.prey.surf, x: clamp(S.prey.x, surfs[S.prey.surf].x1 + 4 * Pc, surfs[S.prey.surf].x2 - 4 * Pc), behav: 'hunt' };
       if (S.visit && now > S.visit.until) S.visit = null;
       if (S.visit && surfs[S.visit.id]) { const v = surfs[S.visit.id]; return at(v.id, (v.x1 + v.x2) / 2, 'visit'); }   // waits for it to scroll into view
+      if (c.roam) { const g2 = surfs[idOf(c.roam.el)] && at(idOf(c.roam.el), c.roam.x, 'home'); if (g2) return g2; }   // a page may send her to one of its own ledges
       if (c.tab && c.tab !== 'chat') return at('perch', c.homeX, 'home');
       if (!surfs.dock) return at('perch', c.homeX, 'home');
       if (c.offline) return at('dock', surfs.dock.x1 + 30 * Pc, 'sleep');
@@ -764,7 +765,7 @@
 
     /* ---- drawing, in whole device pixels so the art stays crisp ---- */
     function frame() {
-      const light = document.documentElement.dataset.theme === 'light';
+      const light = (document.documentElement.dataset.theme || document.documentElement.dataset.app) === 'light';
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, layer.width, layer.height);
       g.imageSmoothingEnabled = false;

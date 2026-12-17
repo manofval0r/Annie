@@ -5,7 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const MAX_W = 1080, MAX_H = 1320;
 export const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const hub = { stages: [], dead: false, frozen: null, paused: false };
+export const hub = { quality: 1, stages: [], dead: false, frozen: null, paused: false };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
@@ -23,15 +23,15 @@ export const studio = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
 
 /** passes: [{ canvas, scene, camera }] ; update(t, dt) is given seconds since the card was first seen. */
 export class Stage {
-  constructor(el, passes, update, { keepAlive = true, length = 5 } = {}) {
-    Object.assign(this, { el, passes, update, keepAlive, length, seen: 0, start: null, last: 0, drawn: false });
+  constructor(el, passes, update, { length = 5, max = 2.5 } = {}) {
+    Object.assign(this, { el, passes, update, length, max, seen: 0, start: null, last: 0, drawn: false });
     this.measure();
     new ResizeObserver(() => this.measure()).observe(el);
     new IntersectionObserver((es) => { this.seen = es[es.length - 1].intersectionRatio; }, { threshold: [0, .05, .2, .35, .5, .75, 1] }).observe(el);
     hub.stages.push(this);
   }
   measure() {
-    const dpr = Math.min(Math.max(devicePixelRatio || 1, 2), 2.5);
+    const dpr = Math.min(Math.max(devicePixelRatio || 1, 2), this.max || 2.5) * hub.quality;
     for (const p of this.passes) {
       const w = p.canvas.clientWidth, h = p.canvas.clientHeight;
       if (!w || !h) continue;
@@ -49,7 +49,9 @@ export class Stage {
     if (hub.frozen !== null) t = hub.frozen; else if (still) t = this.length;
     const dt = Math.min(.05, Math.max(0, t - this.last)); this.last = t;
     this.update(t, dt);
+    this.n = (this.n || 0) + 1;
     for (const p of this.passes) {
+      if (p.every && this.drawn && hub.frozen === null && this.n % p.every) continue;
       const { width: w, height: h } = p.canvas;
       if (!w || !h || !p.ctx) continue;
       renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h);
@@ -63,13 +65,15 @@ export class Stage {
 }
 
 export function run(before) {
-  let lost = 0, prev = 0;
+  let lost = 0, prev = 0, slow = 0, count = 0, last = 0;
   const loop = (real) => {
     requestAnimationFrame(loop);
     if (hub.dead || document.hidden) return;
     if (hub.paused) lost += real - prev; prev = real; const now = real - lost;
+    // Too slow for half a second of frames? Draw fewer pixels, once per step, never below half.
+    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { slow += gap; if (++count === 24) { if (slow / count > 27 && hub.quality > .5) { hub.quality = Math.max(.5, hub.quality - .17); hub.stages.forEach((s) => s.measure()); } slow = count = 0; } }
     before?.(now);
-    for (const s of hub.stages) if (s.seen > 0 || hub.frozen !== null) if (!(still && s.drawn)) s.frame(now);
+    for (const s of hub.stages) if ((s.seen > 0 || hub.frozen !== null) && s.el.offsetParent) if (!(still && s.drawn)) s.frame(now);
   };
   requestAnimationFrame(loop);
 }

@@ -1,0 +1,61 @@
+# Annie UI rules
+
+The owner approved these on 17 December 2026. Follow them for every new screen, on Android and on the web. The working reference is the [showcase mockup](design/showcase/README.md).
+
+## Decisions
+
+| Decision | Status |
+|---|---|
+| Chat cards as drawn in the showcase | **Locked.** Change only when the owner asks |
+| Corner and padding rules below | Locked |
+| The cat badge is the one way to show a state | Locked |
+| Autopilot and Integrations as drawn in the showcase | Waiting for the owner's review |
+| "Spending" is called **Money** | Waiting for the owner's review |
+| Order of work after that | Splash screen, then onboarding, then build on Android, then bring the cards, Autopilot and Integrations to the web |
+
+## Corners
+
+- **Inner corner = outer corner − gap.** Card 18, gap 8, so panels inside are 10.
+- Buttons are full pills. Message bubbles are 22 with one 6 corner. Badges are 4. The shapes differ on purpose, so a button never looks like a message.
+- Blocks that touch (the Integrations wall, the Money bar) have no corners and no gaps inside.
+
+## Space
+
+- Cards sit 10 from the screen edge, and use the full width. Text inside starts 18 from the card edge.
+- 4 to 6 within a group, 12 to 18 between groups, 26 above a section title.
+- Touch targets are at least 44 in the mockup, and must be 48dp in the app.
+- A picture sits on the corner of its card and rises out of it. It never has a background of its own.
+
+## One thing leads
+
+- Each card has one dominant fact: the temperature, the time, the date, the amount, the question.
+- One filled button per card, at most one or two quiet ones. Autopilot cards hide their buttons until tapped, unless something needs an answer.
+- A border or tint only where the kind of content changes.
+- Different jobs get different layouts. Don't reuse a reminder's layout for a watched page.
+
+## Annie
+
+- **One living Annie on screen at a time.** 3D in scenes, 2D on Integrations. Cut-outs of the pixel art (ears, a peeking face, paws) may repeat.
+- 3D Annie does what 2D Annie does. New moves go in `MOVES` in `cat3d.js`, then into a routine.
+- The scene follows the weather, the time of day and the place. A new city is one function in `places.js`.
+
+## Reusable parts (`design/showcase/src/badge.js`)
+
+| Part | Use |
+|---|---|
+| `badge(state, text)` | Any state: `watch`, `wait`, `ok`, `off`, `busy`. Always with words; the eyes only decorate |
+| `toggle(on, label)` | Any switch. She is awake when on, asleep when off |
+| `ears` | The top edge of a card that has no picture on the left |
+| `cut(...)`, `faceSvg(...)` | Crops and faces of the mascot. A friend's Annie gets other colours |
+
+## Motion
+
+- An entrance of 2 to 4 seconds, then something calm. Anything over 5 seconds must be pausable ([WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)), and "remove animations" shows a finished still.
+- Every frame is a pure function of time, so any moment can be checked or exported.
+
+## Words
+
+- Say what she can do, and what she asks about first. Claim only what the code and permissions support: Google's permission covers sending and changing email, so never write that she "can't".
+- Plain names: "Checked it's allowed", not "Policy check".
+
+Sources for the corner, grouping and choice rules are in the [showcase README](design/showcase/README.md).

@@ -2,8 +2,9 @@
 // the wind, rain or snow, and (when it is her turn) Annie. Every colour comes from one palette per
 // condition, so changing the weather is a crossfade between two palettes.
 import * as THREE from 'three';
-import { Stage, studio, seg, inOut, outCubic, mix, clamp } from './stage.js';
-import { Cat3D } from './cat3d.js';
+import { Stage, hub, studio, seg, inOut, outCubic, mix, clamp } from './stage.js';
+import { Cat3D, routineAt } from './cat3d.js';
+import { skyline } from './places.js';
 
 const P = {
   day:    { top: '#1f6fd0', mid: '#5aa9ee', low: '#cfe9fb', key: '#fff1d0', keyI: 3.1, sky: '#bfe0ff', gnd: '#6f9a4a', hemi: 1.5, g0: '#2f6b2c', g1: '#a9d85a', h0: '#5f9f63', h1: '#8fc3a6', cloud: '#ffffff', cloudS: '#b9d3ee', clouds: .75, stars: 0, moon: 0, x: 2.05, y: 4.1, r: 1.0, wind: .55, rain: 0, snow: 0, glow: .75 },
@@ -30,8 +31,8 @@ const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t *
 const seeded = (s) => () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
 
 export class Weather {
-  constructor(card, { cond = 'night', pop = 44, tree = false, catX = -.15, focus = 0, intro = true } = {}) {
-    this.cur = palette(cond); this.from = null; this.to = null; this.fade = 1; this.cond = cond; this.catX = catX; this.intro = intro; this.hasCat = 0; this.wantCat = false; this.spin = 0;
+  constructor(card, { cond = 'night', pop = 44, tree = false, catX = -.15, focus = 0, intro = true, place = 'lagos', routine = null } = {}) {
+    this.cur = palette(cond); this.from = null; this.to = null; this.fade = 1; this.cond = cond; this.catX = catX; this.intro = intro; this.hasCat = 0; this.wantCat = false; this.place = place; this.routine = routine;
     this.u = { t: { value: 0 }, res: { value: new THREE.Vector2(1, 1) } };
     for (const k of COL) this.u[k] = { value: this.cur[k].clone() };
     for (const k of ['stars', 'wind', 'glow', 'rain', 'snow']) this.u[k] = { value: this.cur[k] };
@@ -46,8 +47,8 @@ export class Weather {
     this.hemi = new THREE.HemisphereLight('#fff', '#000', 1.2); this.world.add(this.key, this.rim, this.hemi);
     this.key.castShadow = true; this.key.shadow.mapSize.set(1024, 1024); Object.assign(this.key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -1, near: 1, far: 14 }); this.key.shadow.bias = -.002; this.key.shadow.normalBias = .02;
 
-    this.cat = new Cat3D(); this.cat.root.position.set(catX, groundY(catX, 0) + .02, 0); this.cat.root.rotation.y = -.30; this.world.add(this.cat.root);
-    this.buildFriends(); this.buildUmbrella();
+    this.cat = new Cat3D(); this.cat.root.position.set(catX, groundY(catX, 0) + .02, 0); this.world.add(this.cat.root);
+    this.buildFriends(); this.buildUmbrella(); this.setPlace(place);
 
     const edge = pop + 9; card.querySelector('canvas.world').style.clipPath = `polygon(0 ${edge}px,9px ${pop}px,9px 0,calc(100% - 9px) 0,calc(100% - 9px) ${pop}px,100% ${edge}px,100% 100%,0 100%)`;
     const [sky, world] = card.querySelectorAll('canvas.sky, canvas.world');
@@ -59,9 +60,9 @@ export class Weather {
       this.u.clipY.value = H * (world.height / h);
     };
     this.stage = new Stage(card, [
-      { canvas: sky, scene: this.skyScene, camera: this.skyCam, resize: (w, h) => this.u.res.value.set(w, h) },
+      { canvas: sky, scene: this.skyScene, camera: this.skyCam, every: 4, resize: (w, h) => this.u.res.value.set(w, h) },
       { canvas: world, scene: this.world, camera: this.cam, resize: aim },
-    ], (t, dt) => this.update(t, dt), { length: 6 });
+    ], (t, dt) => this.update(t, dt), { length: 6, max: 2 });
   }
 
   set(cond) {
@@ -128,9 +129,15 @@ export class Weather {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
       return new THREE.Mesh(g, sh('varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', `${NOISE}varying vec3 p;uniform vec3 ${c},low,key;uniform float glow;void main(){float k=smoothstep(${(base - 1.6).toFixed(2)},${(base + amp).toFixed(2)},p.y);vec3 c=mix(mix(${c},low,.42),${c},k);c+=key*glow*.07*k;c*=.94+.12*noise(p.xy*vec2(2.,5.));gl_FragColor=vec4(c,1.);${OUT}}`, this.u, { side: THREE.DoubleSide }));
     };
-    this.world.add(mk(-7.6, .55, .34, 1.2, 'h1'), mk(-5.4, .18, .22, 4.4, 'h0'));
+    this.world.add(mk(-7.6, .55, .34, 1.2, 'h1'), mk(-5.4, .18, .22, 4.4, 'h0')); this.towns = {};
     const g = new THREE.PlaneGeometry(14, 10, 60, 40); g.rotateX(-Math.PI / 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i) - .6; p.setZ(i, z); p.setY(i, groundY(x, z) - .01); }
     this.world.add(new THREE.Mesh(g, sh('varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', `varying vec3 p;uniform vec3 g0,g1,cat;uniform float snow;void main(){float s=1.-.5*exp(-dot(p.xz-cat.xz,p.xz-cat.xz)*7.);vec3 c=mix(g0*.85,mix(g0,g1,.72),snow);gl_FragColor=vec4(c*s,1.);${OUT}}`, this.u)));
+  }
+
+  /** The place decides what stands on the horizon. */
+  setPlace(name) {
+    this.place = name; for (const k in this.towns) this.towns[k].visible = k === name;
+    if (!this.towns[name]) { const m = sh('varying vec3 p;attribute float lit;varying float l;void main(){p=position;l=lit;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', `${NOISE}varying vec3 p;varying float l;uniform vec3 h1,h0,low,key;uniform float stars,glow,t;void main(){vec3 c=mix(mix(h1,h0,.35),low,.30+.30*smoothstep(1.9,.4,p.y));if(l<.5)c=mix(h0,low,.12);c+=key*glow*.05;vec2 g=p.xy*vec2(15.,17.),f=fract(g);float w=step(.28,f.x)*step(f.x,.72)*step(.3,f.y)*step(f.y,.74)*step(.45,hash(floor(g)+3.));if(l>1.5)c+=vec3(1.,.72,.36)*w*smoothstep(.2,.9,stars)*.85*(.7+.3*hash(floor(g)));gl_FragColor=vec4(c,1.);${OUT}}`, this.u, { side: THREE.DoubleSide }); this.world.add(this.towns[name] = skyline(name, m)); }
   }
 
   buildGrass() {
@@ -140,7 +147,7 @@ export class Weather {
     const a = new Float32Array(N * 4), b = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       const z = 3.3 - 8.2 * Math.pow(r(), .85), w = 1.3 + (6.2 - z) * .42, x = (r() * 2 - 1) * w;
-      const dc = Math.hypot((x - this.catX) * 1.1, z - .25), near = z > -.15 && dc < .75 ? mix(.34, 1, clamp((dc - .3) / .45)) : 1;
+      const near = 1;
       a.set([x, groundY(x, z) - .02, z, r() * 6.283], i * 4); b.set([(.15 + r() * .19) * near * (z > 1.6 ? .8 : 1), .010 + r() * .010, r()], i * 3);
     }
     g.setAttribute('a', new THREE.InstancedBufferAttribute(a, 4)); g.setAttribute('b', new THREE.InstancedBufferAttribute(b, 3)); g.instanceCount = N;
@@ -148,8 +155,8 @@ export class Weather {
       void main(){y=position.y;h=b.z;float c=cos(a.w),s=sin(a.w);vec3 p=vec3(position.x*b.y*c,0.,position.x*b.y*s);
         gust=noise(vec2(a.x*.8-t*(.9+wind*.9),a.z*.7+t*.15));float f=noise(vec2(a.x*4.-t*3.,a.z*4.));
         float lean=(.10+wind*.42)*(gust*1.25+.08)+.10*(f-.5)*(.6+wind)+(h-.5)*.35;float L=b.x*(1.-.35*snow);
-        float ang=lean*1.15*y;p.x+=sin(ang)*y*L+(c*.10*y*y*L);p.y+=cos(ang)*y*L;p.z+=s*.22*y*y*L;
-        sh=1.-.55*exp(-dot(a.xz-cat.xz-vec2(-.10,-.06),a.xz-cat.xz-vec2(-.10,-.06))*9.)*cat.y;
+        vec2 cd=(a.xz-cat.xz-vec2(0.,.30))*vec2(1.,.62);L*=mix(1.,mix(.36,1.,smoothstep(.30,.72,length(cd))),cat.y*smoothstep(-.35,-.05,a.z-cat.z));float ang=lean*1.15*y;p.x+=sin(ang)*y*L+(c*.10*y*y*L);p.y+=cos(ang)*y*L;p.z+=s*.22*y*y*L;
+        sh=1.-.55*exp(-dot(a.xz-cat.xz-vec2(-.06,-.04),a.xz-cat.xz-vec2(-.06,-.04))*8.)*cat.y;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p+a.xyz,1.);}`,
       `uniform vec3 g0,g1,key,low;uniform float glow,snow;varying float y,h,gust,sh;void main(){vec3 c=mix(g0*.55,mix(g0,g1,.35+h*.65),smoothstep(0.,.95,y));c+=g1*smoothstep(.52,.95,gust)*y*.38;c+=key*pow(y,3.)*glow*.13;c=mix(c,g1,snow*smoothstep(.25,.8,y)*.85);gl_FragColor=vec4(c*sh,1.);${OUT}}`, this.u, { side: THREE.DoubleSide }));
     m.frustumCulled = false; this.world.add(m);
@@ -229,13 +236,17 @@ export class Weather {
 
     // Annie: follows the butterfly (or a firefly), and every few seconds goes for it.
     this.hasCat += ((this.wantCat ? 1 : 0) - this.hasCat) * Math.min(1, (dt || 1) * 7); if (Math.abs(this.hasCat - (this.wantCat ? 1 : 0)) < .01) this.hasCat = this.wantCat ? 1 : 0;
-    u.cat.value.set(this.catX, this.hasCat, 0);
-    const day = c.moon < .5 && c.rain < .4 && c.snow < .4, cyc = 7.5, p = t % cyc, hop = c.rain > .4 ? -1 : p > 5 && p < 6.1 ? p - 5 : -1;
-    const a = t * .85, bx = this.catX + Math.sin(a) * .75 + .12, by = .98 + Math.sin(a * 2.3) * .17 + (hop >= 0 ? Math.sin(seg(hop, .2, .9) * Math.PI) * .28 : 0), bz = .35 + Math.cos(a * .9) * .25;
-    this.fly.visible = day; this.fly.position.set(bx, by, bz); this.fly.rotation.set(.5, Math.cos(a) * .9, -Math.cos(a) * .25); const fl = Math.sin(t * 21) * .95; this.wingL.rotation.y = -fl; this.wingR.rotation.y = fl; this.fly.scale.setScalar(this.hasCat * 1.15 + .001);
+    const day = c.moon < .5 && c.rain < .4 && c.snow < .4, name = this.routine || (c.rain > .4 ? 'rain' : c.snow > .4 ? 'snow' : c.moon > .5 ? 'night' : 'play');
+    const peek = routineAt(name, t, [0, 0]), near = this.catX + peek.x, chase = peek.move === 'crouch' || peek.move === 'leap' || peek.move === 'bat';
+    const a = t * .85, side = peek.move === 'bat' ? .30 : -.62, bx = this.catX + mix(Math.sin(a) * .72 + .1, side, chase ? .8 : 0), by = mix(.98 + Math.sin(a * 2.3) * .15, peek.move === 'bat' ? .82 : .62 + (peek.move === 'leap' ? peek.u * .7 : 0), chase ? .85 : 0), bz = .35 + Math.cos(a * .9) * .2;
+    const f = this.flyAt ||= new THREE.Vector3(bx, by, bz), fk = hub.frozen !== null ? 1 : Math.min(1, (dt || 0) * 4); f.x += (bx - f.x) * fk; f.y += (by - f.y) * fk; f.z += (bz - f.z) * fk;
+    this.fly.visible = day; this.fly.position.copy(f); this.fly.rotation.set(.5, Math.cos(a) * .9, -Math.cos(a) * .25); const fl = Math.sin(t * 21) * .95; this.wingL.rotation.y = -fl; this.wingR.rotation.y = fl; this.fly.scale.setScalar(this.hasCat * 1.15 + .001);
     this.flies.material.uniforms.on.value = clamp(c.moon - c.snow * 1.2); this.flies.material.uniforms.px.value = this.stage ? this.stage.passes[1].canvas.width / 38 : 26;
-    const look = c.rain > .4 ? { x: Math.sin(t * .5) * .35, y: .25 } : { x: clamp((bx - this.catX) * 1.1, -1, 1), y: clamp((by - .75) * 1.3, -.4, .8) };
-    this.cat.pose(t, { look, hop, happy: p > 5.9 && p < 7 && hop < 1 && c.rain < .4, wag: c.rain > .4 ? .6 : 1 }); this.cat.appear(this.hasCat);
+    const look = c.rain > .4 ? [Math.sin(t * .5) * .4, .3] : [clamp((f.x - near) * 1.25 - peek.yaw * .6, -1, 1), clamp((f.y - .70) * 1.4, -.4, .9)];
+    const now = routineAt(name, t, look), x = this.catX + now.x; this.cat.root.position.set(x, groundY(x, 0) + .015 + now.p.y * this.cat.size, 0); u.cat.value.set(x, this.hasCat * (1 - clamp(now.p.y * 1.2) * .7), 0);
+    const L = (o, k2) => new THREE.Color(o).multiplyScalar(k2); this.cat.lines = this.stage ? this.stage.passes[1].canvas.height : 800;
+    this.cat.light({ dir: (this.kd ||= new THREE.Vector3()).copy(this.key.position).normalize(), key: L(c.key, .55 + c.keyI * .62), sky: L(c.sky, .55 + c.hemi * .35), gnd: L(c.gnd, .55 + c.hemi * .2), rim: L(c.key, c.keyI * .9) });
+    if (this.hasCat > .01) this.cat.pose(t, now); this.cat.appear(this.hasCat);
     this.umb.visible = c.rain > .02 && this.hasCat > .05; this.umb.scale.setScalar(Math.max(.001, c.rain * this.hasCat)); this.umb.rotation.set(0, t * .25, -.10 + Math.sin(t * 1.3) * .03 * (1 + c.wind)); this.umb.position.y = groundY(this.catX, 0) + 1.05 * mix(.5, 1, c.rain);
     if (this.tree) { this.bulbs.forEach((b, j) => { b.material.emissiveIntensity = .5 + 1.5 * (.5 + .5 * Math.sin(t * 2.4 + j * 1.7)); }); this.star.rotation.y = Math.sin(t * .7) * .6; }
   }

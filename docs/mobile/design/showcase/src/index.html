@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-app="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Annie cards in motion</title>
-<meta name="claude:search" content="A working phone mockup of the Annie assistant app. Scroll a chat through animated 3D cards: weather with a voxel cat in windy grass, daily brief, reminder bell, email approval, calendar, currency. Switch weather, light or dark theme and text size.">
+<meta name="claude:search" content="A working phone mockup of the Annie assistant app. Scroll a chat through animated 3D cards (weather with Annie the cat, brief, reminder, email, calendar, currency), plus the Autopilot and Integrations screens. Switch weather, light or dark theme and text size.">
 <style>/*CSS*/</style></head><body>
 <aside id="panel">
   <h1>Annie cards in motion</h1>
@@ -15,9 +15,13 @@
 <button id="more" aria-expanded="false" aria-controls="panel">Options</button>
 <main id="phone" aria-label="Annie app">
   <div class="status"><span>9:41</span><i class="cam"></i><svg width="46" height="12" viewBox="0 0 46 12" fill="currentColor"><path d="M0 9h2v3H0zM4 6h2v6H4zM8 3h2v9H8zM12 0h2v12h-2z"/><rect x="21" y="1" width="21" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="23" y="3" width="14" height="6" rx="1.4"/><path d="M43.4 4h1.4v4h-1.4z"/></svg></div>
-  <header><h2>Annie</h2><button class="dots" aria-label="More"><i></i><i></i><i></i></button></header>
+  <header><h2 id="title">Annie</h2><button class="dots" aria-label="More"><i></i><i></i><i></i></button></header>
   <div id="chat" tabindex="0"></div>
+  <div class="page" id="autopilot" tabindex="0" hidden></div>
+  <div class="page" id="integrations" tabindex="0" data-cat-scroll hidden></div>
   <div class="composer"><span>Ask Annie…</span><b aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"/></svg></b></div>
-  <footer><span class="on"><em><svg viewBox="0 0 24 24"><path d="M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2z"/></svg></em>Chat</span><span><em><svg viewBox="0 0 24 24"><path d="M11,21h-1l1,-7H7.5c-0.88,0 -0.33,-0.75 -0.31,-0.78C8.48,10.94 10.42,7.54 13.01,3h1l-1,7h3.51c0.4,0 0.62,0.19 0.4,0.66C12.97,17.55 11,21 11,21z"/></svg></em>Autopilot</span><span><em><svg viewBox="0 0 24 24"><path d="M4,4h7v7H4zM13,4h7v7h-7zM4,13h7v7H4zM13,13h7v7h-7z"/></svg></em>Integrations</span></footer>
+  <footer><button data-t="chat" aria-current="page"><em><svg viewBox="0 0 24 24"><path d="M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2z"/></svg></em>Chat</button><button data-t="autopilot"><em><svg viewBox="0 0 24 24"><path d="M11,21h-1l1,-7H7.5c-0.88,0 -0.33,-0.75 -0.31,-0.78C8.48,10.94 10.42,7.54 13.01,3h1l-1,7h3.51c0.4,0 0.62,0.19 0.4,0.66C12.97,17.55 11,21 11,21z"/></svg></em>Autopilot</button><button data-t="integrations"><em><svg viewBox="0 0 24 24"><path d="M4,4h7v7H4zM13,4h7v7h-7zM4,13h7v7H4zM13,13h7v7h-7z"/></svg></em>Integrations</button></footer>
+  <canvas id="catLayer" hidden></canvas><div id="catHit" role="img" aria-label="Annie the cat. Tap to pet, hold to pick up." hidden></div>
+  <div id="scrim"></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT" inert></div>
 </main>
 <script>/*JS*/</script></body></html>

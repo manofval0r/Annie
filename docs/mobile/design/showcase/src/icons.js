@@ -7,7 +7,7 @@ import { FRAMES } from './cat-data.js';
 
 const V = (x, y) => new THREE.Vector2(x, y);
 // The canvas is 34px larger than the picture on every side, so nothing is cut while it moves.
-function setup(canvas, z = 7.2) {
+export function setup(canvas, z = 7.2) {
   const fov = 2 * Math.atan(Math.tan(13 * Math.PI / 180) * 226 / 158) * 180 / Math.PI;
   const scene = new THREE.Scene(); scene.environment = studio; scene.environmentIntensity = .75;
   const cam = new THREE.PerspectiveCamera(fov, 1, .1, 40); cam.position.set(0, 0, z);
@@ -16,9 +16,9 @@ function setup(canvas, z = 7.2) {
   scene.add(key, rim, fill); const root = new THREE.Group(); scene.add(root);
   return { scene, cam, root, pass: { canvas, scene, camera: cam, resize: (w, h) => { cam.aspect = w / h; cam.updateProjectionMatrix(); } } };
 }
-const phys = (o) => new THREE.MeshPhysicalMaterial({ roughness: .35, ...o });
-const shadowed = (m) => { m.castShadow = m.receiveShadow = true; return m; };
-function tex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
+export const phys = (o) => new THREE.MeshPhysicalMaterial({ roughness: .35, ...o });
+export const shadowed = (m) => { m.castShadow = m.receiveShadow = true; return m; };
+export function tex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
 /** A paw, drawn the way the mascot is: in blocks. */
 export function paw(x, cx, cy, s, fill) { x.fillStyle = fill; for (const [a, b, w, h] of [[-3, 1, 6, 1], [-4, 2, 8, 3], [-3, 5, 6, 1], [-6, -2, 2, 3], [-3, -5, 2, 4], [1, -5, 2, 4], [4, -2, 2, 3]]) x.fillRect(cx + a * s, cy + b * s, w * s, h * s); }
 
@@ -91,7 +91,7 @@ export function Coin(el, canvas, from = '$', to = '₦') {
   const gold = { color: '#f3b63d', metalness: .95, roughness: .24, clearcoat: .5 };
   const edge = new THREE.CylinderGeometry(R, R, T * 2, 144, 1, true), p = edge.attributes.position; for (let i = 0; i < p.count; i++) { const k = Math.round(i % 145) % 2 ? .985 : 1; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } edge.computeVertexNormals(); edge.rotateX(Math.PI / 2);
   const coin = new THREE.Group(); root.add(coin); coin.add(shadowed(new THREE.Mesh(edge, phys(gold)))); const faces = {};
-  const bump = (ch) => { const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.fillStyle = '#3a3a3a'; x.fillRect(0, 0, 1024, 1024); const ring = (r, w, v) => { x.strokeStyle = v; x.lineWidth = w; x.beginPath(); x.arc(512, 512, r, 0, 7); x.stroke(); }; ring(476, 66, '#fff'); ring(424, 8, '#999'); x.fillStyle = '#b9b9b9'; for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283; x.beginPath(); x.arc(512 + Math.cos(a) * 394, 512 + Math.sin(a) * 394, 9, 0, 7); x.fill(); } x.filter = 'blur(2px)'; x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '900 560px Nunito, "Segoe UI", sans-serif'; x.fillText(ch, 512, 545); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return { t, c }; };
+  const bump = (ch) => { const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.fillStyle = '#3a3a3a'; x.fillRect(0, 0, 1024, 1024); const ring = (r, w, v) => { x.strokeStyle = v; x.lineWidth = w; x.beginPath(); x.arc(512, 512, r, 0, 7); x.stroke(); }; ring(476, 66, '#fff'); ring(424, 8, '#999'); x.fillStyle = '#b9b9b9'; for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283; x.beginPath(); x.arc(512 + Math.cos(a) * 394, 512 + Math.sin(a) * 394, 9, 0, 7); x.fill(); } x.filter = 'blur(2px)'; x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `900 ${ch.length > 2 ? 300 : ch.length > 1 ? 400 : 560}px Nunito, "Segoe UI", sans-serif`; x.fillText(ch, 512, 545); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return { t, c }; };
   const tint = (c) => { const k = document.createElement('canvas'); k.width = k.height = 1024; const x = k.getContext('2d'); x.filter = 'contrast(.75) brightness(1.18) sepia(.0)'; x.drawImage(c, 0, 0); x.filter = 'none'; x.globalCompositeOperation = 'lighten'; x.fillStyle = '#d2d2d2'; x.fillRect(0, 0, 1024, 1024); const t = new THREE.CanvasTexture(k); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
   const mk = (ch, z) => { const { t, c } = bump(ch), m = new THREE.Mesh(new THREE.CircleGeometry(R * .995, 96), phys({ ...gold, metalness: .55, roughness: .32, color: '#ffc64a', bumpMap: t, bumpScale: 14, map: tint(c) })); m.position.z = z * T; if (z < 0) m.rotation.y = Math.PI; m.receiveShadow = true; coin.add(m); return m; };
   faces.a = mk(from, -1); faces.b = mk(to, 1);
@@ -100,6 +100,7 @@ export function Coin(el, canvas, from = '$', to = '₦') {
     if (flipAt !== null) { const q = seg(t - flipAt, 0, 1.1); rot = base - Math.PI * 3 * (1 - inOut(q)); up += Math.sin(q * Math.PI) * .5; }
     root.scale.setScalar(Math.max(.001, outBack(seg(t, 0, .8), 1.1) * .98)); root.position.y = -.05 + up + Math.sin(t * 1.4) * .03; coin.rotation.set(.12, y + rot - .34 + Math.sin(t * .85) * .20 * seg(t, 2, 3.2), .06);
   });
+  s.faces = (a, b) => { for (const [m, ch] of [[faces.a, a], [faces.b, b]]) { const { t, c } = bump(ch); m.material.bumpMap.dispose(); m.material.map.dispose(); m.material.bumpMap = t; m.material.map = tint(c); } };
   s.flip = () => { base += Math.PI; flipAt = s.last; }; return s;
 }
 export { FRAMES };
