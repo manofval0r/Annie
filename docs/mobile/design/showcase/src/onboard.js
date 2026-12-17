@@ -26,14 +26,14 @@ const ORDER = { set: ['meet', 'ask', 'mail', 'talk', 'apps', 'watch', 'end'], ri
 const RISE = {
   meet: ['Good evening', 'This is Annie. She keeps hold of the day so you can put it down.', '<p class="hintp">She sleeps lightly. Tap her.</p>'],
   ask: ['Tell her before you forget', 'Say it now, half asleep. She’ll have it in the morning.'],
-  watch: ['Sleep. She’s watching', 'Prices, pages, deadlines, the weather. She checks overnight and keeps it short.'],
+  watch: ['Sleep. She’s up', 'Prices, pages, deadlines, the weather. She checks overnight and keeps it short.'],
   talk: ['Your Annie talks to theirs', 'Two Annies find a time that suits you both. Neither sees the other’s calendar.'],
   apps: ['Same Annie, every chat', 'Ask on your laptop tonight. Carry on from your phone tomorrow.'],
   mail: ['Read before breakfast', 'Gmail, summed up. Replies, drafted. Nothing goes out until you say so.'],
   end: ['Morning. She’s ready', 'Try her for a week as a guest, or sign in to keep her.'],
 };
 // Words inside the demos that change with the hour: [where, by day, after 7].
-const WORDS = [['[data-q=mum]', 'Remind me to call mum at 6', 'Call mum tomorrow at 9'], ['[data-a=mum] strong', '6:00 PM', '9:00 AM'], ['[data-a=mum] div>span', 'She’ll remind you, wherever you are', 'Tomorrow. She’ll remind you'], ['.othread .q', 'What’s on today?', 'What’s on tomorrow?'], ['.osign+span b', 'Rain at 3', 'Rain by 8'], ['[data-o=clock]+span span', 'Traffic to Studio A is slow', 'Studio A, traffic will be slow'], ['[data-o=page]+span span', 'Jumia, just now', 'Jumia, while you slept']];
+const WORDS = [['button[data-q=mum]', 'Remind me to call mum at 6', 'Call mum tomorrow at 9'], ['[data-a=mum] strong', '6:00 PM', '9:00 AM'], ['[data-a=mum] div>span', 'She’ll remind you, wherever you are', 'Tomorrow. She’ll remind you'], ['.othread .q', 'What’s on today?', 'What’s on tomorrow?'], ['.osign+span b', 'Rain at 3', 'Rain by 8'], ['[data-o=clock]+span span', 'Traffic to Studio A is slow', 'Studio A, traffic will be slow'], ['[data-o=page]+span span', 'Jumia, just now', 'Jumia, while you slept']];
 const PLANS = { Dinner: [['l', 'Dinner this week?'], ['r', 'Thursday at 8?'], ['l', 'He’s busy then.'], ['r', 'Friday at 7?'], ['l', 'Friday works.']], Football: [['l', 'Football on Saturday?'], ['r', 'Morning is taken.'], ['l', '4 o’clock?'], ['r', 'She’s in.']], 'A film': [['l', 'Dune this weekend?'], ['r', 'Sunday evening?'], ['l', '7:30, two seats held.'], ['r', 'Perfect.']] };
 const PLANNED = { Dinner: ['Dinner with Ada', 'Friday, 7 PM'], Football: ['Football with Ada', 'Saturday, 4 PM'], 'A film': ['Dune with Ada', 'Sunday, 7:30 PM'] };
 const REPLY = { tg: 'Lunch with Ife at 1, then you’re free until 6.', dc: 'Lunch with Ife at 1, then you’re free until 6.', wa: 'Almost there. You’ll be able to message me here soon.' };

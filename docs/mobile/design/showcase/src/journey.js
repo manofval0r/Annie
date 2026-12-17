@@ -10,7 +10,7 @@ import { MOVES, jumpPlan, jumpAt, blend, clamp, mix, sm } from './rig.js';
 // Two versions of the same shot. `set` runs from day to night, `rise` from night to morning; the phone's
 // clock picks one. For each: where the day stands at every step, the colours, the sun's and the moon's
 // way across the sky [when, x, y, size], and what she does: where, facing which way, on a loop.
-const CALM = .26;
+const CALM = { dawn: .42, sunset: .42, dusk: .34 }, EASY = .24; // how much colour is taken out of the painted palettes
 const FLOW = {
   set: {
     stops: [0, .17, .34, .51, .69, .86, 1], turn: .915, dark: .86,
@@ -18,7 +18,7 @@ const FLOW = {
     sun: [[-.3, 0, 1.52, 1.22], [0, 1.02, 3.08, .84], [.17, 1.30, 2.95, .90], [.34, 1.28, 2.62, .96], [.51, 0, 2.15, 1.06], [.69, .42, 1.62, 1.18], [.86, .05, .72, 1.30], [.93, 0, -1.2, 1.3]],
     moon: [[.90, .30, -.6, 1.0], [1, .62, 2.72, .98]],
     act: [
-      { x: 0, f: -.20, do: [['glare', 2.6], ['bat', 1.3], ['sit', 1.2], ['walk', 1.5, { x: .46, f: 1.1 }], ['crouch', 1, { x: .46, f: -1.44 }], ['jump', 0, { x: -.50, f: -1.44 }], ['sit', 1.4, { x: -.50, f: .2 }], ['groom', 5, { x: -.50, f: .2 }], ['walk', 1.6, { x: 0, f: 1.1 }]] },
+      { x: 0, f: -.20, do: [['glare', 2.6], ['bat', 1.3], ['sit', 1.2], ['walk', 1.5, { x: .46, f: 1.1 }], ['crouch', 1, { x: .46, f: -1.44 }], ['jump', 0, { x: -.42, f: -1.44 }], ['sit', 1.4, { x: -.42, f: .2 }], ['groom', 5, { x: -.42, f: .2 }], ['walk', 1.6, { x: 0, f: 1.1 }]] },
       { x: -.50, f: .34, do: [['sit', 3.2], ['bat', 1.3], ['glare', 3], ['groom', 5]] },
       { x: .46, f: -.42, do: [['glare', 4], ['groom', 5], ['sit', 2.4]] },
       { x: -.50, f: .62, do: [['glare', 4], ['pleased', 1.6], ['sit', 3]] },
@@ -41,7 +41,7 @@ const FLOW = {
       { x: -.50, f: .62, do: [['yawn', 1.8], ['sit', 3], ['pleased', 1.6], ['glare', 3]] },
       { x: .44, f: -.40, do: [['groom', 5], ['sit', 2.6], ['glare', 3]] },
       { x: -.48, f: .34, do: [['glare', 3.2], ['bat', 1.3], ['sit', 2.4]] },
-      { x: .02, f: -.20, do: [['glare', 3.4], ['walk', 1.5, { x: -.46, f: -1.1 }], ['crouch', 1, { x: -.46, f: 1.44 }], ['jump', 0, { x: .50, f: 1.44 }], ['sit', 1.6, { x: .50, f: -.3 }], ['pleased', 1.6, { x: .50, f: -.3 }], ['walk', 1.6, { x: .02, f: -1.1 }]] },
+      { x: .02, f: -.20, do: [['glare', 3.4], ['walk', 1.5, { x: -.46, f: -1.1 }], ['crouch', 1, { x: -.46, f: 1.44 }], ['jump', 0, { x: .42, f: 1.44 }], ['sit', 1.6, { x: .42, f: -.3 }], ['pleased', 1.6, { x: .42, f: -.3 }], ['walk', 1.6, { x: .02, f: -1.1 }]] },
     ],
     how: ['rest', 'rest', 'rest', 'wake', 'walk', 'jump', 'walk'],
     poke: [['nod', 2.9], ['nod', 2.9], ['perk', 1.8], ['pleased', 1.6], ['yawn', 1.8], ['bat', 1.3], ['pleased', 1.6]],
@@ -71,7 +71,7 @@ class Actor {
 export class Journey extends Weather {
   constructor(el) {
     super(el, { cond: 'day', pop: 0, catX: 0, intro: false, full: true });
-    this.looks = {}; for (const f of Object.values(FLOW)) for (const [, n] of f.look) this.looks[n] ||= palette(n, n === 'clear' || n === 'deep' || n === 'blue' || n === 'first' ? 0 : CALM); this.use('set'); this.rays.visible = false; this.wingL.material.color.set('#e9e2d2'); this.wingL.material.emissive.set('#6b6250'); this.s = -.3; this.sFrom = -.3; this.sTo = -.3; this.move = 1; this.span = 1; this.close = 1; this.pull = 0; this.rush = 0; this.cloudT = 20; this.page = -1; this.out = false;
+    this.looks = {}; for (const f of Object.values(FLOW)) for (const [, n] of f.look) this.looks[n] ||= palette(n, n === 'clear' || n === 'deep' || n === 'blue' || n === 'first' ? 0 : CALM[n] ?? EASY); this.use('set'); this.rays.visible = false; this.wingL.material.color.set('#e9e2d2'); this.wingL.material.emissive.set('#6b6250'); this.s = -.3; this.sFrom = -.3; this.sTo = -.3; this.move = 1; this.span = 1; this.close = 1; this.pull = 0; this.rush = 0; this.cloudT = 20; this.page = -1; this.out = false;
     this.me = new Actor(this.cat, 0, -.10); this.me.want = this.me.show = 1; this.me.play([], { x: 0, f: -.10, do: [['idle', 60]] });
     this.ada = new Cat3D(FRIEND); this.world.add(this.ada.root); this.ada.appear(0); this.her = new Actor(this.ada, 1.7, -1.1); this.her.play([], { x: 1.7, f: -1.1, do: [['sit', 5]] });
     this.eye = new THREE.Vector3();
@@ -107,8 +107,9 @@ export class Journey extends Weather {
     const night = this.night, [x, y, r] = curve(night ? this.flow.moon : this.flow.sun, this.s), e = sm(1 - this.close); this.orb.position.set(x, y - (night && this.aspect > .5 ? .55 : 0), -10); this.orb.scale.setScalar(r); this.ball.rotation.set(.08, night ? Math.PI : Math.sin(t * .3) * .1, 0); this.ou.edge.value = night ? -.5 : .5;
     this.halo.visible = true; this.halo.scale.setScalar(5); this.halo.material.uniforms.c.value.copy(c.key); this.halo.material.uniforms.a.value = night ? .22 : .34;
 
-    // The camera: face to face for the splash, then back and up. It dips a little each time the sun does.
-    const low = sm((this.name === 'set' ? this.s - .86 : .14 - this.s) / .14) * e * (this.aspect > .5 ? .62 : .22), dip = Math.sin(clamp(this.move) * Math.PI) * (this.page > 0 ? 1 : 0); this.cam.position.set(mix(0, Math.sin(t * .12) * .05, e), mix(.80, 1.78, e) - dip * .10 - low * .8, mix(4.1, 8.7, e) + dip * .35); this.eye.set(0, mix(.80, 1.46, e) - dip * .05 - low, 0); this.cam.lookAt(this.eye); this.cam.updateMatrixWorld();
+    const wide = this.me.plan || this.me.now[0] === 'crouch' || (this.her.want && this.her.plan) ? 1 : 0; this.zoom = (this.zoom || 0) + (wide - (this.zoom || 0)) * Math.min(1, dt * 3.2);
+    // The camera steps back to give a jump room. Otherwise: face to face for the splash, then back and up. It dips a little each time the sun does.
+    const low = sm((this.name === 'set' ? this.s - .86 : .14 - this.s) / .14) * e * (this.aspect > .5 ? .62 : .22), dip = Math.sin(clamp(this.move) * Math.PI) * (this.page > 0 ? 1 : 0); this.cam.position.set(mix(0, Math.sin(t * .12) * .05, e), mix(.80, 1.78, e) - dip * .10 - low * .8, mix(4.1, 8.7, e) + dip * .35 + this.zoom * 2.1 * e); this.eye.set(0, mix(.80, 1.46, e) - dip * .05 - low, 0); this.cam.lookAt(this.eye); this.cam.updateMatrixWorld();
     const v = this.orb.position.clone().project(this.cam); u.sun.value.set(v.x * .5 + .5, v.y * .5 + .5);
     this.clouds.forEach((g, j) => { const span = 8.4, dx = ((g.userData.x + 4.2 + this.cloudT * .05 * (1 + j * .16)) % span) - 4.2; g.position.x = dx; g.position.y = [2.5, 1.95, 3.1, 2.2, 2.75][j] + Math.sin(t * .5 + j) * .04; g.scale.setScalar(Math.max(.001, g.userData.s * 1.05 * mix(1, .5, night ? .8 : 0) * clamp((4.2 - Math.abs(dx)) * 1.4) * mix(.001, 1, e))); });
 

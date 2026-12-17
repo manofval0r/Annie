@@ -13,7 +13,8 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | Autopilot cards | Approved. The filter pills were added after review and wait for a look |
 | 3D and 2D Annie, third version | Waiting for the owner's review |
 | No title bar at the top of any screen | Locked. Account and sign out live under Integrations, Preferences |
-| Splash (under 2 seconds) and the sunset onboarding | Waiting for the owner's review |
+| Splash (under 2 seconds) and the sunset onboarding flow, with its arc | Flow and arc approved |
+| Night onboarding (7 PM to 5 AM), real fur, planned jumps, fluffy friend, calmer colours | Waiting for the owner's review |
 | "Spending" is called **Money** | Waiting for the owner's review |
 | Order of work after that | Build it all in the Android app, release a new APK on GitHub, then mockups for the web and the web build |
 
@@ -41,6 +42,8 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 
 - **One living Annie on screen at a time.** 3D in scenes, 2D on Integrations. Cut-outs of the pixel art (ears, a peeking face, paws) may repeat.
 - **She is a real cat with a cool, brooding look**, not a cute toy: natural proportions, short shiny coat, slit pupils, heavy slanted lids.
+- Cool and quiet, never frightening. People should feel safe with her.
+- Every jump goes somewhere: give it a landing spot and let `jumpPlan` work out the rest. No hopping on the spot.
 - 3D and 2D Annie share one skeleton (`rig.js`), so a move is written once, in `MOVES`. Bone lengths never change.
 - 2D Annie is on every screen. She walks the edges of cards, sits by the message box while you type, thinks and types while Annie works, and gives way when a 3D scene shows her.
 - Put down on a card she stretches, waits, moves to the card beside it, then returns to the main one.
@@ -56,6 +59,8 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 | `cut(...)`, `faceSvg(...)` | Crops and faces of the mascot. A friend's Annie gets other colours |
 
 ## Over a scene
+
+- Annie is for serious people too. Scenes get their mood from the hour, in muted colours. No cartoon sun rays, no candy pinks.
 
 - Text never sits on the sun, the moon or a cloud. Keep the sky's objects below the text and darken the top of the sky a little.
 - Things people can use sit on the app's own cards.

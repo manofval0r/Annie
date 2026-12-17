@@ -35,6 +35,7 @@ Unpack three into `<deps>/node_modules/three` and the font into `<deps>/font`, t
 One continuous shot (`journey.js`), with the steps on top (`onboard.js`).
 
 - **Splash, 1.6 seconds:** Annie backlit by the rising sun, tail swaying, eyes opening. A new person then sees the camera pull back into the onboarding. Anyone else goes straight into the app as the sun closes.
+- **Two versions, picked by the phone's clock.** From 5 AM to 7 PM the day runs from sunrise to moon and Annie winds down. From 7 PM it runs the other way: she is asleep under the moon, the moon sets, the sun rises, and she wakes, stretches and plays. Each has its own words and order (`ORDER`, `RISE` in `onboard.js`; `FLOW`, `flowFor` in `journey.js`).
 - **Seven steps, one sunset.** Every Next lowers the same sun: noon, gold, sunset, dusk, then the moon. Clouds race and the wind rises while it moves. The small arc by the button shows how much of the day is left.
 - **Annie winds down with it:** chasing a butterfly, sitting, grooming, yawning, lying down, asleep. Tap her on any step. Asleep, she half opens her eyes, nods twice and goes back.
 - **Every step can be played with:** ask for something, send or hold a reply, watch two Annies agree a time, switch chat apps, clear alerts. Steps 2 and 4 play themselves once if left alone.
@@ -69,7 +70,9 @@ Everything running, as notification-sized cards with one layout per kind of job.
 ## Annie's own language
 
 - **One live Annie.** Only the scene most in view has her; she leaves the others. She follows the butterfly, pounces, and sits under an umbrella in the rain.
-- **3D Annie** is a short-haired black cat built on a real cat's skeleton (`rig.js`): fixed bone lengths, raised hocks, shoulders that slide. The coat's shine follows the lie of the hair. She keeps the mascot's silver ear tips, forehead patch and tail tip. Each weather has its own routine.
+- **3D Annie** is a short-haired black cat built on a real cat's skeleton (`rig.js`): fixed bone lengths, raised hocks, four-toed paws. Her coat has depth (`cat.js`): light passes through a layer of separate combed strands, so her outline is soft. She keeps the mascot's silver ear tips, forehead patch and tail tip. Her look is calm, not angry.
+- **Jumps are planned, then flown** (`jumpPlan`, `jumpAt`). From the take-off spot, the landing spot and gravity come the height, speed and time in the air. Paws on the ground stay exactly where they are; front paws land first. 2D Annie uses the same flight poses.
+- **A friend's Annie** is the same cat with other settings (`FRIEND`): long cream fur, rounder head, bigger eyes.
 - **2D Annie** is the same skeleton drawn small in the mascot's flat colours and chunky pixels (`cat2d.js`), so she turns, runs, pounces, types and dangles in real depth. The brain in [annie-cat.js](../../annie-cat.js) decides where she goes; `roam.js` gives each screen its stops. On Android, save these frames as sprite sheets.
 - **The place is on the horizon:** the Lekki-Ikoyi bridge and palms for Lagos, the CN Tower and pines for Toronto.
 - **Cut-outs** of the original pixel art are allowed to repeat: ears on the top edge of cards, a face peeking over the reminder's buttons, a paw stamp on the letter.

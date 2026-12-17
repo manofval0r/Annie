@@ -8,12 +8,13 @@ export { routineAt } from './rig.js';
 
 const N = 32; // bones: 4 torso, 20 legs, 8 tail
 const FRAG = `precision highp float;
-uniform vec3 A[${N}],B[${N}],pO[4],pF[4],pS[4];uniform vec2 R[${N}];uniform vec4 gb[6];uniform vec3 coat,mark,irisC,sd1,sd2,hd,lo,hi,cam,key,keyC,sky,gnd,rimC;uniform mat3 headInv;uniform float hs,px,fade,eyeS,fur,fluff,bib,slant,pale,hf,earS;uniform vec3 EC;uniform vec4 face;/*lid,mouth,ears,pupil*/uniform vec2 gaze;uniform mat4 inv,toClip;
+uniform vec4 D[${N}];/*bone, and one over its length squared*/uniform vec3 A[${N}],B[${N}],pO[4],pF[4],pS[4];uniform vec2 R[${N}];uniform vec4 gb[6];uniform vec3 coat,mark,irisC,sd1,sd2,hd,lo,hi,cam,key,keyC,sky,gnd,rimC;uniform mat3 headInv;uniform float hs,px,fade,eyeS,fur,fluff,bib,slant,pale,hf,earS;uniform vec3 EC;uniform vec4 face;/*lid,mouth,ears,pupil*/uniform vec2 gaze;uniform mat4 inv,toClip;
 varying vec3 wp;
 float fk=1.; // 1: the outside of the coat. 0: the skin under it.
 float smin(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
 float smax(float a,float b,float k){return -smin(-a,-b,k);}
 float limb(vec3 p,vec3 a,vec3 b,float ra,float rb){vec3 d=b-a,q=p-a;float h=clamp(dot(q,d)/max(dot(d,d),1e-6),0.,1.);return length(q-d*h)-mix(ra,rb,h);}
+float bone(vec3 p,int i){vec3 q=p-A[i];vec4 d=D[i];float h=clamp(dot(q,d.xyz)*d.w,0.,1.);return length(q-d.xyz*h)-mix(R[i].x,R[i].y,h);}
 float egg(vec3 p,vec3 r){float k=length(p/r),g=length(p/(r*r));return k*(k-1.)/max(g,1e-4);}
 float hash(vec3 p){p=fract(p*vec3(.1031,.1103,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z*7.13);}
 float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
@@ -33,19 +34,19 @@ float headD(vec3 q){vec3 p=vec3(abs(q.x),q.yz);
   return d;}
 float eyeBall(vec3 q){return length(vec3(abs(q.x),q.yz)-EC)-.0480*eyeS;}
 // Lids follow the eyeball. slant tips the upper one toward the nose: more is sterner, none is soft.
-float lidD(vec3 q){vec3 p=vec3(abs(q.x),q.yz)-EC;float r=length(p)-.0512*eyeS,s=.048*eyeS;if(pale>.5){float o=max(.02,1.-face.x*1.02);vec2 e=vec2(p.x+.001,p.y-p.x*.10+(1.-o)*s*.45)/(s*vec2(.80,.74*o));return smax(r,-(length(e)-1.)*s*.7*o,.004);}float up=mix(.72,-.40,face.x)*s+p.x*slant-p.x*p.x*(3.+4.*(1.-slant)),dn=mix(-.66,-.36,face.x)*s+p.x*.14+p.x*p.x*5.;return smax(r,-max(max(p.y-up,dn-p.y),abs(p.x+.002)-.0375*eyeS),.004);}
-float gH,gL,gE;
-float faceD(vec3 p){vec3 q=headInv*(p-hd)/hs;gH=headD(q);gL=lidD(q);gE=eyeBall(q);return min(smin(gH,gL,.020),gE)*hs;}
+float lidD(vec3 q){vec3 p=vec3(abs(q.x),q.yz)-EC;float r=length(p)-.0512*eyeS,s=.048*eyeS;if(pale>.5){float o=max(.02,1.-smoothstep(0.,.84,face.x));vec2 e=vec2(p.x+.001,p.y-p.x*.10+(1.-o)*s*.45)/(s*vec2(.80,.74*o));return smax(r,-(length(e)-1.)*s*.7*o,.004);}float up=mix(.72,-.40,face.x)*s+p.x*slant-p.x*p.x*(3.+4.*(1.-slant)),dn=mix(-.66,-.36,face.x)*s+p.x*.14+p.x*p.x*5.;return smax(r,-max(max(p.y-up,dn-p.y),abs(p.x+.002)-.0375*eyeS),.004);}
+float gH,gL,gE,gT;
+float faceD(vec3 p){vec3 q=headInv*(p-hd)/hs;gT=1.-.85*smoothstep(.16,.27,q.y);gH=headD(q);gL=lidD(q);gE=eyeBall(q);return min(smin(gH,gL,.020),gE)*hs;}
 // A paw: a pad of muscle and four round toes.
 float pawD(vec3 p,int i){vec3 q=p-pO[i],u=cross(pF[i],pS[i]);q=vec3(abs(dot(q,pS[i])),dot(q,u)*sign(u.y+1e-4),dot(q,pF[i]));
   float d=egg(q-vec3(0.,.004,.006),vec3(.047,.035,.052));float t=egg(q-vec3(.0165,-.003,.056),vec3(.0185,.0215,.029));t=min(t,egg(q-vec3(.0440,-.005,.037),vec3(.0180,.0205,.027)));return smin(d,t,.016);}
-float map(vec3 p){float d=1e3,dT=1e3,F=fur*fk;gE=gH=gL=9.;
-  for(int k=0;k<6;k++){vec4 g=gb[k];float b=length(p-g.xyz)-g.w;if(b>.18){d=min(d,b);if(k==0)dT=b;continue;}
-    bool leg=k>0&&k<5;int o=k==0?0:k==5?24:4+(k-1)*5,n=k==0?4:k==5?8:5;float l=1e3;
-    for(int j=0;j<8;j++){if(j>=n)break;vec3 q=p,a=A[o+j],c=B[o+j];float fl=1.;if(k==0&&j<3){vec3 s=j<1?sd1:sd2;q+=s*dot(p-(a+c)*.5,s)*.24;fl=1.13;}l=smin(l,limb(q,a,c,R[o+j].x,R[o+j].y)/fl,k==0?.13:k==5?.030:j==1?(k<3?.07:.10):.050);}
-    if(leg&&length(p-pO[k-1])<.17)l=smin(l,pawD(p,k-1),.022);
-    l-=F*(k==0?1.:leg?.45:.9+fluff);if(k==0){dT=l;d=l;}else d=min(d,smin(dT,l,k<3?.075:k<5?.115:.060));}
-  float b=length(p-hd)-.46*hs;if(b>.12)d=min(d,b);else d=smin(d,faceD(p)-F*hf,.070*hs);return d;}
+float map(vec3 p){float d,dT=1e3,F=fur*fk;gE=gH=gL=9.;
+  {vec4 g=gb[0];float b=length(p-g.xyz)-g.w;if(b>.14)dT=b;else{for(int j=0;j<4;j++){vec3 q=p;float fl=1.;if(j<3){vec3 s=j<1?sd1:sd2;q+=s*dot(p-A[j]-D[j].xyz*.5,s)*.24;fl=.885;}dT=smin(dT,bone(q,j)*fl,.13);}dT-=F;}}d=dT;
+  for(int k=0;k<4;k++){vec4 g=gb[k+1];float b=length(p-g.xyz)-g.w;if(b>.12){d=min(d,b);continue;}int o=4+k*5;bool fr=k<2;
+    float l=smin(bone(p,o),bone(p,o+1),fr?.07:.10),m=bone(p,o+2);if(m<.30){l=smin(l,m,.050);l=smin(l,bone(p,o+3),.050);l=smin(l,bone(p,o+4),.050);if(length(p-pO[k])<.15)l=smin(l,pawD(p,k),.022);}
+    d=min(d,smin(dT,l-F*.45,fr?.075:.115));}
+  {vec4 g=gb[5];float b=length(p-g.xyz)-g.w;if(b>.12)d=min(d,b);else{float l=1e3;for(int j=24;j<32;j++)l=smin(l,bone(p,j),.030);d=min(d,smin(dT,l-F*(.9+fluff),.060));}}
+  float b=length(p-hd)-.46*hs;if(b>.12)d=min(d,b);else{float fd=faceD(p);d=smin(d,fd-F*hf*gT,.070*hs);}return d;}
 vec3 tet(int i){return i==0?vec3(1,-1,-1):i==1?vec3(-1,-1,1):i==2?vec3(-1,1,-1):vec3(1,1,1);}
 void main(){
   vec3 ro=(inv*vec4(cam,1.)).xyz,rd=normalize((inv*vec4(wp,1.)).xyz-ro);vec3 a=(lo-ro)/rd,b=(hi-ro)/rd,mn=min(a,b),mx=max(a,b);float tn=max(max(mn.x,mn.y),mn.z),tf=min(min(mx.x,mx.y),mx.z);if(tn>tf)discard;
@@ -58,8 +59,10 @@ void main(){
 #ifdef TOON
   fk=0.;
 #endif
+  // Most of the box round her is empty air. Start at the first ball the ray meets; if it meets none, stop here.
+  {float a0=1e3,a1=-1.;for(int k=0;k<7;k++){vec4 g=k<6?gb[k]:vec4(hd,.46*hs);vec3 o=ro-g.xyz;float b=dot(o,rd),c=dot(o,o)-(g.w+.05)*(g.w+.05),h=b*b-c;if(h>0.){h=sqrt(h);a0=min(a0,-b-h);a1=max(a1,-b+h);}}if(a1<0.)discard;s=max(s,a0);tf=min(tf,a1);x=ro+rd*s;}
   for(int i=0;i<118;i++){d=map(x);
-    if(ph==0){best=min(best,d/(px*s));if(d<.0012){p=x;fk=0.;ph=1;}else if(s>tf)break;else{s+=d*.82;x=ro+rd*s;}}
+    if(ph==0){best=min(best,d/(px*s));if(d<.0012){p=x;fk=0.;ph=1;}else if(s>tf)break;else{s+=d*.92;x=ro+rd*s;}}
     else if(ph==1){if(nn==0)F0=max(d,fur*.16);bool fc=length(p-hd)<.25*hs;
       if(!fc||d<.0007||nn>9){if(fc&&d<.003&&gE<2.){vec3 z=headInv*(x-hd)/hs;eye=gE<min(gH,gL)+.0012;nosy=length((z-nc)*vec3(1.,1.2,.8))<.024;mouthy=face.y>.02&&egg(vec3(z.x,z.y+.058+jaw*.5,z.z-.146),vec3(.046,.018+jaw*.66,.104))<.002;}
         skin=eye||nosy||mouthy;
@@ -74,7 +77,7 @@ void main(){
 #endif
         ph=3;nn=1;x=p+n*.052;}else x=p+tet(nn)*eps;}
     else if(ph==3){float h=float(nn)*.052;ao-=(h-d)*(1.35/float(nn));nn++;if(nn==4){ph=4;nn=0;x=p+key*m;}else x=p+n*float(nn)*.052;}
-    else{sh=min(sh,9.*(d+.006)/m);m+=clamp(d,.035,.17);nn++;if(sh<.02||m>1.2||nn>7)break;x=p+key*m;}}
+    else{sh=min(sh,9.*(d+.006)/m);m+=clamp(d,.035,.17);nn++;if(sh<.02||m>1.2||nn>5)break;x=p+key*m;}}
 #ifdef TOON
   if(ph==0){if(best<1.05){gl_FragColor=vec4(.0930,.1144,.1529,1.);
 #include <colorspace_fragment>
@@ -145,13 +148,13 @@ void main(){
 
 const V = () => new THREE.Vector3(), C3 = (v, r, g, b) => (v ? new THREE.Color(v) : new THREE.Color().setRGB(r, g, b));
 /** Two ready-made cats: Annie, and the long-haired friend she talks to. */
-export const FRIEND = { coat: '#a98a68', mark: '#ece5da', iris: '#a9793a', pale: 1, bib: 1.15, fur: .094, fluff: 1.0, eyes: 1.30, at: [.0640, -.004, .0960], ears: .74, neck: .62, slant: -.05, head: 1.60, fat: 1.22, size: .56 };
+export const FRIEND = { coat: '#a98a68', mark: '#ece5da', iris: '#d39a4a', pale: 1, bib: 1.15, fur: .094, fluff: 1.0, eyes: 1.30, at: [.0640, -.004, .0960], ears: .74, neck: .62, slant: -.05, head: 1.60, fat: 1.22, size: .56 };
 export class Cat3D {
   constructor({ neck = 1, at = [.0690, .014, .0980], ears = 1, coat = null, mark = null, iris = null, pale = 0, bib = 0, fur = .023, fluff = 0, eyes = 1.06, slant = .20, toon = false, head = 1.30, fat = 1.12, size = .66 } = {}) {
     Object.assign(this, { toon, neck, headScale: head, fat, size, lines: 800, root: new THREE.Group(), v: Array.from({ length: 4 }, V), e: new THREE.Euler(), m4: new THREE.Matrix4(), soft: pale });
     this.tilt = new THREE.Group(); this.root.add(this.tilt);
     const arr = (n, f) => ({ value: Array.from({ length: n }, f) }), vec = () => ({ value: V() }), col = () => ({ value: new THREE.Color() }), num = (value) => ({ value });
-    this.u = { coat: num(C3(coat, .0085, .0086, .0110)), mark: num(C3(mark, .27, .30, .36)), irisC: num(C3(iris, .34, .45, .44)), pale: num(pale), bib: num(bib), fur: num(fur), fluff: num(fluff), hf: num(pale ? .50 : .34), EC: num(new THREE.Vector3(...at)), earS: num(ears), slant: num(toon ? .42 : slant), eyeS: num(toon ? 1.42 : eyes), A: arr(N, V), B: arr(N, V), R: arr(N, () => new THREE.Vector2()), pO: arr(4, V), pF: arr(4, V), pS: arr(4, V), gb: arr(6, () => new THREE.Vector4()), sd1: vec(), sd2: vec(), hd: vec(), lo: vec(), hi: vec(), cam: vec(), key: num(new THREE.Vector3(.5, .7, .5).normalize()), keyC: col(), sky: col(), gnd: col(), rimC: col(), headInv: num(new THREE.Matrix3()), hs: num(head), px: num(.002), fade: num(1), face: num(new THREE.Vector4()), gaze: num(new THREE.Vector2()), inv: num(new THREE.Matrix4()), toClip: num(new THREE.Matrix4()) };
+    this.u = { coat: num(C3(coat, .0085, .0086, .0110)), mark: num(C3(mark, .27, .30, .36)), irisC: num(C3(iris, .34, .45, .44)), pale: num(pale), bib: num(bib), fur: num(fur), fluff: num(fluff), hf: num(pale ? .50 : .34), EC: num(new THREE.Vector3(...at)), earS: num(ears), slant: num(toon ? .42 : slant), eyeS: num(toon ? 1.42 : eyes), A: arr(N, V), B: arr(N, V), D: arr(N, () => new THREE.Vector4()), R: arr(N, () => new THREE.Vector2()), pO: arr(4, V), pF: arr(4, V), pS: arr(4, V), gb: arr(6, () => new THREE.Vector4()), sd1: vec(), sd2: vec(), hd: vec(), lo: vec(), hi: vec(), cam: vec(), key: num(new THREE.Vector3(.5, .7, .5).normalize()), keyC: col(), sky: col(), gnd: col(), rimC: col(), headInv: num(new THREE.Matrix3()), hs: num(head), px: num(.002), fade: num(1), face: num(new THREE.Vector4()), gaze: num(new THREE.Vector2()), inv: num(new THREE.Matrix4()), toClip: num(new THREE.Matrix4()) };
     const m = this.skin = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({ uniforms: this.u, defines: toon ? { TOON: 1 } : {}, vertexShader: 'varying vec3 wp;void main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}', fragmentShader: FRAG, side: THREE.BackSide, transparent: true, toneMapped: false, depthTest: !toon, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
     m.frustumCulled = false; m.renderOrder = 5; this.tilt.add(m);
     m.onBeforeRender = (r, s, cam) => { const u = this.u, w = this.tilt.matrixWorld; u.inv.value.copy(w).invert(); u.toClip.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).multiply(w); u.cam.value.setFromMatrixPosition(cam.matrixWorld); u.px.value = 2 * Math.tan(cam.fov * PI / 360) / this.lines; m.material.uniformsNeedUpdate = true; };
@@ -166,13 +169,13 @@ export class Cat3D {
   pose(t, { p, yaw, blink = true }) {
     const u = this.u, b = solve(p, { fat: this.fat, neck: this.neck }), all = [...b.torso, ...b.legs, ...b.tail], F = u.fur.value * (1 + u.fluff.value) + .02;
     const lo = u.lo.value.set(9, 9, 9), hi = u.hi.value.set(-9, -9, -9), [a, c] = this.v, grow = (v, r) => { lo.min(a.copy(v).addScalar(-r)); hi.max(a.copy(v).addScalar(r)); };
-    all.forEach(([f, g, r0, r1], i) => { u.A.value[i].fromArray(f); u.B.value[i].fromArray(g); u.R.value[i].set(r0, r1); grow(u.A.value[i], r0 + F); grow(u.B.value[i], r1 + F); });
+    all.forEach(([f, g, r0, r1], i) => { u.A.value[i].fromArray(f); u.B.value[i].fromArray(g); u.R.value[i].set(r0, r1); { const x = g[0] - f[0], y = g[1] - f[1], z = g[2] - f[2]; u.D.value[i].set(x, y, z, 1 / Math.max(1e-6, x * x + y * y + z * z)); } grow(u.A.value[i], r0 + F); grow(u.B.value[i], r1 + F); });
     b.paw.forEach((w, i) => { u.pO.value[i].fromArray(w.at); u.pF.value[i].fromArray(w.fwd); u.pS.value[i].fromArray(w.side); grow(u.pO.value[i], .12); });
     // A ball round each limb, big enough to hold every bone and its coat: the shader may skip what is far, never what is near.
     [[0, 4], [4, 9], [9, 14], [14, 19], [19, 24], [24, 32]].forEach(([i0, i1], k) => { c.set(0, 0, 0); for (let i = i0; i < i1; i++) c.add(u.A.value[i]).add(u.B.value[i]); c.multiplyScalar(.5 / (i1 - i0)); let r = 0; for (let i = i0; i < i1; i++) r = Math.max(r, c.distanceTo(u.A.value[i]) + u.R.value[i].x, c.distanceTo(u.B.value[i]) + u.R.value[i].y); if (k > 0 && k < 5) r = Math.max(r, c.distanceTo(u.pO.value[k - 1]) + .10); u.gb.value[k].set(c.x, c.y, c.z, r + F); });
     u.sd1.value.fromArray(b.side1); u.sd2.value.fromArray(b.side2); u.hd.value.fromArray(b.hd); u.hs.value = this.headScale; grow(u.hd.value, .46 * this.headScale);
     this.e.set(-p.look[1] * .75, p.look[0] * .95, p.roll, 'YXZ'); u.headInv.value.setFromMatrix4(this.m4.makeRotationFromEuler(this.e)).transpose(); this.face.position.copy(u.hd.value); this.face.rotation.copy(this.e); this.face.scale.setScalar(this.headScale);
-    const bl = blink ? Math.max(bump(t % 4.3, 4.14, 4.3), bump((t + 1.7) % 9.7, 9.54, 9.7)) : 0, lid = this.soft ? p.lid * (p.lid > .75 ? 1 : .45) : p.lid; u.face.value.set(Math.max(lid, bl), p.mouth, p.ears, this.soft ? Math.max(.56, p.pupil * .8) : p.pupil); u.gaze.value.set(clamp(p.look[0], -1, 1) * .8, clamp(p.look[1], -1, 1) * .7);
+    const bl = blink ? Math.max(bump(t % 4.3, 4.14, 4.3), bump((t + 1.7) % 9.7, 9.54, 9.7)) : 0, lid = this.soft ? p.lid * (p.lid > .75 ? 1 : .45) : p.lid; u.face.value.set(Math.max(lid, bl), p.mouth, p.ears, this.soft ? Math.max(.42, p.pupil * .62) : p.pupil); u.gaze.value.set(clamp(p.look[0], -1, 1) * .8, clamp(p.look[1], -1, 1) * .7);
     this.skin.position.addVectors(lo, hi).multiplyScalar(.5); this.skin.scale.subVectors(hi, lo);
     // Rolling over turns all of her, head included, about her own spine, then lets her down onto her back.
     this.root.rotation.set(0, yaw, 0); const k = clamp(Math.abs(p.spin) / 2.75), pivot = mix(.30, .60, k); this.tilt.rotation.set(p.pitch, 0, p.spin, 'XYZ'); a.set(0, pivot, 0).applyEuler(this.tilt.rotation); this.tilt.position.set(-a.x, pivot - a.y - k * .40, -a.z); this.lift = p.y;

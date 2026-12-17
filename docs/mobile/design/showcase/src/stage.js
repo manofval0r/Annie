@@ -77,7 +77,7 @@ export function run(before) {
     if (hub.dead || document.hidden) return;
     if (hub.paused) lost += real - prev; prev = real; const now = real - lost;
     // Slow for a whole second, not just a hiccup? Draw fewer pixels, one step at a time, never below 60%.
-    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { gaps.push(gap); if (gaps.length === 45) { const mid = gaps.sort((a, b) => a - b)[22]; if (mid > 27 && hub.quality > .6) { hub.quality = Math.max(.6, hub.quality - .13); hub.stages.forEach((s) => s.measure()); } gaps = []; } }
+    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { gaps.push(gap); if (gaps.length === 45) { const mid = gaps.sort((a, b) => a - b)[22]; if (mid > 31 && hub.quality > .6) { hub.quality = Math.max(.6, hub.quality - .13); hub.stages.forEach((s) => s.measure()); } gaps = []; } }
     before?.(now);
     for (const s of hub.stages) if ((s.seen > 0 || hub.frozen !== null) && s.el.offsetParent) if (!(still && s.drawn)) s.frame(now);
   };
