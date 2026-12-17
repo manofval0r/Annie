@@ -76,7 +76,7 @@ import {
   runA2ANegotiation,
 } from "./tools/a2a.js";
 import { isDemoAgentUrl } from "./tools/cinemas.js";
-import { deleteUserAccount, exportUserData, type AccountDb } from "./core/account.js";
+import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
 import {
   browseUrl,
@@ -6329,6 +6329,11 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
 
     // The web flow can carry on as the guest who started it. The app has no guest to fall back to.
     if (appChallenge && !identified) return c.json({ error: "Google did not confirm who signed in" }, 502);
+
+    // A guest who signs in keeps what they already had. Best effort: sign-in must not fail over it.
+    if (identified && row.user_id !== targetUserId) {
+      await mergeGuestData(c.env.DB as unknown as AccountDb, row.user_id, targetUserId).catch(() => {});
+    }
 
     const encAccess = encryptSecret(tok.access_token);
     const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;

@@ -132,3 +132,30 @@ export async function deleteUserAccount(db: AccountDb, userId: string, vectorize
     }
   }
 }
+
+/** Tables a guest's own things live in. Sign-in secrets, devices and peer keys stay behind on purpose. */
+const GUEST_MOVE_TABLES = [
+  "chat_messages",
+  "saved_places",
+  "reminders",
+  "memories",
+  "background_tasks",
+  "subscriptions",
+  "automations",
+  "expense_ledger",
+  "expense_budgets",
+  "user_preferences",
+  "digest_preferences",
+];
+
+/**
+ * When a guest (`web:...`) signs in, their chat, reminders and notes follow them to the account.
+ * `UPDATE OR IGNORE` skips rows that would clash with ones the account already has; leftovers are removed.
+ */
+export async function mergeGuestData(db: AccountDb, guestId: string, accountId: string): Promise<void> {
+  if (!guestId.startsWith("web:") || guestId === accountId) return;
+  await db.batch([
+    ...GUEST_MOVE_TABLES.map((t) => db.prepare(`UPDATE OR IGNORE ${t} SET user_id = ? WHERE user_id = ?`).bind(accountId, guestId)),
+    ...GUEST_MOVE_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(guestId)),
+  ]);
+}
