@@ -5,7 +5,6 @@ describe("parseWeatherQuestion", () => {
   it("finds the place in common phrasings", () => {
     expect(parseWeatherQuestion("what's the weather in Lagos?")).toEqual({ place: "Lagos" });
     expect(parseWeatherQuestion("Weather in Port Harcourt today")).toEqual({ place: "Port Harcourt" });
-    expect(parseWeatherQuestion("will it rain in Abuja tomorrow")).toEqual({ place: "Abuja" });
     expect(parseWeatherQuestion("how hot is it in Kano right now")).toEqual({ place: "Kano" });
     expect(parseWeatherQuestion("Lagos weather")).toEqual({ place: "Lagos" });
   });
@@ -21,6 +20,10 @@ describe("parseWeatherQuestion", () => {
     expect(parseWeatherQuestion("write a poem about weather")).toBeNull();
     expect(parseWeatherQuestion("whether or not to go")).toBeNull();
     expect(parseWeatherQuestion("what is the capital of Nigeria")).toBeNull();
+    expect(parseWeatherQuestion("what temperature does water boil at")).toBeNull();
+    expect(parseWeatherQuestion("sales forecast in Q3")).toBeNull();
+    // Only a current reading exists, so a question about tomorrow goes to the normal answer.
+    expect(parseWeatherQuestion("will it rain in Abuja tomorrow")).toBeNull();
   });
 });
 

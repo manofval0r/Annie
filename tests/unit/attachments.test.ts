@@ -101,3 +101,22 @@ describe("POST /api/attachments input checks", () => {
     expect(body.errors.join(" ")).toContain("run.sh");
   });
 });
+
+describe("limits and guests", () => {
+  it("names the limit in KB for text files", async () => {
+    const deps = { describeImage: async () => "x", extractPdf: async () => ({ ok: false as const, error: "x" }) };
+    const out = await prepareAttachments([{ name: "big.txt", bytes: text("a".repeat(300 * 1024)) }], deps);
+    expect(out.errors.join(" ")).toMatch(/200 KB/);
+    expect(out.errors.join(" ")).not.toMatch(/0 MB/);
+  });
+
+  it("does not describe photos for a guest", async () => {
+    const { default: worker } = await import("../../src/worker.js");
+    const form = new FormData();
+    form.append("file", new File([PNG], "a.png"));
+    const ai = { run: () => { throw new Error("must not be called"); } };
+    const res = await worker.fetch(new Request("https://annie.test/api/attachments", { method: "POST", body: form }), { DB: {}, AI: ai } as never);
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { errors: string[] }).errors.join(" ")).toMatch(/sign in/i);
+  });
+});

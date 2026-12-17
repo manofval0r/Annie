@@ -59,4 +59,10 @@ describe("assignSubject", () => {
     const g = assignSubject({ text: "???", intent: "help", recent: [], now: NOW });
     expect(g.groupName).toBe("General");
   });
+
+  it("does not join two subjects that share only one word when the group name has two", () => {
+    const recent: RecentTurn[] = [{ groupId: "topic:nigerian-politics", groupName: "Nigerian politics", text: "Nigerian politics explained", ts: ago(5) }];
+    const g = assignSubject({ text: "Best Nigerian jollof recipes", intent: "lookup_info", recent, now: NOW });
+    expect(g.groupId).not.toBe("topic:nigerian-politics");
+  });
 });

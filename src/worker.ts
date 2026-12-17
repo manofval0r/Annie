@@ -77,7 +77,7 @@ import {
 } from "./tools/a2a.js";
 import { isDemoAgentUrl } from "./tools/cinemas.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
-import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
+import { MAX_ATTACHMENTS, prepareAttachments, sniffKind } from "./tools/attachments.js";
 import { suggestPrompts } from "./core/suggestions.js";
 import { buildWeatherCard, parseWeatherQuestion } from "./tools/weather-card.js";
 import { buildWatcherFields } from "./tools/watcher-card.js";
@@ -399,7 +399,8 @@ async function subjectFor(db: D1Database, userId: string, text: string, intent: 
     .all<RecentTurn>()
     .then((r) => r.results)
     .catch(() => [] as RecentTurn[]);
-  return assignSubject({ text, intent, recent });
+  // Judge the subject by what the person wrote, not by the attached-files block added after it.
+  return assignSubject({ text: text.split("\n\nAttached files (")[0], intent, recent });
 }
 
 async function ensureChatTable(db: D1Database): Promise<void> {
@@ -437,6 +438,7 @@ async function ensureChatTable(db: D1Database): Promise<void> {
       // column already exists
     }
   }
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_chat_user_created ON chat_messages(user_id, created_at)").run().catch(() => {});
   chatTableReady.add(db);
 }
 
@@ -5105,8 +5107,19 @@ app.post("/api/attachments", async (c) => {
   if (files.length === 0 && !message) return c.json({ error: "Send a message or at least one file" }, 400);
 
   const ai = c.env.AI as { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined;
+  const signedIn = Boolean(sessionUserId(c));
+  const loaded = await Promise.all(files.slice(0, MAX_ATTACHMENTS + 1).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+  // Photos cost an AI call each, so they need a signed-in account. Guests can still send PDFs and text files.
+  const guestPhotoErrors: string[] = [];
+  const readable = signedIn
+    ? loaded
+    : loaded.filter((f) => {
+        if (sniffKind(f.bytes, f.name)?.kind !== "image") return true;
+        guestPhotoErrors.push(`${f.name.replace(/[^\w.\- ]/g, "_").slice(0, 64)}: sign in to send photos.`);
+        return false;
+      });
   const prepared = await prepareAttachments(
-    await Promise.all(files.slice(0, MAX_ATTACHMENTS + 1).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))),
+    readable,
     {
       extractPdf: (bytes) => extractSafePdfText(bytes),
       describeImage: async (bytes) => {
@@ -5121,6 +5134,7 @@ app.post("/api/attachments", async (c) => {
       },
     }
   );
+  prepared.errors.push(...guestPhotoErrors);
   if (prepared.items.length === 0 && !message) {
     return c.json({ error: prepared.errors[0] ?? "I could not read those files", errors: prepared.errors }, 400);
   }

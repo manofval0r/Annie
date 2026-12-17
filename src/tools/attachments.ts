@@ -71,7 +71,7 @@ export async function prepareAttachments(
     }
     const limit = sniffed.kind === "image" ? MAX_IMAGE_BYTES : sniffed.kind === "pdf" ? MAX_PDF_BYTES : MAX_TEXT_BYTES;
     if (f.bytes.length > limit) {
-      errors.push(`${name}: too large (the limit is ${Math.round(limit / 1024 / 1024 || 1)} MB for ${sniffed.kind} files).`);
+      errors.push(`${name}: too large (the limit is ${limit >= 1024 * 1024 ? `${limit / 1024 / 1024} MB` : `${Math.round(limit / 1024)} KB`} for ${sniffed.kind} files).`);
       continue;
     }
 

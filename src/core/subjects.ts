@@ -117,7 +117,10 @@ export function assignSubject(input: { text: string; intent: string; recent: Rec
     byGroup.set(r.groupId, g);
   }
   for (const [groupId, g] of byGroup) {
-    if ([...mine].some((s) => g.words.has(s))) return { groupId, groupName: g.name, smallTalk: false };
+    const shared = [...mine].filter((s) => g.words.has(s)).length;
+    // A one-word group name ("Godfatherism") is specific enough for one shared word; broader names need two.
+    const needed = g.name.trim().split(/\s+/).length === 1 ? 1 : 2;
+    if (shared >= needed) return { groupId, groupName: g.name, smallTalk: false };
   }
 
   const name = titleFor(text);

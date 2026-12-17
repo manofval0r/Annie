@@ -11,8 +11,9 @@ const PLACE = String.raw`([A-Z][\p{L}'.-]*(?:\s+[A-Z][\p{L}'.-]*){0,3})`;
 const IN_PLACE = new RegExp(String.raw`\b(?:in|for|at)\s+${PLACE}`, "u");
 const PLACE_WEATHER = new RegExp(String.raw`^${PLACE}\s+(?:weather|forecast)\b`, "u");
 const ASKS_WEATHER =
-  /\b(?:what(?:'s| is) the (?:weather|temperature|forecast)|weather(?: in| for| here| today| like| now)?|forecast|will it rain|is it going to rain|going to rain|how (?:hot|cold|warm) is it|temperature)\b/i;
-const NOT_A_QUESTION = /\b(?:remind|poem|story|song|essay|schedule|alert me|notify|if the weather|whether)\b/i;
+  /\b(?:what(?:'s| is) the weather|weather(?: in| for| here| today| like| now)?|weather forecast|will it rain|is it going to rain|going to rain|how (?:hot|cold|warm) is it)\b/i;
+const NOT_A_QUESTION =
+  /\b(?:remind|poem|story|song|essay|schedule|alert me|notify|if the weather|whether|tomorrow|tonight|next week|this weekend|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i;
 const NOW_WORDS = new Set(["Today", "Tomorrow", "Tonight", "Now", "Right", "Here", "This", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
 
 /** Returns the named place, `{place: null}` for "where I am", or null when this is not a weather question. */
