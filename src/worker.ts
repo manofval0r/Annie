@@ -78,6 +78,7 @@ import {
 import { isDemoAgentUrl } from "./tools/cinemas.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments } from "./tools/attachments.js";
+import { suggestPrompts } from "./core/suggestions.js";
 import { buildWeatherCard, parseWeatherQuestion } from "./tools/weather-card.js";
 import { buildWatcherFields } from "./tools/watcher-card.js";
 import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
@@ -6252,6 +6253,16 @@ app.get("/api/connections", async (c) => {
     mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
     discordConfigured: Boolean(discordRow),
   });
+});
+
+/** Starter prompts for the empty chat, following what is connected. */
+app.get("/api/suggestions", async (c) => {
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
+  const { results } = await c.env.DB.prepare("SELECT provider FROM oauth_connections WHERE user_id = ?")
+    .bind(userId)
+    .all<{ provider: string }>()
+    .catch(() => ({ results: [] as Array<{ provider: string }> }));
+  return c.json({ suggestions: suggestPrompts(results.map((r) => r.provider)) });
 });
 
 app.post("/api/credentials", async (c) => {
