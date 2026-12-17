@@ -68,6 +68,10 @@ Everything running, as notification-sized cards with one layout per kind of job.
 - **Linked chats, places and preferences** follow. The map is a drawing, not a real map.
 - **Activity** tells each request as a short story in plain words.
 
+## The web mockup
+
+`node build.mjs <deps> ./showcase-web.html web` builds the web version from the same code. It is the same app at desktop size: a left rail replaces the bottom bar, the page is centred at reading width, ⌘K searches and jumps, and two pages exist only here, **Devices** (pairing code with a countdown, connected devices, alerts) and **Activity** (what she did, what she blocked, a check that nothing was changed). Every page of the current web app has a place: Chat, Integrations, Autopilot, Devices, Activity and safety, plus Settings, the empty chat, the dial drawer and every card. The command palette is `Web.mount` in `web.js`; the layout is `web.css`.
+
 ## The chat's furniture, and Settings
 
 | Part | What it does | Where | Behind it today |

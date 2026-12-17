@@ -12,6 +12,8 @@ import { Empty } from './empty.js';
 import * as Cards from './cards.js';
 import { drop } from './drop.js';
 import * as AppIcon from './appicon.js';
+import * as Web from './web.js';
+const WEB = document.documentElement.dataset.mode === 'web';
 import { Page } from './icons2.js';
 import * as Onb from './onboard.js';
 import { lab as catLab } from './lab.js';
@@ -82,7 +84,8 @@ const GROUP = { weather: 'This morning', brief: 'This morning', reminder: 'Remin
 const heading = (g, small) => `<div class="grp2 ${small ? 'small' : ''}"><span><svg viewBox="0 0 36 8" aria-hidden="true"><path d="M0 8V2h2V0h2v2h2v2h2v2h2v2zM26 8V6h2V4h2V2h2V0h2v2h2v6z"/></svg>${g}</span></div>`;
 $('#introHere').outerHTML = Onb.html; $('#topHere').outerHTML = Draw.topHtml + Draw.drawerHtml;
 { const d = $('.dockrow'); d.innerHTML = d.innerHTML.replace('<!--ATTACH-->', Draw.attachHtml).replace('<!--TRAY-->', [['photo', 'Photo', 'accept="image/*"'], ['camera', 'Camera', 'accept="image/*" capture="environment"'], ['page', 'File', '']].map(([i, n, a]) => `<label>${ICON[i]}<span>${n}</span><input type="file" ${a} multiple></label>`).join('')); }
-for (const b of document.querySelectorAll('footer button')) $('em', b).innerHTML = ICON[b.dataset.t];
+if (WEB) { $('footer').insertAdjacentHTML('beforeend', '<button data-t="devices"><em></em>Devices</button><button data-t="activity"><em></em>Activity</button>'); $('footer').insertAdjacentHTML('afterbegin', Web.railHtml); $('footer').insertAdjacentHTML('beforeend', Web.railTail); document.body.insertAdjacentHTML('beforeend', Web.palHtml); $('#settings').insertAdjacentHTML('afterend', '<div class="page" id="devices" tabindex="0" data-cat-scroll hidden></div><div class="page" id="activity" tabindex="0" data-cat-scroll hidden></div>'); $('#phone').insertBefore($('footer'), $('#screen')); }
+for (const b of document.querySelectorAll('footer button[data-t]')) $('em', b).innerHTML = ICON[b.dataset.t];
 chat.innerHTML = Draw.emptyHtml + turns.map(([id, , me, say, card], i) => `${GROUP[id] !== GROUP[turns[i - 1]?.[0]] ? heading(GROUP[id], SMALL.includes(id)) : ''}<section class="turn ${SMALL.includes(id) ? 'small' : ''}" id="t-${id}" data-g="${GROUP[id]}" data-at="${AT[i]}"><div class="me">${me}</div>${say ? `<p class="say">${say}</p>` : ''}${card}</section>`).join('');
 
 function pixels(root) {
@@ -148,11 +151,11 @@ async function start() {
   fx();
 
   // ---- the other two screens ----
-  const phone = $('#phone'), PAGE = { chat, autopilot: $('#autopilot'), integrations: $('#integrations'), settings: $('#settings') }, ORDER = ['chat', 'autopilot', 'integrations', 'settings']; let last = 'chat', menu = null, tab = 'chat';
-  PAGE.autopilot.innerHTML = Auto.html; PAGE.integrations.innerHTML = Integ.html; PAGE.settings.innerHTML = Prefs.html; pixels(phone);
+  const phone = $('#phone'), PAGE = { chat, autopilot: $('#autopilot'), integrations: $('#integrations'), settings: $('#settings'), ...(WEB ? { devices: $('#devices'), activity: $('#activity') } : {}) }, ORDER = ['chat', 'autopilot', 'integrations', 'devices', 'activity', 'settings']; let last = 'chat', menu = null, tab = 'chat';
+  PAGE.autopilot.innerHTML = Auto.html; PAGE.integrations.innerHTML = Integ.html; PAGE.settings.innerHTML = Prefs.html; if (WEB) { PAGE.devices.innerHTML = Web.devicesHtml; PAGE.activity.innerHTML = Web.activityHtml; } pixels(phone);
   const auto = Auto.mount(PAGE.autopilot); scenes.push(auto.band); const integ = Integ.mount(PAGE.integrations, phone);
-  const open = (t) => { if (t !== 'settings') last = t; PAGE[t].style.setProperty('--from', (ORDER.indexOf(t) < ORDER.indexOf(tab) ? -1 : 1) * 26 + 'px'); $('.topill').dataset.tab = t; menu?.open(false); tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; for (const s of ['.dockrow', '.files']) $(s).hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
-  $('footer').onclick = (e) => { const b = e.target.closest('button'); if (b) open(b.dataset.t); };
+  const open = (t) => { if (t !== 'settings') last = t; PAGE[t].style.setProperty('--from', (ORDER.indexOf(t) < ORDER.indexOf(tab) ? -1 : 1) * 26 + 'px'); $('.topill').dataset.tab = t; menu?.open(false); tab = t; for (const k in PAGE) PAGE[k].hidden = k !== t; for (const s of ['.dockrow', '.files']) $(s).hidden = t !== 'chat'; document.querySelectorAll('footer button').forEach((b) => (b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'))); $('#panel').dataset.tab = t; if (WEB) $('.topill').dataset.tab = t === 'chat' ? 'chat' : t === 'settings' ? 'settings' : 'x'; integ.hide(); $('#jump').querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', t === 'chat' ? b.dataset.v === cur : b.dataset.v === t)); };
+  $('footer').onclick = (e) => { const b = e.target.closest('button[data-t]'); if (b) open(b.dataset.t); };
   for (const p of [PAGE.autopilot, PAGE.integrations]) p.querySelector('.segm').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; p.querySelectorAll('.segm button').forEach((x) => x.setAttribute('aria-selected', x === b)); p.style.setProperty('--from', (b.previousElementSibling?.matches('button') ? 1 : -1) * 34 + 'px'); p.querySelectorAll('.part').forEach((x) => { x.hidden = x.dataset.part !== b.dataset.p; }); p.scrollTop = 0; $('.pills', p)?.toggleAttribute('hidden', b.dataset.p !== 'running'); };
   $('#jump').insertAdjacentHTML('beforeend', '<button data-v="autopilot">Autopilot screen</button><button data-v="integrations">Integrations screen</button><button data-v="settings">Settings screen</button><button data-v="blank">Empty chat</button>');
   $('#jump').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $('#intro').hidden = true; phone.classList.remove('intro'); const v = b.dataset.v; if (v === 'blank') { open('chat'); menu.setBlank('new'); } else if (PAGE[v]) open(v); else { open('chat'); if (menu.blank) menu.setBlank(null); go(v); } sheet(false); };
@@ -162,6 +165,7 @@ async function start() {
   Prefs.mount(PAGE.settings, phone, { theme: (v) => { document.documentElement.dataset.app = v; pixels(phone); press('#theme', v); }, size: (v) => document.documentElement.style.setProperty('--fs', v), walk: (on) => { strolls = on; }, close: () => open(last), toast: menu.toast });
   Cards.mount(chat, { toast: menu.toast, pageArt: eyes, go });
   const money2 = (o) => ({ mark: FX[o.value][1], name: o.value, line: FX[o.value][2] }); drop($('#fxAs'), screen, money2); drop($('#fxBs'), screen, money2);
+  if (WEB) { slide($('footer'), '[aria-current=page]'); Web.mount(phone, { PAGE, open: (t) => open(t), send: (t) => { $('#ask').value = t; $('.composer').requestSubmit(); }, menu, toast: menu.toast }); document.querySelectorAll('.bm').forEach((c) => { const x = c.getContext('2d'); [[2,0],[6,0],[1,1],[2,1],[3,1],[5,1],[6,1],[7,1],[1,2],[2,2],[3,2],[4,2],[5,2],[6,2],[7,2],[1,3],[2,3],[3,3],[4,3],[5,3],[6,3],[7,3],[2,4],[3,4],[4,4],[5,4],[6,4]].forEach(([a,b]) => { x.fillStyle = '#F4F6F8'; x.fillRect(a, b + 2, 1, 1); }); x.fillStyle = '#6EE7B7'; x.fillRect(2, 4, 1, 1); x.fillRect(6, 4, 1, 1); }); }
   open('chat');
 
   // ---- 2D Annie, on every screen ----
@@ -188,7 +192,7 @@ async function start() {
   // ---- splash and onboarding ----
   const onb = Onb.mount(phone, { done: () => { open('chat'); chat.scrollTop = 0; } });
   $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; for (const [b, f] of [['#pDay', 'set'], ['#pNight', 'rise']]) $(b).onclick = () => { sheet(false); onb.play(true, f); };
-  if (location.hash !== '#app') onb.play(true);
+  if (location.hash !== '#app' && !WEB) onb.play(true);
 
   window.annie = { AppIcon, flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }

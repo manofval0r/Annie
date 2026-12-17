@@ -25,6 +25,8 @@ export const ICON = {
   clip: svg('<path class="cl" d="M20 11.500l-8.200 8.200a5 5 0 01-7.100-7.100l8.500-8.500a3.400 3.400 0 014.800 4.800l-8.400 8.400a1.700 1.700 0 01-2.400-2.400l7.600-7.600"/>'),
   back: svg('<path d="M14.500 5l-7 7 7 7"/>'),
   find: svg('<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/>'),
+  devices: svg('<rect x="7" y="2.500" width="10" height="19" rx="2.500"/><path d="M10.500 18.500h3"/>'),
+  activity: svg('<path d="M12 2.500l8 3v6c0 5-3.400 8.500-8 10-4.600-1.500-8-5-8-10v-6z"/><path d="M8.500 12.500l2.500 2.500 4.500-5"/>'),
   json: svg('<path d="M9 4C6.500 4 7 7 6.800 9c-.1 1.800-1 3-2.800 3 1.800 0 2.700 1.200 2.800 3 .2 2-.3 5 2.200 5M15 4c2.500 0 2 3 2.200 5 .1 1.800 1 3 2.800 3-1.800 0-2.700 1.200-2.800 3-.2 2 .3 5-2.200 5"/>'),
   copy: svg('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 4.500A1.500 1.500 0 0014.500 3h-9A1.500 1.500 0 004 4.500v11A1.500 1.500 0 005.500 17"/>'),
   fold: svg('<path d="M4 5h16M4 19h16M12 8v3M12 16v-3M9.500 9.500L12 12l2.500-2.500M9.500 14.500L12 12l2.500 2.500"/>'),
@@ -39,7 +41,7 @@ export function hop(bar) {
   const e = document.createElement('i'); e.className = 'hop'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = '<svg viewBox="0 0 22 7"><path d="M1 7V1h1V0h1v1h1v1h1v1h1v1h1v1h1v2zM14 7V5h1V4h1V3h1V2h1V1h1V0h1v1h1v6z"/></svg>'; bar.prepend(e); let was = null;
   const set = (jump) => {
     const b = bar.querySelector('[aria-current=page]'); if (!b) { e.style.opacity = 0; was = null; return; }
-    const em = b.querySelector('em'), x = em.offsetLeft + em.offsetWidth / 2, y = em.offsetTop; e.style.opacity = 1; e.style.transform = `translate(${x}px,${y}px)`;
+    const em = b.querySelector('em'), x = em.offsetLeft + b.offsetLeft + em.offsetWidth / 2, y = em.offsetTop + b.offsetTop; e.style.opacity = 1; e.style.transform = `translate(${x}px,${y}px)`;
     if (jump && was !== null && was !== x && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const h = 10 + Math.abs(x - was) * .07, n = 14, T = 300 + Math.abs(x - was) * .5, from = was;
       e.animate(Array.from({ length: n + 1 }, (_, i) => { const u = i / n; return { transform: `translate(${from + (x - from) * u}px,${y - 4 * h * u * (1 - u)}px) rotate(${(x > from ? 1 : -1) * (u < .5 ? -9 : 9) * Math.sin(u * Math.PI * 2 > Math.PI ? u * Math.PI * 2 - Math.PI : u * Math.PI * 2)}deg)` }; }), { duration: T, easing: 'linear' });
