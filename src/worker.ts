@@ -75,6 +75,7 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
+import { isDemoAgentUrl } from "./tools/cinemas.js";
 import {
   browseUrl,
   checkWatchedUrlSmart,
@@ -1831,10 +1832,24 @@ async function runD1Pipeline(
 
     // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code
     const booking = await db
-      .prepare("SELECT id, venue_type, venue_name, slot_label, seats_or_party FROM a2a_bookings WHERE approval_id = ? AND user_id = ?")
+      .prepare("SELECT id, agent_url, venue_type, venue_name, slot_label, seats_or_party FROM a2a_bookings WHERE approval_id = ? AND user_id = ?")
       .bind(apr.id, userId)
-      .first<{ id: string; venue_type: string; venue_name: string; slot_label: string; seats_or_party: string }>()
+      .first<{ id: string; agent_url: string; venue_type: string; venue_name: string; slot_label: string; seats_or_party: string }>()
       .catch(() => null);
+    if (booking && isDemoAgentUrl(booking.agent_url)) {
+      // A hold made before demo bookings were switched off. It was never real, so no code is issued.
+      await db
+        .prepare("UPDATE a2a_bookings SET status = 'cancelled' WHERE id = ?")
+        .bind(booking.id)
+        .run()
+        .catch(() => {});
+      return finish(
+        parsed.intent,
+        "completed",
+        `That hold came from a demo, so nothing was booked and there is no confirmation code. Annie will book only when a real cinema or restaurant is connected.`,
+        { usedTools: ["Policy Approval"] }
+      );
+    }
     if (booking) {
       const prefix = booking.venue_type === "cinema" ? "TKT" : "RST";
       const confCode = `${prefix}-${randomBytes(3).toString("hex").toUpperCase()}`;
@@ -3806,8 +3821,37 @@ async function runD1Pipeline(
         runId,
         actor: "a2a",
         type: "negotiation_complete",
-        summary: `A2A ${neg.agentName}: held ${neg.seatsOrParty} at ${neg.slotLabel}`,
+        summary: neg.simulated
+          ? `A2A demo ${neg.agentName}: nothing held, nothing booked`
+          : `A2A ${neg.agentName}: held ${neg.seatsOrParty} at ${neg.slotLabel}`,
       });
+
+      // Built-in demo agents invent venues and seats. Never create a hold, an approval or a confirmation code for them.
+      if (neg.simulated) {
+        const what = neg.venueType === "cinema" ? "cinema" : "restaurant";
+        return finish(
+          parsed.intent,
+          "completed",
+          `I can't book that yet: no real ${what} is connected to Annie, so I held nothing and booked nothing. The details below are a demo and not real availability.`,
+          {
+            usedTools: ["A2A v1.0"],
+            card: {
+              type: "a2a",
+              simulated: true,
+              bookingId: neg.bookingId,
+              venueType: neg.venueType,
+              agentName: neg.agentName,
+              agentUrl: neg.agentUrl,
+              venueName: neg.venueName,
+              slotLabel: neg.slotLabel,
+              seatsOrParty: neg.seatsOrParty,
+              slots: neg.slots,
+              seatGrid: neg.seatGrid,
+              transcript: neg.transcript,
+            },
+          }
+        );
+      }
 
       if (neg.venueType === "external") {
         return finish(
