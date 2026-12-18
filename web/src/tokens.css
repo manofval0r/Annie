@@ -25,6 +25,8 @@
   --a-wait: #fdd663;
   --a-err: #ff9a8f;
   --a-work: #8fb8ff;
+  --a-home: #ffb27a;
+  --a-fam: #c4a8ff;
   /* shape: a card is 18, what sits inside it is 10, pills and bubbles are fully round */
   --a-r-card: 18px;
   --a-r-inner: 10px;
@@ -56,6 +58,8 @@
   --a-wait: #8a5a00;
   --a-err: #b3261e;
   --a-work: #245fcb;
+  --a-home: #a04a10;
+  --a-fam: #6b3fc4;
   --a-shadow-float: 0 6px 22px rgb(20 22 28 / 0.14), 0 0 0 1.5px var(--a-line);
   color-scheme: light;
 }
