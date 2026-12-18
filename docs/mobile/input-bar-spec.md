@@ -1,56 +1,50 @@
-# The input bar: shortcuts (/) and tags (#)
+# The input bar: commands (/) and tags (#)
 
-Design for the web and the Android app. Mockup: `design/showcase/src/cmd.js` and `cmd.css` (the app and web mockups both show it; open the app mockup, tap the bar, type `/` or `#`).
+Mockup: `design/showcase/src/cmd.js` (app and web mockups). Data to build from: `commands.json`.
 
-## What changes
+## The one rule
 
-1. **The two buttons go.** The `/` and `#` buttons next to the mic on the web are removed. Nothing opens a menu except typing the character. The placeholder says so: "Ask Annie, or type /".
-2. **The bar is three things:** attach, the text, and one round button that is the **mic when the bar is empty** and **Send once there is something to send**. (Today the web shows mic and send together.)
-3. **`/` opens shortcuts**, only as the first character of the message (and never when a shortcut chip is already in the bar).
-4. **`#` opens tags**, only at the start or after a space (never inside a web address; the server already ignores those).
+- **`/` does something.** It is a verb. It goes first, there is only one, and it works on its own.
+- **`#` changes how this one goes.** It is never a thing to do. It sits anywhere, you can stack several, and on its own it does nothing.
 
-## Shortcuts (`/`)
+No name belongs to both. They never share a menu, and they do not look alike:
 
-When you type just `/`, five show, with "10 more shortcuts" under them. Typing letters filters across all sixteen: names that start with what you typed first, then names that contain it, then (from three letters) descriptions. At most six results. If Annie is working, **/stop** is first.
-
-| Pinned | what | needs words? |
+| | `/` command | `#` tag |
 |---|---|---|
-| /brief | Today at a glance | no, runs at once |
-| /remind | Set a reminder | what and when |
-| /cal | Your calendar | today, week or month |
-| /mail | Your inbox, or search it | what to find |
-| /watch | Tell me when a page changes | a web address |
+| Menu | a list with icons, "Do something" | a board of pills grouped by question, "Change how this goes" |
+| Chip | white, square corners (10) | coloured, fully round |
+| Opens | only as the first character | at the start or after a space |
 
-More (one tap, grouped Plan / Check / Annie): /automate, /ask-friend, /browse, /autopilot, /subs, /recall, /remember, /quiet, /cat, /clean, /stop.
+## The preview sentence
 
-- Picking one **with** words to fill in turns it into a chip at the start of the bar and the placeholder says what to type ("What and when…"). Picking one **without** (brief, autopilot, subs, stop) runs it at once ("runs now" is shown on the row). `/clean` is a screen action, not a message.
-- What Annie receives is still plain text: `/remind #urgent call Tobi at 5`. The chips are only how it is built. Backspace on an empty bar removes the last chip; tapping a chip's ✕ does too.
-- The server list is `src/core/commands.ts`. Wording in the mockup is the plain version and should replace the descriptions there.
+Once there is a chip, one line under the text says what will happen, e.g. "I'll set a reminder, buzz you even in quiet hours and repeat every day." It is built from the command's `will` and each tag's `will`. The same line should come back as a short receipt under the sent message, stating what was actually done; if a tag could not be honoured, the receipt says so ("Telegram isn't connected, so I notified your phone").
 
-## Tags (`#`)
+## Tags: what each must really do
 
-A tag changes **how or where Annie answers, or what she looks at**. It is not a topic. Five show first (urgent, quiet, home, telegram, email), then "N more tags", grouped: How urgent, Where, Send it by, Only look in, Friends. A chosen tag becomes a small coloured chip (red urgent, blue send-by, orange places, purple friends, grey the rest) and leaves the menu so it cannot be added twice.
+| Tag | Effect | On |
+|---|---|---|
+| #now | notify at once, ignoring quiet hours and focus | reminders, watchers, routines, friend plans |
+| #later | no notification; goes in the next morning brief | same |
+| #phone #telegram #email #discord | deliver the result or alert there (several allowed) | anything that answers or alerts |
+| #short #detail | answer length (one replaces the other) | answers |
+| #ask | show the plan, do nothing until the person says yes | anything that acts |
+| #draft | write it, send nothing | anything that sends |
+| #daily #weekdays #weekly | recurrence (one of) | remind, watch, automate |
+| #home #school (and other saved places) | use that place; add travel time and a leave-by | remind, automate, cal |
+| #private | nothing from this message is saved to memory | mail, remind, browse, recall |
 
-- **Where** comes from the person's saved places. `nutm` and `lagos` are one developer's places and must not be in a shared list.
-- **Friends** are paired friends' Annies (already supplied by the web as `dynamicHashTags`).
+One tag from each of How loud, Repeat and Place; picking another replaces it. A command only offers the tags that change it (`takes` in commands.json); control commands take none, and the `#` menu says so.
 
-## Keyboard (web) and touch (app)
+Old names keep working when typed: #urgent = #now, #quiet = #later, #push = #phone. #calendar, #gmail and #autopilot are dropped (that is what /cal, /mail and /autopilot do). Friends are reached with /ask-friend, not a tag.
 
-Web: ↑ ↓ move, Enter or Tab picks, Esc closes, a small key hint sits at the bottom. App: rows are 56 dp, tapping picks, the keyboard stays up (the menu never takes focus), and the menu sits **inside the layout above the bar** so the keyboard pushes it up; it never covers the bar.
+## Commands
 
-## Corner and touch rules (unchanged)
+Pinned: /brief /cal /mail /remind /watch (and /stop first while Annie is working). The rest sit behind "more", grouped: Today, Get done, Memory, Control Annie.
 
-Menu card 18, rows and tiles 10, chips and buttons round; every row at least 56, chips have a 44 dp touch area; text and icons pass AA in both themes; reduced-motion turns the pop-in off.
+New, all control the app: **/focus** (hold everything except #now for a while), **/pause** (pause a routine or watcher, or all), **/undo** (take back the last thing she did), **/look** (light, dark, system). /quiet now sets quiet hours. Commands with no `args` run at once; /clean is a screen action.
 
-## Who builds what (so we can work in parallel)
+## Rules for building it
 
-**Server and core (build session):**
-- `GET /api/commands`: `{ commands: [{ command, description, group, args, pinned, runsNow }], tags: [{ tag, description, group, pinned }] }`. Add `group`, `pinned`, `runsNow` and the plain `description` text to `src/core/commands.ts` (fields only; behaviour is unchanged). Tags for "Where" come from the account's saved places, "Friends" from paired peers.
-- Rust core: fetch and cache that list (`session.commands()`), with the built-in list as the offline fallback, and expose it through UniFFI.
-- Confirm `parseSlashAndHash` handles `/cmd #tag text` and that `#urgent` / `#quiet` / channel tags do what the descriptions say.
-
-**Design session (after the owner approves the mockup):**
-- Web: remove the two buttons, add the menus and chips and the mic/send button in `FloatingComposer.tsx`, reading `/api/commands` with the built-in list as fallback.
-- Android: the same in `Composer` in `Screens.kt`, against the built-in list first, then the cached one from the core.
-
-Until `/api/commands` exists both clients ship with the same built-in list (`docs/mobile/commands.json`), so neither waits for the other.
+1. **A tag is offered only when it works.** Send `live:false` for any tag not yet honoured; clients hide it.
+2. **Effects are enforced in code, not left to the model**: the server reads the parsed tags and applies delivery, timing, approval, memory and recurrence itself. `#ask`, `#draft` and `#private` must hold even if the model ignores them.
+3. Keyboard: ↑ ↓ move, Enter or Tab picks, Esc closes; Backspace on an empty bar removes the last chip. Rows are 56 high, pills at least 40 with a 44 touch area.

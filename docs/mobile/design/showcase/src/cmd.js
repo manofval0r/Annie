@@ -1,7 +1,7 @@
-// The input bar's two menus. There is no button for either: "/" opens the shortcuts, "#" opens the tags,
-// and only when you type the character. A shortcut with something to fill in becomes a chip in the bar;
-// one without runs at once. A tag becomes a small coloured chip. The mic turns into Send once there is something to send.
-// The list mirrors src/core/commands.ts (the server owns the real one); the words here are the plain ones.
+// The input bar has two languages and they never mix.
+//   "/" DOES something. It is a verb, it goes first, and there is only one. It opens a list.
+//   "#" CHANGES how this one goes. It is never a thing to do, it can sit anywhere, and you can stack a few. It opens a board of pills.
+// No name is used by both. Before you send, one plain sentence says exactly what will happen.
 
 const P = {
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z',
@@ -19,46 +19,76 @@ const P = {
   cat: 'M5 10V4l4 3h6l4-3v6a7 7 0 0 1-14 0zM9.5 11v1M14.5 11v1',
   wipe: 'M4 16l8-9 6 6-6 6H7zM12 19h8',
   stop: 'M7 7h10v10H7z',
+  focus: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  pause: 'M8 6v12M16 6v12',
+  undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6',
+  look: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18',
   radar: 'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l6-6',
 };
 
-// pin: shown first, before anyone types a letter. The other ten are one tap away ("More shortcuts") or found by typing.
+// w: what the preview sentence says she will do. a: what to type after it. pin: shown before you type a letter.
+// takes: which tag families change this command. A command with none takes no tags at all.
+const ALL = ['when', 'send', 'answer', 'private'];
 export const CMDS = [
-  { c: 'brief', d: 'Today at a glance', g: 'Check', ic: 'spark', pin: 1 },
-  { c: 'remind', d: 'Set a reminder', g: 'Plan', ic: 'bell', a: 'what and when', pin: 1 },
-  { c: 'cal', d: 'Your calendar', g: 'Check', ic: 'cal', a: 'today, week or month', pin: 1 },
-  { c: 'mail', d: 'Your inbox, or search it', g: 'Check', ic: 'mail', a: 'what to find', pin: 1 },
-  { c: 'watch', d: 'Tell me when a page changes', g: 'Plan', ic: 'eye', a: 'a web address', pin: 1 },
-  { c: 'automate', d: 'Do something on repeat', g: 'Plan', ic: 'repeat', a: 'what, and how often' },
-  { c: 'ask-friend', d: 'Plan with a friend’s Annie', g: 'Plan', ic: 'friend', a: 'friend and plan' },
-  { c: 'browse', d: 'Read a web page', g: 'Plan', ic: 'globe', a: 'a web address' },
-  { c: 'autopilot', d: 'What I’m watching for you', g: 'Check', ic: 'radar' },
-  { c: 'subs', d: 'Subscriptions and costs', g: 'Check', ic: 'card' },
-  { c: 'recall', d: 'Find a saved note', g: 'Check', ic: 'find', a: 'what to find' },
-  { c: 'remember', d: 'Keep a note', g: 'Annie', ic: 'mark', a: 'the note' },
-  { c: 'quiet', d: 'Quiet hours on or off', g: 'Annie', ic: 'moon', a: 'on or off' },
-  { c: 'cat', d: 'Play with the cat', g: 'Annie', ic: 'cat', a: 'nap or zoomies' },
-  { c: 'clean', d: 'Clear the screen', g: 'Annie', ic: 'wipe', ui: 1 },
-  { c: 'stop', d: 'Stop what I’m doing', g: 'Annie', ic: 'stop', now: 1 },
+  { c: 'brief', d: 'Today at a glance', g: 'Today', ic: 'spark', pin: 1, w: 'Brief you on today', takes: ['send', 'answer'] },
+  { c: 'cal', d: 'Your calendar', g: 'Today', ic: 'cal', a: 'today, week or month', pin: 1, w: 'Check your calendar', takes: ['send', 'answer', 'place'] },
+  { c: 'mail', d: 'Your inbox, or search it', g: 'Today', ic: 'mail', a: 'what to find', pin: 1, w: 'Check your mail', takes: ['send', 'answer', 'private'] },
+  { c: 'remind', d: 'Set a reminder', g: 'Get done', ic: 'bell', a: 'what and when', pin: 1, w: 'Set a reminder', takes: ['when', 'send', 'repeat', 'place', 'private'] },
+  { c: 'watch', d: 'Tell me when a page changes', g: 'Get done', ic: 'eye', a: 'a web address', pin: 1, w: 'Watch that page', takes: ['when', 'send', 'repeat'] },
+  { c: 'automate', d: 'Do something on repeat', g: 'Get done', ic: 'repeat', a: 'what, and how often', w: 'Set that up to repeat', takes: ['when', 'send', 'repeat', 'place', 'answer'] },
+  { c: 'ask-friend', d: 'Plan with a friend’s Annie', g: 'Get done', ic: 'friend', a: 'friend and plan', w: 'Ask your friend’s Annie', takes: ['when', 'send', 'answer'] },
+  { c: 'browse', d: 'Read a web page', g: 'Get done', ic: 'globe', a: 'a web address', w: 'Read that page', takes: ['send', 'answer', 'private'] },
+  { c: 'remember', d: 'Keep a note', g: 'Memory', ic: 'mark', a: 'the note', w: 'Keep that note', takes: [] },
+  { c: 'recall', d: 'Find a saved note', g: 'Memory', ic: 'find', a: 'what to find', w: 'Look through your notes', takes: ['send', 'answer', 'private'] },
+  { c: 'subs', d: 'Subscriptions and costs', g: 'Memory', ic: 'card', w: 'Add up your subscriptions', takes: ['send', 'answer'] },
+  { c: 'focus', d: 'Hold everything for a while', g: 'Control Annie', ic: 'focus', a: 'how long, or until when', w: 'Hold everything except #now', takes: [] },
+  { c: 'quiet', d: 'Set your quiet hours', g: 'Control Annie', ic: 'moon', a: 'from and to, or off', w: 'Change your quiet hours', takes: [] },
+  { c: 'autopilot', d: 'What I’m running for you', g: 'Control Annie', ic: 'radar', w: 'Show what I’m running', takes: [] },
+  { c: 'pause', d: 'Pause something I’m running', g: 'Control Annie', ic: 'pause', a: 'which one, or all', w: 'Pause it until you resume', takes: [] },
+  { c: 'undo', d: 'Take back my last action', g: 'Control Annie', ic: 'undo', w: 'Take back the last thing I did', takes: [] },
+  { c: 'look', d: 'Light, dark or system', g: 'Control Annie', ic: 'look', a: 'light, dark or system', w: 'Change how the app looks', takes: [] },
+  { c: 'cat', d: 'Play with the cat', g: 'Control Annie', ic: 'cat', a: 'nap or zoomies', w: 'Play with the cat', takes: [] },
+  { c: 'clean', d: 'Clear the screen', g: 'Control Annie', ic: 'wipe', ui: 1, w: 'Clear the screen', takes: [] },
+  { c: 'stop', d: 'Stop what I’m doing', g: 'Control Annie', ic: 'stop', now: 1, w: 'Stop', takes: [] },
 ];
+const CMD_GROUPS = ['Today', 'Get done', 'Memory', 'Control Annie'];
 
-// A tag changes how or where she answers, or what she looks at. Everything else is still just your sentence.
-export const TAGS = [
-  { t: 'urgent', d: 'Tell me now, even in quiet hours', g: 'How urgent', k: 'err', pin: 1 },
-  { t: 'quiet', d: 'Save it for the morning brief', g: 'How urgent', k: 'mute', pin: 1 },
-  { t: 'home', d: 'Your saved place: Home', g: 'Where', k: 'home', pin: 1 },
-  { t: 'school', d: 'Your saved place: School', g: 'Where', k: 'home' },
-  { t: 'telegram', d: 'Answer me on Telegram', g: 'Send it by', k: 'work', pin: 1 },
-  { t: 'email', d: 'Write it as an email', g: 'Send it by', k: 'work', pin: 1 },
-  { t: 'push', d: 'Answer as a notification', g: 'Send it by', k: 'work' },
-  { t: 'discord', d: 'Answer on Discord', g: 'Send it by', k: 'work' },
-  { t: 'lagos', d: 'Your saved place: Lagos', g: 'Where', k: 'home' },
-  { t: 'calendar', d: 'Only look in my calendar', g: 'Only look in', k: 'mute' },
-  { t: 'gmail', d: 'Only look in my mail', g: 'Only look in', k: 'mute' },
-  { t: 'autopilot', d: 'Only look at what I’m watching', g: 'Only look in', k: 'mute' },
-  { t: 'tobi', d: 'Tobi’s Annie', g: 'Friends', k: 'fam' },
-  { t: 'ada', d: 'Ada’s Annie', g: 'Friends', k: 'fam' },
+// f: family. Picking a second tag of a family marked one:1 replaces the first. w: the words it adds to the preview.
+export const FAMILIES = [
+  { f: 'when', name: 'How loud', k: 'err', one: 1 },
+  { f: 'send', name: 'Send it to', k: 'work' },
+  { f: 'answer', name: 'How I answer', k: 'fam' },
+  { f: 'repeat', name: 'Repeat', k: 'home', one: 1 },
+  { f: 'place', name: 'Place', k: 'home', one: 1 },
+  { f: 'private', name: 'Privacy', k: 'mute' },
 ];
+export const TAGS = [
+  { t: 'now', f: 'when', d: 'Buzz me, even in quiet hours', w: 'buzz you even in quiet hours' },
+  { t: 'later', f: 'when', d: 'No buzz. Put it in the morning brief', w: 'hold it for your morning brief' },
+  { t: 'phone', f: 'send', d: 'Notification on this phone', w: 'notify your phone' },
+  { t: 'telegram', f: 'send', d: 'Send it on Telegram', w: 'send it on Telegram' },
+  { t: 'email', f: 'send', d: 'Send it to my email', w: 'email it to you' },
+  { t: 'discord', f: 'send', d: 'Post it on Discord', w: 'post it on Discord' },
+  { t: 'short', f: 'answer', x: 'len', d: 'A line or two', w: 'keep it short' },
+  { t: 'detail', f: 'answer', x: 'len', d: 'Everything you found', w: 'give you the full detail' },
+  { t: 'ask', f: 'answer', d: 'Show the plan and wait for my yes', w: 'wait for your yes before doing anything' },
+  { t: 'draft', f: 'answer', d: 'Write it, send nothing', w: 'only draft it, nothing gets sent' },
+  { t: 'daily', f: 'repeat', d: 'Every day', w: 'repeat every day' },
+  { t: 'weekdays', f: 'repeat', d: 'Monday to Friday', w: 'repeat on weekdays' },
+  { t: 'weekly', f: 'repeat', d: 'Every week', w: 'repeat every week' },
+  { t: 'home', f: 'place', d: 'At, or from, home', w: 'use Home, with travel time' },
+  { t: 'school', f: 'place', d: 'At, or from, school', w: 'use School, with travel time' },
+  { t: 'private', f: 'private', d: 'Don’t keep this in memory', w: 'not remember this' },
+].map((t) => ({ ...t, k: t.t === 'later' ? 'mute' : FAMILIES.find((f) => f.f === t.f).k }));
+
+/** The one sentence above the send button: what will happen if you send this. */
+export function willDo(cmd, tags) {
+  if (!cmd && !tags.length) return '';
+  const extra = tags.map((t) => t.w);
+  const head = cmd ? cmd.w : 'Answer you';
+  const all = [head[0].toLowerCase() + head.slice(1), ...extra];
+  return 'I’ll ' + (all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all.at(-1) : all[0]) + '.';
+}
 
 /** Names that start with what you typed, then names that contain it, then (from three letters) descriptions. */
 const rank = (all, q, name, desc) => {
@@ -79,6 +109,7 @@ export function mount(root, { working = () => false, web = false, clean } = {}) 
   const pnl = document.createElement('div'); pnl.className = 'cmd pnl'; pnl.id = 'cmd-list'; pnl.setAttribute('role', 'listbox'); pnl.hidden = true; dock.appendChild(pnl);
   inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-controls', 'cmd-list'); inp.setAttribute('aria-autocomplete', 'list');
   const base = inp.placeholder;
+  const will = document.createElement('p'); will.className = 'will'; will.setAttribute('aria-live', 'polite'); form.appendChild(will);
   let mode = null, q = '', more = false, sel = 0, rows = [], tokenAt = 0, cmd = null; const tags = [];
 
   const sync = () => { form.classList.toggle('has', !!inp.value.trim() || !!cmd || tags.length > 0); };
@@ -86,40 +117,46 @@ export function mount(root, { working = () => false, web = false, clean } = {}) 
 
   const chips = () => {
     chipsEl.innerHTML = (cmd ? `<button type="button" class="chip" data-k="cmd" aria-label="Remove /${cmd.c}">/${cmd.c}<i>✕</i></button>` : '') + tags.map((t) => `<button type="button" class="chip" data-k="${t.k}" data-tag="${t.t}" aria-label="Remove #${t.t}">#${t.t}<i>✕</i></button>`).join('');
-    chipsEl.hidden = !cmd && !tags.length; hint(); sync();
+    chipsEl.hidden = !cmd && !tags.length; will.textContent = willDo(cmd, tags); will.hidden = !will.textContent; hint(); sync();
   };
   chipsEl.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; if (b.dataset.tag) tags.splice(tags.findIndex((t) => t.t === b.dataset.tag), 1); else cmd = null; chips(); inp.focus(); detect(); });
 
+  const usable = () => TAGS.filter((t) => (!cmd || cmd.takes.includes(t.f)) && !tags.some((x) => x.t === t.t));
   const list = () => {
     if (mode === '/') {
       const all = CMDS.filter((c) => !(c.c === 'stop' && !working()));
-      const hit = q ? rank(all, q, (c) => c.c, (c) => c.d) : null;
-      if (hit) return { flat: hit };
+      if (q) return { flat: rank(all, q, (c) => c.c, (c) => c.d) };
       const pins = all.filter((c) => c.pin); if (working()) pins.unshift(CMDS.find((c) => c.c === 'stop'));
-      return more ? { groups: ['Plan', 'Check', 'Annie'].map((g) => [g, all.filter((c) => c.g === g)]) } : { flat: pins, more: all.length - pins.length };
+      return more ? { groups: CMD_GROUPS.map((g) => [g, all.filter((c) => c.g === g)]) } : { flat: pins, more: all.length - pins.length };
     }
-    const all = TAGS.filter((t) => !tags.some((x) => x.t === t.t));
-    const hit = q ? rank(all, q, (t) => t.t, (t) => t.d) : null;
-    if (hit) return { flat: hit };
-    return more ? { groups: ['How urgent', 'Where', 'Send it by', 'Only look in', 'Friends'].map((g) => [g, all.filter((t) => t.g === g)]).filter(([, l]) => l.length) } : { flat: all.filter((t) => t.pin), more: all.filter((t) => !t.pin).length };
+    const all = usable();
+    if (q) return { flat: rank(all, q, (t) => t.t, (t) => t.d) };
+    return { groups: FAMILIES.map((f) => [f.name, all.filter((t) => t.f === f.f)]).filter(([, l]) => l.length) };
   };
 
   const row = (x, i) => mode === '/'
     ? `<button type="button" role="option" id="cr${i}" class="cr" data-i="${i}" aria-selected="${i === sel}" data-g="${x.g}"><span class="tile">${ico(x.ic)}</span><span class="tx"><b>/${x.c}</b><small>${esc(x.d)}</small></span>${x.a || x.now ? '' : '<i class="arg go">runs now</i>'}</button>`
-    : `<button type="button" role="option" id="cr${i}" class="cr" data-i="${i}" aria-selected="${i === sel}" data-k="${x.k}"><span class="tile hash">#</span><span class="tx"><b>${x.t}</b><small>${esc(x.d)}</small></span></button>`;
+    : `<button type="button" role="option" id="cr${i}" class="tg" data-i="${i}" aria-selected="${i === sel}" data-k="${x.k}" title="${esc(x.d)}">#${x.t}</button>`;
+  const said = () => { const e = pnl.querySelector('.said'); if (e && rows[sel]) e.textContent = rows[sel].d; };
 
   const draw = () => {
     const L = list(); rows = L.flat || L.groups.flatMap(([, l]) => l);
-    if (!rows.length) { pnl.innerHTML = `<p class="none">${mode === '/' ? 'No shortcut called' : 'No tag called'} “${esc(q)}”. Keep typing to ask Annie directly.</p>`; sel = -1; return; }
+    pnl.dataset.mode = mode === '/' ? 'do' : 'change';
+    const title = mode === '/' ? '<b>/</b> Do something' : '<b>#</b> Change how this goes';
+    if (!rows.length) {
+      const none = mode === '#' && cmd && !cmd.takes.length ? `/${cmd.c} takes no tags. It just does it.` : `No ${mode === '/' ? 'command' : 'tag'} called “${esc(q)}”. Keep typing to ask Annie directly.`;
+      pnl.innerHTML = `<p class="cap">${title}</p><p class="none">${none}</p>`; sel = -1; return;
+    }
     sel = Math.min(Math.max(sel, 0), rows.length - 1);
-    let i = 0, h = `<p class="cap">${mode === '/' ? (q ? 'Shortcuts' : more ? 'All shortcuts' : 'Shortcuts') : (q ? 'Tags' : more ? 'All tags' : 'Tags: how and where I answer')}</p><div class="rows">`;
-    if (L.flat) h += L.flat.map((x) => row(x, i++)).join(''); else h += L.groups.map(([g, l]) => `<p class="grp">${g}</p>` + l.map((x) => row(x, i++)).join('')).join('');
-    h += '</div>';
-    if (L.more) h += `<button type="button" class="more" data-more>${L.more} more ${mode === '/' ? 'shortcuts' : 'tags'}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
+    let i = 0, h = `<p class="cap">${title}</p>`;
+    const wrap = (l) => `<div class="${mode === '/' ? 'rows' : 'board'}">${l.map((x) => row(x, i++)).join('')}</div>`;
+    h += L.flat ? wrap(L.flat) : L.groups.map(([g, l]) => `<p class="grp">${g}</p>` + wrap(l)).join('');
+    if (L.more) h += `<button type="button" class="more" data-more>${L.more} more commands<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
+    if (mode === '#') h += `<p class="said">${esc(rows[sel].d)}</p>`;
     if (web) h += `<p class="keys"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> pick <kbd>Esc</kbd> close</p>`;
     pnl.innerHTML = h;
   };
-  const show = () => { draw(); pnl.hidden = false; requestAnimationFrame(() => pnl.classList.add('on')); inp.setAttribute('aria-expanded', 'true'); if (sel >= 0) inp.setAttribute('aria-activedescendant', 'cr' + sel); pnl.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); };
+  const show = () => { draw(); pnl.style.bottom = form.offsetHeight + 10 + 'px'; pnl.hidden = false; requestAnimationFrame(() => pnl.classList.add('on')); inp.setAttribute('aria-expanded', 'true'); if (sel >= 0) inp.setAttribute('aria-activedescendant', 'cr' + sel); pnl.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); };
   const close = () => { mode = null; more = false; pnl.classList.remove('on'); inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); setTimeout(() => { if (!mode) pnl.hidden = true; }, 220); };
 
   function detect() {
@@ -133,10 +170,12 @@ export function mount(root, { working = () => false, web = false, clean } = {}) 
   function pick(i) {
     const x = rows[i]; if (!x) return;
     if (mode === '/') {
-      if (x.a) { cmd = x; inp.value = ''; close(); chips(); inp.focus(); }
+      if (x.a) { cmd = x; for (let k = tags.length - 1; k >= 0; k--) if (!x.takes.includes(tags[k].f)) tags.splice(k, 1); inp.value = ''; close(); chips(); inp.focus(); }
       else if (x.ui && clean) { inp.value = ''; close(); sync(); clean(); }
       else { inp.value = '/' + x.c; close(); form.requestSubmit(); }
     } else {
+      const one = FAMILIES.find((f) => f.f === x.f).one;
+      for (let k = tags.length - 1; k >= 0; k--) if ((one && tags[k].f === x.f) || (x.x && tags[k].x === x.x)) tags.splice(k, 1);
       tags.push(x); inp.value = inp.value.slice(0, tokenAt).replace(/\s+$/, ''); if (inp.value) inp.value += ' '; close(); chips(); inp.focus();
     }
   }
@@ -153,9 +192,9 @@ export function mount(root, { working = () => false, web = false, clean } = {}) 
   pnl.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard up while choosing
   pnl.addEventListener('click', (e) => {
     if (e.target.closest('[data-more]')) { more = true; sel = 0; draw(); return; }
-    const b = e.target.closest('.cr'); if (b) pick(+b.dataset.i);
+    const b = e.target.closest('.cr,.tg'); if (b) pick(+b.dataset.i);
   });
-  pnl.addEventListener('pointermove', (e) => { const b = e.target.closest('.cr'); if (b && +b.dataset.i !== sel) { sel = +b.dataset.i; pnl.querySelectorAll('.cr').forEach((n, k) => n.setAttribute('aria-selected', k === sel)); } });
+  pnl.addEventListener('pointermove', (e) => { const b = e.target.closest('.cr,.tg'); if (b && +b.dataset.i !== sel) { sel = +b.dataset.i; pnl.querySelectorAll('.cr,.tg').forEach((n, k) => n.setAttribute('aria-selected', k === sel)); said(); } });
   inp.addEventListener('blur', () => setTimeout(() => { if (mode && document.activeElement !== inp) close(); }, 120));
 
   // On send, the chips go in front of the words, so what Annie receives is plain text: "/remind #urgent call Tobi at 5".
@@ -169,5 +208,5 @@ export function mount(root, { working = () => false, web = false, clean } = {}) 
     setTimeout(() => { b.classList.remove('live'); b.setAttribute('aria-label', 'Talk to Annie'); inp.value = 'What is the weather like this evening?'; detect(); inp.focus(); }, 1800);
   });
   chips();
-  return { open: (m, s = '') => { inp.value = m === '/' ? '/' + s : ' #' + s; inp.focus(); detect(); }, close, more: () => { more = true; sel = 0; draw(); }, state: () => ({ mode, q, cmd: cmd?.c, tags: tags.map((t) => t.t), rows: rows.length }) };
+  return { open: (m, s = '') => { inp.value = m === '/' ? '/' + s : ' #' + s; inp.focus(); detect(); }, close, more: () => { more = true; sel = 0; draw(); }, state: () => ({ mode, q, cmd: cmd?.c, tags: tags.map((t) => t.t), rows: rows.length, will: will.textContent }) };
 }
