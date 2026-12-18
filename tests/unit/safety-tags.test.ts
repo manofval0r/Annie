@@ -138,3 +138,32 @@ describe("what counts as acting", () => {
     expect(withoutAsk("#ask email Ada #Ask #askance")).toBe("email Ada  #askance");
   });
 });
+
+describe("#ask, found in review", () => {
+  it("can still be approved when the message is also a #draft", async () => {
+    const { say, count } = setup();
+    const first = await say("remind me to pay rent tomorrow at 9am #ask #draft");
+    expect(first.followUps[0]).toMatch(/^YES apr-/);
+    await say(first.followUps[0]);
+    expect(count("reminders")).toBe(1);
+  });
+
+  it("forgets the held words after a no", async () => {
+    const { say, count } = setup();
+    const first = await say("remind me to pay rent tomorrow at 9am #ask #private");
+    expect(count("pending_asks")).toBe(1);
+    await say(first.followUps[1]);
+    expect(count("pending_asks")).toBe(0);
+  });
+
+  it("says what is waiting on the Autopilot page", async () => {
+    const { say, db } = setup();
+    await say("remind me to pay rent tomorrow at 9am #ask");
+    const res = await worker.fetch(
+      new Request("https://annie.test/api/autopilot", { headers: { cookie: `annie_session=${signSessionToken("usr-a")}` } }),
+      { DB: db } as never
+    );
+    const data = (await res.json()) as { pendingApprovals: Array<{ summary: string }> };
+    expect(data.pendingApprovals[0].summary).toContain("pay rent");
+  });
+});

@@ -124,3 +124,18 @@ describe("/pause", () => {
     expect(all("SELECT status FROM automations")[0].status).toBe("active");
   });
 });
+
+describe("/focus off", () => {
+  it("releases what focus was holding", async () => {
+    const { db, say, beat, all } = setup();
+    await say("remind me to stretch tomorrow at 9am");
+    db.sql.exec("UPDATE reminders SET notify_at = '2026-03-10T12:01:00Z'");
+    await say("/focus 2h");
+    vi.setSystemTime(new Date("2026-03-10T12:02:00Z"));
+    await beat();
+    expect(all("SELECT id FROM quiet_digest_queue")).toHaveLength(1);
+    await say("/focus off");
+    await beat();
+    expect(all("SELECT id FROM quiet_digest_queue")).toHaveLength(0);
+  });
+});

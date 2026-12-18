@@ -41,6 +41,12 @@ export async function saveAsk(db: TagDb, approvalId: string, userId: string, tex
   await db.prepare("INSERT INTO pending_asks (approval_id, user_id, text, created_at) VALUES (?, ?, ?, ?)").bind(approvalId, userId, text, now.toISOString()).run();
 }
 
+export async function peekAsk(db: TagDb, approvalId: string, userId: string): Promise<string | null> {
+  await ensureAsks(db);
+  const row = await db.prepare("SELECT text FROM pending_asks WHERE approval_id = ? AND user_id = ?").bind(approvalId, userId).first<{ text: string }>();
+  return row?.text ?? null;
+}
+
 /** Takes the held message out, so it can only be run once. */
 export async function takeAsk(db: TagDb, approvalId: string, userId: string): Promise<string | null> {
   await ensureAsks(db);
