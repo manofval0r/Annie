@@ -220,6 +220,9 @@ fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
     assert!(list.tags.iter().all(|t| t.tag != "lagos" && t.tag != "nutm"));
     assert!(list.tags.iter().any(|t| t.tag == "telegram" && t.live));
     assert!(list.tags.iter().any(|t| t.tag == "urgent" && !t.live));
+    // The file is UTF-8: a wrong encoding would show as stray letters in the apostrophes.
+    let ask = list.shortcuts.iter().find(|s| s.command == "ask-friend").unwrap();
+    assert_eq!(ask.description, "Plan with a friend\u{2019}s Annie");
 }
 
 #[test]

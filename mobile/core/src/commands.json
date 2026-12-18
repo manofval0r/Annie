@@ -56,7 +56,7 @@
   },
   {
    "command": "ask-friend",
-   "description": "Plan with a friendâ€™s Annie",
+   "description": "Plan with a friend’s Annie",
    "group": "Plan",
    "args": "friend and plan",
    "pinned": false,
@@ -74,7 +74,7 @@
   },
   {
    "command": "autopilot",
-   "description": "What Iâ€™m watching for you",
+   "description": "What I’m watching for you",
    "group": "Check",
    "args": null,
    "pinned": false,
@@ -137,7 +137,7 @@
   },
   {
    "command": "stop",
-   "description": "Stop what Iâ€™m doing",
+   "description": "Stop what I’m doing",
    "group": "Annie",
    "args": null,
    "pinned": false,
@@ -204,7 +204,7 @@
   },
   {
    "tag": "autopilot",
-   "description": "Only look at what Iâ€™m watching",
+   "description": "Only look at what I’m watching",
    "group": "Only look in",
    "pinned": false,
    "live": false
