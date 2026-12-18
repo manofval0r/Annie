@@ -1,6 +1,7 @@
 package dev.annie.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,10 @@ import kotlin.math.roundToInt
 /** Annie in one place, sitting (or asleep when offline): the roaming sheet, scaled by a whole number so she stays crisp. */
 @Composable
 fun StillAnnie(height: Dp, asleep: Boolean = false) {
+    if (!Prefs.showCat) {
+        Spacer(Modifier.size(height))
+        return
+    }
     val sheet = ImageBitmap.imageResource(R.drawable.annie_roam)
     val k = with(LocalDensity.current) { max(1, (height.toPx() / 70f).toInt()) }
     var frame by remember { mutableIntStateOf(0) }
