@@ -36,3 +36,4 @@
 .cmd .said{position:sticky;bottom:-6px;margin:6px 0 -6px;padding:10px 10px 12px;background:var(--card);border-top:1.5px solid var(--line);font:700 14px Nunito,sans-serif;color:var(--ink)}
 .composer .will{order:3;width:100%;margin:0;padding:0 4px 8px 0;font:700 13px/1.35 Nunito,sans-serif;color:var(--mute)}.composer .will[hidden]{display:none}
 .cmd[data-mode=change]{max-height:min(540px,66vh)}.cmd[data-mode=change] .grp{padding-top:6px;padding-bottom:2px}.cmd[data-mode=change] .tg{min-height:40px;padding:0 13px;font-size:14.5px}.board{gap:6px}
+[data-mode=web] .cmd[data-mode=change]{max-height:min(620px,74vh)}
