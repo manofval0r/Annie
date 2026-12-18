@@ -122,6 +122,14 @@ fun AnnieApp(annie: Annie) {
     var settings by rememberSaveable { mutableStateOf(false) }
     val drawer = remember { DrawerState() }
     val snackbar = remember { SnackbarHostState() }
+    val ready = annie.update
+    if (annie.askRestart && ready != null) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { annie.askRestart = false },
+        title = { Text("Version ${ready.versionName} is ready") },
+        text = { Text(if (ready.notes.isNotEmpty()) "${ready.notes}\n\nAnnie needs to restart to finish. Your chat is saved." else "Annie needs to restart to finish. Your chat is saved.") },
+        confirmButton = { Button({ annie.askRestart = false; annie.installUpdate() }) { Text("Restart now") } },
+        dismissButton = { TextButton({ annie.askRestart = false }) { Text("Later") } },
+    )
     LaunchedEffect(annie.notice) {
         annie.notice?.let {
             snackbar.showSnackbar(it)
@@ -146,8 +154,9 @@ fun AnnieApp(annie: Annie) {
                 Spacer(Modifier.weight(1f))
             }
             Column(Modifier.weight(1f)) {
-                annie.update?.let { UpdateBar(it, annie.updating, annie::installUpdate) }
-                Box(Modifier.weight(1f).then(if (annie.update == null) Modifier.statusBarsPadding() else Modifier)) {
+                val bar = annie.downloading != null || annie.update != null
+                annie.downloading?.let { UpdateProgress(it) } ?: annie.update?.let { UpdateBar(it, annie.updating, annie::installUpdate) }
+                Box(Modifier.weight(1f).then(if (!bar) Modifier.statusBarsPadding() else Modifier)) {
                     when (tab) {
                         Tab.Chat -> ChatScreen(annie, drawer, if (wide || typing) Modifier.imePadding() else Modifier)
                         else -> ListScreen(annie, tab.parts, toChat)
@@ -161,6 +170,25 @@ fun AnnieApp(annie: Annie) {
         if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
       }
+    }
+}
+
+/** While a new version arrives: Annie keeps busy and the bar fills as bytes come in. */
+@Composable
+private fun UpdateProgress(progress: Float) {
+    val shown by androidx.compose.animation.core.animateFloatAsState(progress.coerceAtLeast(0f), androidx.compose.animation.core.tween(400), label = "update")
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cat(34.dp, busy = true)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Getting the new version", style = MaterialTheme.typography.titleMedium)
+                    Text(if (progress >= 0f) "${(shown * 100).toInt()}%" else "Downloading…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (progress >= 0f) androidx.compose.material3.LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(top = 8.dp))
+            else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
     }
 }
 

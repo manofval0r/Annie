@@ -28,6 +28,7 @@ import uniffi.annie_core.Screen
 import uniffi.annie_core.ScreenData
 import uniffi.annie_core.Session
 import uniffi.annie_core.Update
+import uniffi.annie_core.DownloadProgress
 import uniffi.annie_core.downloadUpdate
 import uniffi.annie_core.Upload
 import uniffi.annie_core.findUpdate
@@ -70,6 +71,12 @@ class Annie private constructor(private val context: Context) {
         private set
     var updating by mutableStateOf(false)
         private set
+    /** How much of an update has arrived, 0 to 1. -1 when the size is not known. Null when nothing is downloading. */
+    var downloading by mutableStateOf<Float?>(null)
+        private set
+    /** Asks once per version whether to restart now. */
+    var askRestart by mutableStateOf(false)
+    private var asked = -1L
 
     init {
         val network = context.getSystemService(ConnectivityManager::class.java)
@@ -334,16 +341,31 @@ class Annie private constructor(private val context: Context) {
 
     // ---- updates ----
 
-    /** Looks once per launch and downloads quietly. Problems wait for the next launch. */
+    /** Looks once per launch and downloads, showing how far it has got. Problems wait for the next launch. */
     private fun findUpdate() {
         scope.launch {
             try {
-                update = work {
-                    findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also { downloadUpdate(it, Updates.file(context).path) }
-                }
+                found(work { fetchUpdate() })
             } catch (_: AnnieException) {
+                downloading = null
             }
         }
+    }
+
+    private fun fetchUpdate(): Update? = findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also {
+        onMain { downloading = 0f }
+        try {
+            downloadUpdate(it, Updates.file(context).path, object : DownloadProgress {
+                override fun bytes(done: ULong, total: ULong) = onMain { downloading = if (total > 0uL) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f }
+            })
+        } finally {
+            onMain { downloading = null }
+        }
+    }
+
+    private fun found(u: Update?) {
+        update = u
+        if (u != null && asked != u.versionCode) { asked = u.versionCode; askRestart = true }
     }
 
     var checking by mutableStateOf(false)
@@ -354,7 +376,7 @@ class Annie private constructor(private val context: Context) {
         checking = true
         scope.launch {
             try {
-                update = work { findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also { downloadUpdate(it, Updates.file(context).path) } }
+                found(work { fetchUpdate() })
                 if (update == null) notice = "You have the latest version."
             } catch (_: AnnieException) {
                 notice = "Couldn't check. Try again in a moment."
