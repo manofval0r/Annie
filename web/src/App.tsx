@@ -42,6 +42,7 @@ import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
 import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { MenuPanel, TopPills, type MenuItem } from "./components/TopPills";
 import { SettingsView } from "./views/SettingsView";
+import { ChatDrawer } from "./components/ChatDrawer";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
@@ -384,6 +385,9 @@ export default function App() {
   const [historyRevealed, setHistoryRevealed] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerH, setDrawerH] = useState(0);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -1536,6 +1540,7 @@ export default function App() {
         group: t.group,
         channel: t.channel,
         isMajor: !t.filler && (Boolean(t.reply?.uiCard) || Boolean(t.reply?.reminderId) || t.group !== "General"),
+        minor: t.filler,
       }));
   }, [visibleTurns]);
 
@@ -1568,14 +1573,41 @@ export default function App() {
     return () => container.removeEventListener("scroll", updateActiveFromScroll);
   }, [tab, chatTurns]);
 
-  const handleJumpToTurn = (id: string) => {
+  const handleJumpToTurn = (id: string, instant = false) => {
     setActiveTurnId(id);
     const el = msgRefs.current[id];
     if (el) {
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+      // Scroll the message list only. scrollIntoView would also move the drawer's wrapper.
+      const box = mainRef.current;
+      if (box) {
+        const r = el.getBoundingClientRect();
+        const c = box.getBoundingClientRect();
+        box.scrollTo({ top: box.scrollTop + (r.top - c.top) - c.height / 2 + r.height / 2, behavior: reduced || instant ? "auto" : "smooth" });
+      } else el.scrollIntoView({ behavior: reduced || instant ? "auto" : "smooth", block: "center" });
     }
   };
+
+  // The drawer pushes the page down by exactly its own height. Leaving the chat closes it.
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setDrawerH(el.offsetHeight));
+    ro.observe(el);
+    setDrawerH(el.offsetHeight);
+    return () => ro.disconnect();
+  }, [tab]);
+  useEffect(() => {
+    if (tab !== "chat") setDrawerOpen(false);
+  }, [tab]);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   const filteredIntegrations = useMemo(() => {
     return INTEGRATION_CATALOG.filter((item) => {
@@ -1741,7 +1773,32 @@ export default function App() {
 
       {/* Main Content Area */}
       <LayoutGroup>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative min-w-0 flex-1 overflow-hidden bg-[var(--a-bar)]">
+      {tab === "chat" && (
+        <ChatDrawer
+          ref={drawerRef}
+          open={drawerOpen}
+          turns={chatTurns}
+          activeId={activeTurnId}
+          onJump={(id, instant) => handleJumpToTurn(id, instant)}
+          group={chatGroupFilter}
+          onGroup={setChatGroupFilter}
+          foldFillers={foldFillers}
+          onFold={() => setFoldFillers((f) => !f)}
+          onClean={() => {
+            setHistoryRevealed(false);
+            setDrawerOpen(false);
+          }}
+          onExport={handleExportChatJson}
+          onSearch={() => setCmdkOpen(true)}
+          onStop={() => void handleKill()}
+          busy={busy}
+        />
+      )}
+      <div
+        className="relative z-10 flex h-full min-w-0 flex-col bg-[var(--a-bg)] transition-[transform,border-radius] duration-500 ease-[cubic-bezier(0.25,1.08,0.35,1)] motion-reduce:transition-none"
+        style={{ transform: drawerOpen && tab === "chat" ? `translateY(${drawerH}px)` : "none", borderRadius: drawerOpen && tab === "chat" ? "28px 28px 0 0" : 0, boxShadow: drawerOpen && tab === "chat" ? "0 -10px 40px rgba(0,0,0,.4)" : "none" }}
+      >
 
         <main
           ref={mainRef}
@@ -1892,58 +1949,6 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-5">
-                    {/* Forever-Chat Group Filter Bar + Filler Fold + JSON Export */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 pb-3">
-                      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Chat topic groups">
-                        {(["All", ...Object.keys(groupCounts).filter((g) => g !== "All" && g !== "General").sort((a, b) => groupCounts[b] - groupCounts[a]).slice(0, 8)] as ChatGroupKey[]).map((g) => {
-                          const count = groupCounts[g] ?? 0;
-                          if (g !== "All" && count === 0) return null;
-                          const active = chatGroupFilter === g;
-                          return (
-                            <button
-                              key={g}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setChatGroupFilter(g)}
-                              className={`min-h-[32px] rounded-lg px-3 text-[12px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                                active
-                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
-                              }`}
-                            >
-                              {g}
-                              {count > 0 && <span className="ml-1.5 opacity-70">{count}</span>}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className={`flex items-center gap-2 ${busy || activeTools.length > 0 ? "md:pr-44" : ""}`}>
-                        <button
-                          type="button"
-                          onClick={() => setHistoryRevealed(false)}
-                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
-                        >
-                          Clean canvas
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFoldFillers((f) => !f)}
-                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
-                        >
-                          {foldFillers ? "Quick chats folded" : "Showing all"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleExportChatJson}
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] md:hidden"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Export JSON
-                        </button>
-                      </div>
-                    </div>
-
                     {visibleTurns.map((turn, idx) => {
                       const prevGroup = idx > 0 ? visibleTurns[idx - 1].group : null;
                       const showGroupHeader = turn.group !== "General" && turn.group !== prevGroup;
@@ -3015,9 +3020,17 @@ export default function App() {
           })}
         </nav>
       </div>
+      {drawerOpen && tab === "chat" && (
+        <button type="button" aria-label="Close the chat drawer" onClick={() => setDrawerOpen(false)} className="absolute inset-x-0 bottom-0 z-20 cursor-pointer" style={{ top: drawerH }} />
+      )}
+      </div>
       </LayoutGroup>
-      <TopPills menuOpen={menuOpen} onMenu={() => setMenuOpen((o) => !o)} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
-      <MenuPanel open={menuOpen} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
+      <TopPills menuOpen={tab === "chat" ? drawerOpen : menuOpen} onMenu={() => {
+          if (tab !== "chat") return setMenuOpen((o) => !o);
+          if (!drawerOpen) setHistoryRevealed(true);
+          setDrawerOpen(!drawerOpen);
+        }} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
+      <MenuPanel open={menuOpen && tab !== "chat"} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
       <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );
