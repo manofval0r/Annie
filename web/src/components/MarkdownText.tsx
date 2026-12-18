@@ -110,12 +110,12 @@ function MathBlock({ expr }: { expr: string }) {
     window.setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div className="annie-math-block group relative my-3 overflow-hidden rounded-2xl border border-[#A8B0B8]/16 bg-[#13151A] px-4 py-3.5">
+    <div className="annie-math-block group relative my-3 overflow-hidden rounded-2xl border border-[var(--a-mute)]/16 bg-[var(--a-bar)] px-4 py-3.5">
       <button
         type="button"
         onClick={handleCopy}
         aria-label="Copy LaTeX formula"
-        className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg border border-[#A8B0B8]/20 bg-[#1A1D24] px-2 py-1 text-[11px] font-semibold text-[#D6DCE2] opacity-0 transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8] focus:opacity-100 group-hover:opacity-100"
+        className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 bg-[var(--a-card)] px-2 py-1 text-[11px] font-semibold text-[var(--a-ink)] opacity-0 transition hover:border-[var(--a-ink)]/40 hover:text-[var(--a-ink)] focus:opacity-100 group-hover:opacity-100"
       >
         {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
         <span>{copied ? "Copied" : "LaTeX"}</span>
@@ -123,7 +123,7 @@ function MathBlock({ expr }: { expr: string }) {
       {html ? (
         <div className="annie-scroll overflow-x-auto text-center" dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
-        <code className="block overflow-x-auto text-center font-mono text-[13px] text-[#D6DCE2]">{expr}</code>
+        <code className="block overflow-x-auto text-center font-mono text-[13px] text-[var(--a-ink)]">{expr}</code>
       )}
     </div>
   );
@@ -149,7 +149,7 @@ function renderInline(text: string): ReactNode[] {
           href={m[3]}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-semibold text-[#F4F6F8] underline decoration-[#A8B0B8]/60 underline-offset-2 transition hover:decoration-[#F4F6F8]"
+          className="font-semibold text-[var(--a-ink)] underline decoration-[var(--a-mute)]/60 underline-offset-2 transition hover:decoration-[var(--a-ink)]"
         >
           {m[2]}
         </a>
@@ -158,7 +158,7 @@ function renderInline(text: string): ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded-md border border-[#A8B0B8]/20 bg-[#13151A] px-1.5 py-0.5 font-mono text-[13px] text-[#F4F6F8]"
+          className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bar)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--a-ink)]"
         >
           {m[4]}
         </code>
@@ -175,19 +175,19 @@ function renderInline(text: string): ReactNode[] {
       );
     } else if (m[7]) {
       nodes.push(
-        <strong key={key++} className="font-extrabold text-[#F4F6F8]">
+        <strong key={key++} className="font-extrabold text-[var(--a-ink)]">
           {m[7]}
         </strong>
       );
     } else if (m[8]) {
       nodes.push(
-        <del key={key++} className="text-[#A8B0B8] line-through">
+        <del key={key++} className="text-[var(--a-mute)] line-through">
           {m[8]}
         </del>
       );
     } else if (m[9]) {
       nodes.push(
-        <em key={key++} className="italic text-[#D6DCE2]">
+        <em key={key++} className="italic text-[var(--a-ink)]">
           {m[9]}
         </em>
       );
@@ -200,7 +200,7 @@ function renderInline(text: string): ReactNode[] {
             href={cleanUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="break-all font-semibold text-[#F4F6F8] underline decoration-[#A8B0B8]/60 underline-offset-2 transition hover:decoration-[#F4F6F8]"
+            className="break-all font-semibold text-[var(--a-ink)] underline decoration-[var(--a-mute)]/60 underline-offset-2 transition hover:decoration-[var(--a-ink)]"
           >
             {cleanUrl}
           </a>
@@ -244,11 +244,11 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-[#A8B0B8]/18 bg-[#13151A] shadow-sm">
-      <div className="flex items-center justify-between border-b border-[#A8B0B8]/12 bg-[#1A1D24] px-3.5 py-2 text-[12px] font-semibold text-[#A8B0B8]">
+    <div className="my-3 overflow-hidden rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] shadow-sm">
+      <div className="flex items-center justify-between border-b border-[var(--a-mute)]/12 bg-[var(--a-card)] px-3.5 py-2 text-[12px] font-semibold text-[var(--a-mute)]">
         <div className="flex items-center gap-2">
           <Code2 className="h-3.5 w-3.5 text-[#8AB4F8]" />
-          <span className="text-[#D6DCE2]">{label}</span>
+          <span className="text-[var(--a-ink)]">{label}</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -257,7 +257,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
             aria-pressed={wrap}
             title={wrap ? "Disable line wrap" : "Wrap long lines"}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] transition active:scale-95 ${
-              wrap ? "bg-[#F4F6F8]/14 text-[#F4F6F8]" : "text-[#A8B0B8] hover:bg-[#F4F6F8]/8 hover:text-[#F4F6F8]"
+              wrap ? "bg-[var(--a-inv)]/14 text-[var(--a-ink)]" : "text-[var(--a-mute)] hover:bg-[var(--a-inv)]/8 hover:text-[var(--a-ink)]"
             }`}
           >
             <WrapText className="h-3.5 w-3.5" />
@@ -266,7 +266,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-[#D6DCE2] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-[var(--a-ink)] transition hover:bg-[var(--a-inv)]/10 hover:text-[var(--a-ink)] active:scale-95"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-[#81C995]" /> : <Copy className="h-3.5 w-3.5" />}
             <span>{copied ? "Copied" : "Copy code"}</span>
@@ -274,7 +274,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         </div>
       </div>
       <pre
-        className={`annie-scroll overflow-x-auto px-4 py-3.5 font-mono text-[13px] leading-[1.65] text-[#E8EAED] ${
+        className={`annie-scroll overflow-x-auto px-4 py-3.5 font-mono text-[13px] leading-[1.65] text-[var(--a-ink)] ${
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
         }`}
       >
@@ -317,7 +317,7 @@ export function MarkdownText({ content }: { content: string }) {
           }
           // Horizontal rule
           if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
-            blocks.push(<hr key={key++} className="my-2.5 border-t border-[#A8B0B8]/20" />);
+            blocks.push(<hr key={key++} className="my-2.5 border-t border-[var(--a-mute)]/20" />);
             idx++;
             continue;
           }
@@ -331,22 +331,22 @@ export function MarkdownText({ content }: { content: string }) {
               idx++;
             }
             blocks.push(
-              <div key={key++} className="annie-scroll my-2.5 overflow-x-auto rounded-xl border border-[#A8B0B8]/20 bg-[#0D0E11]/80">
+              <div key={key++} className="annie-scroll my-2.5 overflow-x-auto rounded-xl border border-[var(--a-mute)]/20 bg-[var(--a-bg)]/80">
                 <table className="w-full border-collapse text-left text-[13.5px]">
                   <thead>
-                    <tr className="border-b border-[#A8B0B8]/20 bg-[#1A1C20]">
+                    <tr className="border-b border-[var(--a-mute)]/20 bg-[var(--a-card)]">
                       {headers.map((h, hi) => (
-                        <th key={hi} className="whitespace-nowrap px-3 py-2 font-extrabold text-[#F4F6F8]">
+                        <th key={hi} className="whitespace-nowrap px-3 py-2 font-extrabold text-[var(--a-ink)]">
                           {renderInline(h)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#A8B0B8]/12">
+                  <tbody className="divide-y divide-[var(--a-mute)]/12">
                     {rows.map((row, ri) => (
-                      <tr key={ri} className="align-top transition-colors hover:bg-[#1A1C20]/50">
+                      <tr key={ri} className="align-top transition-colors hover:bg-[var(--a-card)]/50">
                         {headers.map((_, ci) => (
-                          <td key={ci} className="px-3 py-2 leading-relaxed text-[#D6DCE2]">
+                          <td key={ci} className="px-3 py-2 leading-relaxed text-[var(--a-ink)]">
                             {renderInline(row[ci] ?? "")}
                           </td>
                         ))}
@@ -368,7 +368,7 @@ export function MarkdownText({ content }: { content: string }) {
             blocks.push(
               <blockquote
                 key={key++}
-                className="my-2 border-l-2 border-[#A8B0B8]/40 pl-3 text-[14px] italic text-[#D6DCE2]"
+                className="my-2 border-l-2 border-[var(--a-mute)]/40 pl-3 text-[14px] italic text-[var(--a-ink)]"
               >
                 {qLines.map((ql, qi) => (
                   <p key={qi} className="my-0.5">
@@ -385,7 +385,7 @@ export function MarkdownText({ content }: { content: string }) {
             const level = hMatch[1].length;
             const sizeClass = level === 1 ? "text-[17px]" : level === 2 ? "text-[16px]" : "text-[15px]";
             blocks.push(
-              <div key={key++} className={`mb-1 mt-2.5 font-extrabold text-[#F4F6F8] ${sizeClass}`}>
+              <div key={key++} className={`mb-1 mt-2.5 font-extrabold text-[var(--a-ink)] ${sizeClass}`}>
                 {renderInline(hMatch[2])}
               </div>
             );
@@ -402,7 +402,7 @@ export function MarkdownText({ content }: { content: string }) {
             blocks.push(
               <ul key={key++} className="my-1.5 space-y-1.5 pl-4">
                 {items.map((it, li) => (
-                  <li key={li} className="list-disc text-[#D6DCE2] marker:text-[#A8B0B8]">
+                  <li key={li} className="list-disc text-[var(--a-ink)] marker:text-[var(--a-mute)]">
                     {renderInline(it)}
                   </li>
                 ))}
@@ -420,7 +420,7 @@ export function MarkdownText({ content }: { content: string }) {
             blocks.push(
               <ol key={key++} className="my-1.5 space-y-1.5 pl-5">
                 {items.map((it, li) => (
-                  <li key={li} className="list-decimal text-[#D6DCE2] marker:text-[#A8B0B8]">
+                  <li key={li} className="list-decimal text-[var(--a-ink)] marker:text-[var(--a-mute)]">
                     {renderInline(it)}
                   </li>
                 ))}
@@ -430,7 +430,7 @@ export function MarkdownText({ content }: { content: string }) {
           }
           // Normal paragraph
           blocks.push(
-            <p key={key++} className="my-1 leading-relaxed text-[#F4F6F8] first:mt-0 last:mb-0">
+            <p key={key++} className="my-1 leading-relaxed text-[var(--a-ink)] first:mt-0 last:mb-0">
               {renderInline(trimmed)}
             </p>
           );
