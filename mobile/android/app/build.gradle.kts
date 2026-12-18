@@ -124,6 +124,8 @@ dependencies {
     // Push only. No analytics.
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // Plain JUnit 4 (EPL-2.0) for the roaming rules; they have no Android in them.
+    testImplementation("junit:junit:4.13.2")
 }
 
 // The Firebase file stays out of git. Without it the app still builds, it just can't receive push.

@@ -145,6 +145,8 @@ fun AnnieApp(annie: Annie) {
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    val ledges = remember { LedgeBook() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLedges provides ledges) {
     Surface(Modifier.fillMaxSize()) {
       Box {
         Row {
@@ -169,7 +171,10 @@ fun AnnieApp(annie: Annie) {
         }
         if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
+        // Roaming Annie, over everything. Only when the chat shows a conversation.
+        if (tab == Tab.Chat && !settings && !drawer.open && !drawer.blank && (annie.messages.isNotEmpty() || annie.working != null)) RoamingAnnie(ledges, annie.working != null)
       }
+    }
     }
 }
 
@@ -298,7 +303,7 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                     // Long drafts scroll here, so the message box always stays in reach.
                     CardView(
                         approval, { annie.online || it !is Action.Send }, onAction,
-                        Modifier.padding(bottom = 8.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                        Modifier.ledge("ok-approval").padding(bottom = 8.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
                     )
                 }
                 if (!annie.online) Text(
@@ -311,7 +316,6 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                 Composer(annie, focus, picks) { drawer.blank = false }
             }
         }
-        if (!empty && !drawer.open) RoamingCat(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 70.dp))
         if (push > 0.dp) Box(Modifier.fillMaxSize().offset(y = push).pointerInput(Unit) { detectTapGestures { drawer.open = false } })
     }
 }
@@ -368,7 +372,7 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
 @Composable
 private fun Mine(m: Message, takeBack: (Message) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(Modifier.padding(start = 48.dp), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.secondaryContainer) {
+        Surface(Modifier.padding(start = 48.dp).ledge("m-${m.id}"), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.secondaryContainer) {
             Text(m.text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
         if (m.waiting) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +388,7 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
         FormattedText(m.blocks)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
-            CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp))
+            CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
         }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))
     }
@@ -404,7 +408,7 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AttachButton(picks)
-        Surface(Modifier.weight(1f), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
             Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
                 BasicTextField(
                     annie.draft,

@@ -93,27 +93,3 @@ fun Cat(height: Dp, modifier: Modifier = Modifier, busy: Boolean = false, asleep
         drawImage(frames, IntOffset(frame * WIDTH, 0), IntSize(WIDTH, HEIGHT), IntOffset.Zero, IntSize(WIDTH * scale, HEIGHT * scale), filterQuality = FilterQuality.None)
     }
 }
-
-/**
- * A small Annie who walks to a new spot along the top edge every 13 seconds and otherwise stays put.
- * She never takes touches, so she can't block anything under her. Off with "Show the cat" or "Let her move".
- */
-@Composable
-fun RoamingCat(modifier: Modifier = Modifier) {
-    if (!Prefs.showCat || !Prefs.animate) return
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().height(40.dp)) {
-        val room = (maxWidth - 40.dp).coerceAtLeast(0.dp)
-        var at by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0.15f) }
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            while (true) {
-                kotlinx.coroutines.delay(13_000)
-                // Somewhere new, but never a hop so small it looks like a twitch.
-                var next = at
-                while (kotlin.math.abs(next - at) < 0.2f) next = kotlin.random.Random.nextFloat()
-                at = next
-            }
-        }
-        val x by androidx.compose.animation.core.animateDpAsState(room * at, androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "roam")
-        Cat(36.dp, Modifier.offset(x = x))
-    }
-}
