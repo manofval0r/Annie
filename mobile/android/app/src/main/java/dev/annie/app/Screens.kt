@@ -399,8 +399,11 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     val tags = remember { mutableStateListOf<String>() }
     var expanded by remember { mutableStateOf(false) }
     val trig = InputMenu.trigger(annie.draft, cmd != null)
+    val shortcuts = annie.commands.shortcuts
+    val allTags = annie.commands.tags
+    val chosen = shortcuts.firstOrNull { it.command == cmd }
     LaunchedEffect(trig?.slash, trig?.query) { expanded = false }
-    val menu = trig?.let { if (it.slash) InputMenu.slash(InputMenu.builtinShortcuts, it.query, expanded) else InputMenu.hash(InputMenu.builtinTags, tags, it.query, expanded) }
+    val menu = trig?.let { if (it.slash) InputMenu.slash(shortcuts, it.query, expanded) else InputMenu.hash(allTags, tags, it.query, chosen) }
 
     val send = {
         val text = InputMenu.compose(cmd, tags, annie.draft)
@@ -408,7 +411,12 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
         cmd = null
         tags.clear()
         sent()
-        if (text == "/clean" && picks.isEmpty()) annie.clearMessages()
+        // The look belongs to this phone, so it is changed here and nothing is sent.
+        val look = Regex("^/look (light|dark|system)$", RegexOption.IGNORE_CASE).find(text)
+        if (look != null && picks.isEmpty()) {
+            Prefs.theme = look.groupValues[1].lowercase()
+            Prefs.save()
+        } else if (text == "/clean" && picks.isEmpty()) annie.clearMessages()
         else if (picks.isNotEmpty()) {
             val kept = picks.toList()
             picks.clear()
@@ -432,10 +440,15 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
                 annie.send(text)
             } else {
                 cmd = row.s.command
+                val kept = InputMenu.keepTaken(tags.toList(), row.s, allTags)
+                tags.clear()
+                tags.addAll(kept)
                 annie.draft = ""
             }
             is MenuRow.Hash -> {
-                tags.add(row.t.tag)
+                val next = InputMenu.addTag(tags.toList(), row.t, allTags)
+                tags.clear()
+                tags.addAll(next)
                 val before = annie.draft.substring(0, trig?.start ?: 0).trimEnd()
                 annie.draft = if (before.isEmpty()) "" else "$before "
             }
@@ -444,14 +457,16 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     val chips = buildList {
         cmd?.let { c -> add(Triple("/$c", null as String?, { cmd = null })) }
         tags.forEach { t ->
-            val tone = InputMenu.tone(InputMenu.builtinTags.firstOrNull { it.tag == t } ?: Tag(t, "", "Friends", false))
+            val tone = allTags.firstOrNull { it.tag == t }?.let(InputMenu::tone) ?: "mute"
             add(Triple("#$t", tone as String?, { tags.remove(t); Unit }))
         }
     }
-    val hint = cmd?.let { c -> InputMenu.builtinShortcuts.firstOrNull { it.command == c }?.args }
+    val hint = chosen?.args?.takeIf { it.isNotEmpty() }
+    val will = InputMenu.willDo(chosen, tags.mapNotNull { t -> allTags.firstOrNull { it.tag == t } })
+    val noTags = chosen?.takeIf { it.takes.isEmpty() && trig?.slash == false }?.let { "/${it.command} takes no tags. It just does it." }
 
     Column {
-        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick)
+        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick, none = noTags)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AttachButton(picks)
             Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
@@ -476,6 +491,7 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
                 }
             }
         }
+        if (will.isNotEmpty()) Text(will, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
