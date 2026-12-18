@@ -124,6 +124,11 @@ export async function runControl(db: TagDb, userId: string, command: string, arg
   if (command === "look") return "Pick light, dark or system in the app: Settings, then Look.";
   if (command === "focus") {
     if (/^(off|stop|end)$/i.test(args.trim())) {
+      // Whatever was waiting for focus to end is due now.
+      const until = await focusingUntil(db, userId, now);
+      if (until) {
+        await db.prepare("UPDATE quiet_digest_queue SET deliver_after = ? WHERE user_id = ? AND deliver_after = ?").bind(now.toISOString(), userId, until).run().catch(() => {});
+      }
       await db.prepare("DELETE FROM focus WHERE user_id = ?").bind(userId).run();
       return "Focus is off.";
     }

@@ -41,7 +41,7 @@ import {
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
 import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
-import { holdForBrief, loadDelivery, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
+import { holdForBrief, loadDelivery, peekAsk, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
 import { CONTROL_COMMANDS, focusingUntil, rememberAction, runControl } from "./core/controls.js";
 import {
   ACCESS_TTL_SECONDS,
@@ -952,7 +952,9 @@ async function runD1Pipeline(
   }> => {
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
-    const followUps = tags.draft
+    // The question #ask puts is answered first; #draft applies when the held message then runs.
+    const drafting = tags.draft && !extra.asking;
+    const followUps = drafting
       ? []
       : Array.isArray(extra.followUps)
       ? (extra.followUps as string[]).slice(0, 3)
@@ -973,7 +975,7 @@ async function runD1Pipeline(
       await db.prepare("UPDATE reminders SET location_label = ? WHERE id = ? AND user_id = ?").bind(place, newReminder, userId).run().catch(() => {});
       reply = `${reply}\n\n_I'll work out when to leave for ${place}._`;
     }
-    if (tags.draft) {
+    if (drafting) {
       // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
       await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
       const made = uiCard as { type?: string; id?: string } | undefined;
@@ -1369,7 +1371,7 @@ async function runD1Pipeline(
       parsed.intent,
       "awaiting_approval",
       `Here's what I would do (**${plan}**): "${untagged.slice(0, 300)}"\n\nNothing has been done yet. Reply \`YES ${approvalId}\` to go ahead, or \`NO ${approvalId}\` to drop it.`,
-      { followUps: [`YES ${approvalId}`, `NO ${approvalId}`], approvalId }
+      { followUps: [`YES ${approvalId}`, `NO ${approvalId}`], approvalId, asking: true }
     );
   }
 
@@ -2117,6 +2119,7 @@ async function runD1Pipeline(
     if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is already closed or invalid.`);
     }
+    if (apr.action === "ask_first") await takeAsk(db, apr.id, userId);
     await db
       .prepare("UPDATE a2a_bookings SET status = 'declined' WHERE approval_id = ? AND user_id = ?")
       .bind(apr.id, userId)
@@ -3064,7 +3067,8 @@ async function runD1Pipeline(
     const searchInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
     const saveTurnContextAndActions = async (replyText: string) => {
       const nextTurnCtx = extractTurnContext(searchInput, replyText, homeLocation, now);
-      if (!nextTurnCtx) return {};
+      // A #private message leaves no follow-up context behind either.
+      if (!nextTurnCtx || tags.private) return {};
       await db
         .prepare(
           `INSERT INTO turn_context (user_id, topic, location, entities_json, offered_action, updated_at, expires_at)
@@ -5767,6 +5771,14 @@ app.get("/api/autopilot", async (c) => {
       .catch(() => ({ results: [] })),
   ]);
 
+  // An #ask entry is shown as the words being held, not as "Ask first".
+  const asked = new Map<string, string>();
+  for (const a of approvals.results) {
+    if (a.action !== "ask_first") continue;
+    const text = await peekAsk(db, a.id, userId);
+    if (text) asked.set(a.id, `Go ahead with: ${text.slice(0, 160)}`);
+  }
+
   return c.json({
     userId,
     automations: autos.results.map(parseAutomationRow),
@@ -5775,7 +5787,7 @@ app.get("/api/autopilot", async (c) => {
     subscriptions: subs.results,
     pendingApprovals: approvals.results.map((a) => ({
       id: a.id,
-      summary: describeApproval(a),
+      summary: asked.get(a.id) ?? describeApproval(a),
       actionType: a.action,
       status: "pending",
       createdAt: a.createdAt,
