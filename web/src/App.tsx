@@ -25,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
+import { Onboarding } from "./components/Onboarding";
 import { PixelAnnie } from "./components/PixelAnnie";
 import {
   CalendarIcon,
@@ -3073,6 +3074,7 @@ export default function App() {
       )}
       </div>
       </LayoutGroup>
+      <Onboarding signedIn={me ? me.authenticated : null} />
       <TopPills menuOpen={tab === "chat" ? drawerOpen : menuOpen} onMenu={() => {
           if (tab !== "chat") return setMenuOpen((o) => !o);
           if (!drawerOpen) setHistoryRevealed(true);

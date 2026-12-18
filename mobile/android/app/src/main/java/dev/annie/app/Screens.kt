@@ -88,6 +88,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -210,6 +211,17 @@ private fun UpdateBar(update: Update, updating: Boolean, install: () -> Unit) {
 
 @Composable
 private fun Welcome(annie: Annie) {
+    // Someone new meets Annie first. Once, then this screen.
+    val store = LocalContext.current.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
+    var seen by remember { mutableStateOf(store.getBoolean("seen", false)) }
+    if (!seen) {
+        Onboarding { google ->
+            store.edit().putBoolean("seen", true).apply()
+            seen = true
+            if (google) annie.startSignIn() else annie.startAsGuest()
+        }
+        return
+    }
     Surface(Modifier.fillMaxSize()) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
