@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Download, KeyRound, LogOut, Trash2 } from "lucide-react";
+import { SettingsPrefs } from "./SettingsPrefs";
 
 /**
  * Settings, as far as the website has settings today: who is signed in, and what happens to your data.
@@ -71,6 +72,8 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
           )}
         </div>
       </section>
+
+      {signedIn && <SettingsPrefs />}
 
       {signedIn && (
         <section aria-labelledby="set-data" className="mt-8">
