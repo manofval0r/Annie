@@ -217,9 +217,13 @@ private fun Welcome(annie: Annie) {
     val store = LocalContext.current.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
     var seen by remember { mutableStateOf(store.getBoolean("seen", false)) }
     if (!seen) {
-        Onboarding { google ->
+        val finish = {
             store.edit().putBoolean("seen", true).apply()
             seen = true
+        }
+        // Skipping lands on the plain welcome screen, which has the same two choices.
+        Onboarding(onSkip = finish) { google ->
+            finish()
             if (google) annie.startSignIn() else annie.startAsGuest()
         }
         return
