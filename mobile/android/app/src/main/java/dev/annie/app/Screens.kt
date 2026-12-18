@@ -1,6 +1,7 @@
 package dev.annie.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -532,12 +533,24 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
             }
         }
         val data = annie.screens[screen]
+        val jobs = screen == Screen.AUTOPILOT || screen == Screen.SPENDING
+        // The mockup's pills: narrow Autopilot to one group.
+        var only by rememberSaveable(screen) { mutableStateOf("") }
+        val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
+        if (only.isNotEmpty() && only !in groups) only = ""
+        if (groups.size > 1) Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf("") + groups).forEach { name ->
+                androidx.compose.material3.FilterChip(only == name, { only = name }, { Text(name.ifEmpty { "All" }) }, Modifier.heightIn(min = 48.dp))
+            }
+        }
         PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
-                items(data?.sections.orEmpty()) { SectionView(it, enabled, onAction) }
+                items(data?.sections.orEmpty().filter { only.isEmpty() || it.title == only }) {
+                    if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction) else SectionView(it, enabled, onAction)
+                }
             }
         }
     }
