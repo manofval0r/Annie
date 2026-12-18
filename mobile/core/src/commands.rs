@@ -12,7 +12,7 @@ pub struct Shortcut {
     /// Without the slash.
     pub command: String,
     pub description: String,
-    /// Plan, Check or Annie.
+    /// Today, Get done, Memory or Control Annie.
     pub group: String,
     /// What to type after it, in a few words. Empty when it needs nothing.
     pub args: String,
@@ -21,6 +21,10 @@ pub struct Shortcut {
     pub runs_now: bool,
     /// Done on the screen, never sent as a message.
     pub screen_action: bool,
+    /// What it will do, for the line shown before sending.
+    pub will: String,
+    /// The tag families that do something with this command.
+    pub takes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -28,7 +32,15 @@ pub struct Tag {
     /// Without the hash.
     pub tag: String,
     pub description: String,
+    /// when, send, answer, repeat, place or private.
+    pub family: String,
     pub group: String,
+    /// Its part of the line shown before sending.
+    pub will: String,
+    /// Only one tag of this family can be on a message.
+    pub one_per_family: bool,
+    /// Tags sharing this value exclude each other. Empty when there is none.
+    pub excludes: String,
     pub pinned: bool,
     /// False when Annie understands the tag but nothing acts on it yet. The app may hide it.
     pub live: bool,
@@ -74,6 +86,8 @@ pub(crate) fn from_server(v: &Value) -> Option<CommandList> {
                 pinned: flag(c, "pinned"),
                 runs_now: flag(c, "runsNow"),
                 screen_action: flag(c, "screenAction"),
+                will: c.text("will"),
+                takes: c.list("takes").iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
             })
         })
         .collect();
@@ -90,7 +104,17 @@ pub(crate) fn from_server(v: &Value) -> Option<CommandList> {
                 return None;
             }
             // A tag from an older server has no `live` field; it is shown rather than hidden.
-            Some(Tag { tag, description: t.text("description"), group: t.text("group"), pinned: flag(t, "pinned"), live: t["live"].as_bool().unwrap_or(true) })
+            Some(Tag {
+                tag,
+                description: t.text("description"),
+                family: t.text("family"),
+                group: t.text("group"),
+                will: t.text("will"),
+                one_per_family: flag(t, "onePerFamily"),
+                excludes: t.text("excludes"),
+                pinned: flag(t, "pinned"),
+                live: t["live"].as_bool().unwrap_or(true),
+            })
         })
         .collect();
     Some(CommandList { shortcuts, tags })

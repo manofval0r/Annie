@@ -94,6 +94,8 @@ const USER_TABLES = [
   "quiet_digest_queue",
   "delivery_tags",
   "pending_asks",
+  "focus",
+  "last_actions",
   "mcp_servers",
   "passkeys",
   "passkey_challenges",

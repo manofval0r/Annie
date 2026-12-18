@@ -213,13 +213,17 @@ const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a 
 fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
     let p = signed_in(vec![]);
     let list = p.session.commands();
-    assert_eq!(list.shortcuts.len(), 16);
+    assert_eq!(list.shortcuts.len(), 20);
     let pinned: Vec<_> = list.shortcuts.iter().filter(|s| s.pinned).map(|s| s.command.as_str()).collect();
-    assert_eq!(pinned, ["brief", "remind", "cal", "mail", "watch"]);
+    assert_eq!(pinned, ["brief", "cal", "mail", "remind", "watch"]);
     assert!(list.shortcuts.iter().find(|s| s.command == "clean").unwrap().screen_action);
     assert!(list.tags.iter().all(|t| t.tag != "lagos" && t.tag != "nutm"));
     assert!(list.tags.iter().any(|t| t.tag == "telegram" && t.live));
-    assert!(list.tags.iter().any(|t| t.tag == "urgent" && !t.live));
+    let remind = list.shortcuts.iter().find(|s| s.command == "remind").unwrap();
+    assert_eq!(remind.takes, ["when", "send", "repeat", "place", "private"]);
+    assert_eq!(remind.will, "Set a reminder");
+    let now = list.tags.iter().find(|t| t.tag == "now").unwrap();
+    assert!(now.live && now.one_per_family && now.family == "when" && now.excludes.is_empty());
     // The file is UTF-8: a wrong encoding would show as stray letters in the apostrophes.
     let ask = list.shortcuts.iter().find(|s| s.command == "ask-friend").unwrap();
     assert_eq!(ask.description, "Plan with a friend\u{2019}s Annie");
@@ -250,7 +254,7 @@ fn an_empty_or_broken_reply_never_empties_the_menu() {
     }
     let p = signed_in(vec![Ok((200, r#"{"commands":[]}"#))]);
     p.session.refresh_commands().unwrap();
-    assert_eq!(p.session.commands().shortcuts.len(), 16, "no good list yet, so the built-in one");
+    assert_eq!(p.session.commands().shortcuts.len(), 20, "no good list yet, so the built-in one");
 }
 
 #[test]
