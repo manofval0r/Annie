@@ -31,6 +31,8 @@ import {
   Zap,
 } from "lucide-react";
 import { SpotlightCard } from "../components/SpotlightCard";
+import { act, actMain, Group, Job } from "../components/Jobs";
+import { MoneyPanel } from "../components/MoneyPanel";
 
 export interface ReminderItem {
   id: string;
@@ -218,6 +220,7 @@ export default function AutopilotView({
 }: AutopilotViewProps) {
   const [filter, setFilter] = useState<AutopilotFilter>("all");
   const [quickDraft, setQuickDraft] = useState("");
+  const [page, setPage] = useState<"running" | "money">("running");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [peerDrawerOpen, setPeerDrawerOpen] = useState(false);
@@ -478,7 +481,7 @@ export default function AutopilotView({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
-      className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-7 sm:px-6 lg:px-10"
+      className="mx-auto w-full max-w-[720px] px-4 pb-28 pt-7 sm:px-6 lg:px-10"
     >
       {/* Header */}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--a-mute)]/12 pb-5">
@@ -531,10 +534,18 @@ export default function AutopilotView({
         </div>
       </div>
 
-      {/* Asymmetric 12-Column Workspace */}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+      <div role="tablist" aria-label="Autopilot" className="mx-auto mb-5 flex max-w-[420px] gap-1 rounded-full bg-[var(--a-card)] p-1">
+        {(["running", "money"] as const).map((p) => (
+          <button key={p} type="button" role="tab" aria-selected={page === p} onClick={() => setPage(p)}
+            className={`min-h-[40px] flex-1 rounded-full text-[13px] font-extrabold ${page === p ? "bg-[var(--a-ink)] text-[var(--a-bg)]" : "text-[var(--a-mute)]"}`}>
+            {p === "running" ? "Running" : "Money"}
+          </button>
+        ))}
+      </div>
+      {page === "money" && <MoneyPanel subscriptions={subscriptions} onAskInChat={onAskInChat} />}
+      <div className={page === "money" ? "hidden" : "flex flex-col gap-6"}>
         {/* Left Main Canvas */}
-        <div className="min-w-0 space-y-6 xl:col-span-8 2xl:col-span-9">
+        <div className="min-w-0 space-y-6">
           {/* Integrated Natural-Language Quick-Add Bar */}
           <form
             onSubmit={handleQuickSubmit}
@@ -616,363 +627,90 @@ export default function AutopilotView({
             </SpotlightCard>
           )}
 
-          {/* Polymorphic Systems Sections */}
-          <div className="space-y-7">
-            {/* 0. Personal-to-Personal A2A Proposals (Dual Consent) */}
-            {(filter === "all" || filter === "approvals") && peerProposals.length > 0 && (
-              <section aria-label="Peer A2A proposals">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Peer A2A Coordination</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{peerProposals.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {peerProposals.map((p) => {
-                    const myStatus = p.role === "host" ? p.hostStatus : p.guestStatus;
-                    const peerStatus = p.role === "host" ? p.guestStatus : p.hostStatus;
-                    const canRespond = p.state === "waiting_for_authorization" && myStatus === "pending";
-                    const isBusy = busyId === p.id;
-                    return (
-                      <SpotlightCard key={p.id} className="flex flex-col justify-between p-4">
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                              <Users className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-                              <span>{p.counterpartyName}&apos;s Annie</span>
-                            </div>
-                            <span className="shrink-0 rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)]">
-                              {p.state === "confirmed" ? "Confirmed" : p.state === "declined" ? "Declined" : "Dual Consent"}
-                            </span>
-                          </div>
-                          <h3 className="mt-2 text-[15px] font-bold text-[var(--a-ink)]">{p.title}</h3>
-                          <p className="mt-1 text-[12.5px] text-[var(--a-mute)]">
-                            {new Date(p.slotStart).toLocaleString()} · {p.ticketsCount} tickets{p.externalHoldId ? ` · Hold ${p.externalHoldId}` : ""}
-                          </p>
-                          <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[var(--a-ink)]">
-                            <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                              You: {myStatus}
-                            </span>
-                            <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                              {p.counterpartyName}: {peerStatus}
-                            </span>
-                          </div>
-                        </div>
-                        {canRespond && (
-                          <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--a-mute)]/12 pt-3">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "approved"))}
-                              className="min-h-[38px] rounded-lg bg-[var(--a-inv)] px-3.5 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
-                            >
-                              Confirm &amp; Sync Calendar
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "declined"))}
-                              className="min-h-[38px] rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50 disabled:opacity-50"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        )}
-                      </SpotlightCard>
-                    );
-                  })}
-                </div>
-              </section>
+          {/* What's running, grouped; each job opens for its buttons */}
+          <div className="space-y-6">
+            {(filter === "all" || filter === "approvals") && (pendingApprovals.length > 0 || peerProposals.length > 0) && (
+              <Group name="Needs you">
+                {pendingApprovals.map((ap) => (
+                  <Job key={ap.id} open icon={<ShieldCheck />} title={ap.summary} sub="Waiting for your answer">
+                    <button type="button" className={actMain} onClick={() => onApproveAction(ap.id, true)}>Approve</button>
+                    <button type="button" className={act} onClick={() => onApproveAction(ap.id, false)}>Decline</button>
+                  </Job>
+                ))}
+                {peerProposals.map((p) => {
+                  const mine = p.role === "host" ? p.hostStatus : p.guestStatus;
+                  const theirs = p.role === "host" ? p.guestStatus : p.hostStatus;
+                  const canRespond = p.state === "waiting_for_authorization" && mine === "pending";
+                  return (
+                    <Job key={p.id} open={canRespond} icon={<Users />} title={p.title}
+                      sub={<>With {p.counterpartyName}{p.venue ? ` · ${p.venue}` : ""} · {new Date(p.slotStart).toLocaleString()} · you: {mine}, them: {theirs}{p.externalHoldId ? ` · hold ${p.externalHoldId}` : ""}</>}
+                      fact={p.ticketsCount ? `${p.ticketsCount} tickets` : undefined}>
+                      {canRespond && <>
+                        <button type="button" className={actMain} disabled={busyId === p.id} onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "approved"))}>Confirm &amp; add to calendar</button>
+                        <button type="button" className={act} disabled={busyId === p.id} onClick={() => void runAction(p.id, () => onRespondPeerProposal(p.id, "declined"))}>Decline</button>
+                      </>}
+                    </Job>
+                  );
+                })}
+              </Group>
             )}
-
-            {/* 1. Pending Approvals & A2A Holds */}
-            {(filter === "all" || filter === "approvals") && pendingApprovals.length > 0 && (
-              <section aria-label="Pending approvals">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Awaiting Approval</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{pendingApprovals.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {pendingApprovals.map((ap) => (
-                    <SpotlightCard key={ap.id} className="flex flex-col justify-between p-4">
-                      <div>
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-2 text-[12px] font-bold text-[var(--a-ink)]">
-                            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--a-ink)]" />
-                            <span>{ap.actionType || "Action Approval"}</span>
-                          </div>
-                          <span className="shrink-0 rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)]">
-                            Pending
-                          </span>
-                        </div>
-                        <p className="mt-2 text-[13.5px] leading-snug text-[var(--a-ink)]">{ap.summary}</p>
-                      </div>
-                      <div className="mt-4 flex gap-2 border-t border-[var(--a-mute)]/12 pt-3">
-                        <button
-                          type="button"
-                          onClick={() => onApproveAction(ap.id, true)}
-                          className="min-h-[38px] rounded-lg bg-[var(--a-inv)] px-3.5 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)]"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onApproveAction(ap.id, false)}
-                          className="min-h-[38px] rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50"
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    </SpotlightCard>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* 2. Elastic Automations (Commutes, Crons, Holidays, Conditions, Agent Tasks, Webhooks) */}
-            {(filter === "all" || filter === "automations") && automations.length > 0 && (
-              <section aria-label="Automations">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Automations &amp; Routines</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{automations.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {automations.map((auto) => {
-                    const { Icon, label } = automationMeta(auto.kind);
-                    const mapsHref = safeHref(auto.action.mapsUrl);
-                    const isPaused = auto.status === "paused";
-                    const isBusy = busyId === auto.id;
-
-                    return (
-                      <SpotlightCard key={auto.id} className="flex flex-col justify-between p-4">
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                              <Icon className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-                              <span>{label}</span>
-                            </div>
-                            <span
-                              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                                isPaused
-                                  ? "border-[var(--a-mute)]/25 bg-[var(--a-bg)] text-[var(--a-mute)]"
-                                  : "border-[var(--a-ink)]/30 bg-[var(--a-card)] text-[var(--a-ink)]"
-                              }`}
-                            >
-                              {isPaused ? "Paused" : auto.status === "completed" ? "Done" : "Active"}
-                            </span>
-                          </div>
-
-                          <h3 className="mt-2 text-[15px] font-bold leading-snug text-[var(--a-ink)]">{auto.title}</h3>
-
-                          <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11.5px] text-[var(--a-ink)]">
-                            <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                              {formatTriggerBadge(auto)}
-                            </span>
-                            <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                              Next: {formatRelative(auto.nextRunAt)}
-                            </span>
-                            {auto.preAlerts.length > 0 && (
-                              <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                                {auto.preAlerts[0].offsetMinutes}m heads-up → {auto.action.type === "launch_maps" ? "Maps" : "Fire"}
-                              </span>
-                            )}
-                            {auto.approvalRequired && (
-                              <span className="rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 font-medium">
-                                Approval gated
-                              </span>
-                            )}
-                          </div>
-
-                          {auto.lastResult && (
-                            <p className="mt-2 truncate text-[12px] text-[var(--a-mute)]">Last run: {auto.lastResult}</p>
-                          )}
-                        </div>
-
-                        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--a-mute)]/12 pt-3">
-                          {mapsHref && (
-                            <a
-                              href={mapsHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--a-inv)] px-3 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)]"
-                            >
-                              <Navigation className="h-3.5 w-3.5" />
-                              Open Maps
-                            </a>
-                          )}
-                          {auto.webhookToken && (
-                            <button
-                              type="button"
-                              onClick={() => copyWebhook(auto.id, auto.webhookToken!)}
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50"
-                            >
-                              {copiedId === auto.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                              {copiedId === auto.id ? "Copied URL" : "Copy Webhook"}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void runAction(auto.id, () => onToggleAutomation(auto.id))}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50 disabled:opacity-50"
-                          >
-                            {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                            {isPaused ? "Resume" : "Pause"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void runAction(auto.id, () => onRunAutomation(auto.id))}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50 disabled:opacity-50"
-                          >
-                            <Zap className="h-3.5 w-3.5" />
-                            Run Now
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            aria-label={`Delete ${auto.title}`}
-                            onClick={() => void runAction(auto.id, () => onDeleteAutomation(auto.id))}
-                            className="ml-auto inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--a-mute)]/18 bg-[var(--a-bg)] text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/40 hover:text-[var(--a-ink)] disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </SpotlightCard>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* 3. One-Off Reminders */}
             {(filter === "all" || filter === "reminders") && upcomingRems.length > 0 && (
-              <section aria-label="Upcoming reminders">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Upcoming Reminders</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{upcomingRems.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {upcomingRems.map((rem) => (
-                    <SpotlightCard key={rem.id} className="flex flex-col justify-between p-4">
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                            <Bell className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-                            <span>Reminder</span>
-                          </div>
-                          <span className="shrink-0 text-[12px] font-semibold text-[var(--a-ink)]">{formatRelative(rem.eventAt)}</span>
-                        </div>
-                        <h3 className="mt-1.5 text-[15px] font-bold text-[var(--a-ink)]">{rem.title}</h3>
-                        <p className="mt-1 text-[12.5px] text-[var(--a-mute)]">
-                          {new Date(rem.eventAt).toLocaleString()}
-                          {rem.locationLabel ? ` · ${rem.locationLabel}` : ""}
-                        </p>
-                      </div>
-                      <div className="mt-4 flex items-center gap-2 border-t border-[var(--a-mute)]/12 pt-3">
-                        {rem.icsArtifactId && (
-                          <a
-                            href={`/artifacts/${rem.icsArtifactId}.ics`}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            .ics
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onCancelReminder(rem.title)}
-                          className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-semibold text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/40 hover:text-[var(--a-ink)]"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </SpotlightCard>
-                  ))}
-                </div>
-              </section>
+              <Group name="Coming up">
+                {upcomingRems.map((rem) => (
+                  <Job key={rem.id} icon={<Bell />} title={rem.title} sub={`${new Date(rem.eventAt).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}${rem.locationLabel ? ` · ${rem.locationLabel}` : ""}`}
+                    fact={new Date(rem.eventAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}>
+                    {rem.icsArtifactId && <a className={act} href={`/artifacts/${rem.icsArtifactId}.ics`}>Add to calendar</a>}
+                    <button type="button" className={act} onClick={() => onCancelReminder(rem.title)}>Cancel</button>
+                  </Job>
+                ))}
+              </Group>
             )}
-
-            {/* 4. Background URL Watchers */}
             {(filter === "all" || filter === "watchers") && watchers.length > 0 && (
-              <section aria-label="Background URL watchers">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Background Watchers</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{watchers.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {watchers.map((w) => {
-                    const href = safeHref(w.url);
-                    return (
-                      <SpotlightCard key={w.id} className="flex flex-col justify-between p-4">
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                              <Radar className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-                              <span>Site Monitor</span>
-                            </div>
-                            <span className="shrink-0 tabular-nums text-[11.5px] font-semibold text-[var(--a-ink)]">{w.changeCount ?? 0} diffs</span>
-                          </div>
-                          <h3 className="mt-1.5 truncate text-[14.5px] font-bold text-[var(--a-ink)]">{w.label}</h3>
-                          <p className="mt-0.5 truncate text-[12px] text-[var(--a-mute)]">{w.url}</p>
-                        </div>
-                        <div className="mt-4 flex items-center gap-2 border-t border-[var(--a-mute)]/12 pt-3">
-                          <button
-                            type="button"
-                            onClick={() => onAskInChat(`Check on ${w.url}`)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/50"
-                          >
-                            Check Now
-                          </button>
-                          {href && (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-3 py-1.5 text-[12px] font-semibold text-[var(--a-mute)] transition hover:text-[var(--a-ink)]"
-                            >
-                              Open <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
-                        </div>
-                      </SpotlightCard>
-                    );
-                  })}
-                </div>
-              </section>
+              <Group name="Watching">
+                {watchers.map((w) => {
+                  const href = safeHref(w.url);
+                  return (
+                    <Job key={w.id} icon={<Radar />} title={w.label} sub={w.lastSnippet || (w.lastCheckedAt ? `Checked ${new Date(w.lastCheckedAt).toLocaleString()}` : "Not checked yet")}>
+                      <button type="button" className={act} onClick={() => onAskInChat(`Check on ${w.url}`)}>Check now</button>
+                      {href && <a className={act} href={href} target="_blank" rel="noopener noreferrer">Open page</a>}
+                    </Job>
+                  );
+                })}
+              </Group>
             )}
-
-            {/* 5. Subscription Renewals */}
-            {(filter === "all" || filter === "renewals") && subscriptions.length > 0 && (
-              <section aria-label="Subscription renewals">
-                <div className="mb-3.5 flex items-center justify-between border-b border-[var(--a-mute)]/10 pb-2">
-                  <h2 className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">Subscription Radar</h2>
-                  <span className="tabular-nums text-[11px] font-semibold text-[var(--a-mute)]">{subscriptions.length}</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                  {subscriptions.map((s) => (
-                    <SpotlightCard key={s.id} className="p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                          <CreditCard className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-                          <span>Renewal</span>
-                        </div>
-                        <span className="tabular-nums text-[13px] font-extrabold text-[var(--a-ink)]">
-                          {s.amount} {s.currency}/{s.cadence}
-                        </span>
-                      </div>
-                      <h3 className="mt-1.5 text-[15px] font-bold text-[var(--a-ink)]">{s.vendor}</h3>
-                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
-                        {s.nextRenewalAt ? `Renews ${new Date(s.nextRenewalAt).toLocaleDateString()} · 3-day push alert armed` : "Renewal date pending"}
-                      </p>
-                    </SpotlightCard>
-                  ))}
-                </div>
-              </section>
+            {(filter === "all" || filter === "automations") && automations.length > 0 && (
+              <Group name="On repeat">
+                {automations.map((auto) => {
+                  const { Icon, label } = automationMeta(auto.kind);
+                  const maps = safeHref(auto.action.mapsUrl);
+                  const paused = auto.status === "paused";
+                  const busy = busyId === auto.id;
+                  return (
+                    <Job key={auto.id} icon={<Icon />} title={auto.title}
+                      sub={<>{label} · {formatTriggerBadge(auto)}{auto.approvalRequired ? " · asks first" : ""}{auto.preAlerts.length > 0 ? ` · ${auto.preAlerts[0].offsetMinutes}m heads-up` : ""}{auto.lastResult ? ` · ${auto.lastResult}` : ""}</>}
+                      fact={paused ? "Paused" : auto.status === "completed" ? "Done" : formatRelative(auto.nextRunAt)}>
+                      <button type="button" className={act} disabled={busy} onClick={() => void runAction(auto.id, () => onRunAutomation(auto.id))}>Run now</button>
+                      <button type="button" className={act} disabled={busy} onClick={() => void runAction(auto.id, () => onToggleAutomation(auto.id))}>{paused ? "Resume" : "Pause"}</button>
+                      {maps && <a className={act} href={maps} target="_blank" rel="noopener noreferrer">Open Maps</a>}
+                      {auto.webhookToken && <button type="button" className={act} onClick={() => copyWebhook(auto.id, auto.webhookToken!)}>{copiedId === auto.id ? "Copied URL" : "Copy webhook"}</button>}
+                      <button type="button" className={act} disabled={busy} onClick={() => void runAction(auto.id, () => onDeleteAutomation(auto.id))}>Delete</button>
+                    </Job>
+                  );
+                })}
+              </Group>
+            )}
+            {filter === "renewals" && subscriptions.length > 0 && (
+              <Group name="Renewals">
+                {subscriptions.map((sub) => (
+                  <Job key={sub.id} icon={<CreditCard />} title={sub.vendor} sub={sub.nextRenewalAt ? `Renews ${new Date(sub.nextRenewalAt).toLocaleDateString()}` : "Renewal date pending"} fact={`${sub.amount} ${sub.currency}`} />
+                ))}
+              </Group>
             )}
           </div>
         </div>
 
         {/* Right Sticky Rail: System Vitals + Peer A2A Hub */}
-        <aside className="space-y-4 xl:sticky xl:top-6 xl:col-span-4 2xl:col-span-3" aria-label="Autopilot status and peer pairing">
+        <aside className="space-y-4" aria-label="Autopilot status and peer pairing">
           {/* System Vitals Panel */}
           <div className="rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-5">
             <div className="flex items-baseline justify-between gap-2">

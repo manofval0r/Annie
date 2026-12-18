@@ -162,14 +162,14 @@ fun GroupHeading(name: String) {
 
 // ---- the empty chat ----
 
-private val SUN = listOf("....y....", ".y.....y.", "...ooo...", "..ooooo..", "y.ooooo.y", "..ooooo..", "...ooo...", ".y.....y.", "....y....")
-private val CAL = listOf(".c.....c.", "ccccccccc", "ccccccccc", "w.w.w.w.w", "wwwwwwwww", "w.w.c.w.w", "wwwwwwwww", "w.w.w.w.w", "wwwwwwwww")
-private val BELL = listOf("....y....", "...ooo...", "..yoooo..", "..yoooo..", "..yoooo..", ".yoooooo.", ".ooooooo.", ".........", "....s....")
-private val COIN = listOf("..ooooo..", ".oyyyyyo.", "oyyoooyyo", "oyoyyyyyo", "oyyoooyyo", "oyyyyyoyo", "oyyoooyyo", ".oyyyyyo.", "..ooooo..")
+internal val SUN = listOf("....y....", ".y.....y.", "...ooo...", "..ooooo..", "y.ooooo.y", "..ooooo..", "...ooo...", ".y.....y.", "....y....")
+internal val CAL = listOf(".c.....c.", "ccccccccc", "ccccccccc", "w.w.w.w.w", "wwwwwwwww", "w.w.c.w.w", "wwwwwwwww", "w.w.w.w.w", "wwwwwwwww")
+internal val BELL = listOf("....y....", "...ooo...", "..yoooo..", "..yoooo..", "..yoooo..", ".yoooooo.", ".ooooooo.", ".........", "....s....")
+internal val COIN = listOf("..ooooo..", ".oyyyyyo.", "oyyoooyyo", "oyoyyyyyo", "oyyoooyyo", "oyyyyyoyo", "oyyoooyyo", ".oyyyyyo.", "..ooooo..")
 private val INK = mapOf('y' to Color(0xFFFFD166), 'o' to Color(0xFFFFB02E), 'c' to Color(0xFFE5685F), 'w' to Color(0xFFF4F6F8), 's' to Color(0xFFAEB9C8))
 
 @Composable
-private fun Pixels(rows: List<String>, size: androidx.compose.ui.unit.Dp) {
+internal fun Pixels(rows: List<String>, size: androidx.compose.ui.unit.Dp) {
     Canvas(Modifier.size(size)) {
         val s = this.size.width / 9
         rows.forEachIndexed { y, r -> r.forEachIndexed { x, c -> INK[c]?.let { drawRect(it, Offset(x * s, y * s), Size(s + .5f, s + .5f)) } } }
