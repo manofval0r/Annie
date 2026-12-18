@@ -1793,7 +1793,7 @@ export default function App() {
   ];
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#0D0E11] text-[#F4F6F8]">
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--a-bg)] text-[var(--a-ink)]">
       {/* Slim rail on wide screens. The brand and search live in the menu; account and data live in Settings. */}
       <aside className="hidden w-[88px] shrink-0 flex-col items-center border-r border-[var(--a-line)] bg-[var(--a-bg)] py-4 md:flex">
         <nav className="mt-1 flex flex-col gap-1" aria-label="Primary navigation">
@@ -1886,8 +1886,8 @@ export default function App() {
                 <div
                   className={`flex items-center gap-3 rounded-full border px-4 py-2 text-[12.5px] font-bold shadow-2xl backdrop-blur-md ${
                     uiNotice.tone === "error"
-                      ? "border-red-400/50 bg-[#1A1416]/95 text-red-200"
-                      : "border-[#D6DCE2]/30 bg-[#14161B]/95 text-[#F4F6F8]"
+                      ? "border-[var(--a-err)]/50 bg-[var(--a-card)]/95 text-[var(--a-err)]"
+                      : "border-[var(--a-ink)]/30 bg-[var(--a-bar)]/95 text-[var(--a-ink)]"
                   }`}
                 >
                   <span>{uiNotice.text}</span>
@@ -1915,17 +1915,17 @@ export default function App() {
                 className="pointer-events-none fixed right-[132px] top-4 z-30 hidden sm:flex"
               >
                 <div
-                  className={`flex items-center gap-3 rounded-xl border bg-[#14161B]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
-                    busy ? "border-[#F4F6F8]/45" : "border-[#A8B0B8]/25"
+                  className={`flex items-center gap-3 rounded-xl border bg-[var(--a-bar)]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
+                    busy ? "border-[var(--a-ink)]/45" : "border-[var(--a-mute)]/25"
                   }`}
                 >
                   <span
                     className={`h-4 w-1 rounded-full transition-colors ${
-                      busy ? "animate-pulse bg-[#F4F6F8]" : "bg-[#A8B0B8]/65"
+                      busy ? "animate-pulse bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/65"
                     }`}
                   />
                   <div className="min-w-[124px]">
-                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
+                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
                       {busy ? "Running" : "Active Tool"}
                     </div>
                     <div className="relative h-4 overflow-hidden">
@@ -1936,7 +1936,7 @@ export default function App() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -8 }}
                           transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
-                          className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
+                          className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[var(--a-ink)]"
                         >
                           {busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
                         </motion.span>
@@ -1964,7 +1964,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setHistoryRevealed(true)}
-                        className="mb-6 inline-flex min-h-[34px] items-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20]/80 px-4 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                        className="mb-6 inline-flex min-h-[34px] items-center gap-2 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-card)]/80 px-4 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)]"
                       >
                         <span>↑</span>
                         <span>
@@ -1975,10 +1975,10 @@ export default function App() {
                     <motion.div layoutId="annie-mascot-hero" className="mb-4">
                       <AnnieMascot size={84} state={busy ? "thinking" : "idle"} moodOverride={mascotMood} />
                     </motion.div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-[var(--a-ink)]">
                       What should I handle?
                     </h1>
-                    <p className="mt-2 max-w-md text-[15px] leading-relaxed text-[#A8B0B8]">
+                    <p className="mt-2 max-w-md text-[15px] leading-relaxed text-[var(--a-mute)]">
                       Ask once. I schedule your calendar, check weather and routes before you leave,
                       triage bills, remember notes, and pull updates from your connected accounts.
                     </p>
@@ -1988,7 +1988,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void handleSend(prompt)}
-                            className="flex min-h-[54px] w-full items-center px-4 py-3 text-left text-[13.5px] font-semibold text-[#D6DCE2] transition hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F4F6F8]"
+                            className="flex min-h-[54px] w-full items-center px-4 py-3 text-left text-[13.5px] font-semibold text-[var(--a-ink)] transition hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--a-ink)]"
                           >
                             {prompt}
                           </button>
@@ -2012,9 +2012,9 @@ export default function App() {
                             }}
                             type="button"
                             onClick={() => setExpandedFillers((prev) => ({ ...prev, [turn.id]: true }))}
-                            className="flex items-center gap-2 self-start rounded-lg px-2 py-1 text-[12px] font-semibold text-[#A8B0B8] transition hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                            className="flex items-center gap-2 self-start rounded-lg px-2 py-1 text-[12px] font-semibold text-[var(--a-mute)] transition hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
                           >
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#A8B0B8]/40" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--a-mute)]/40" />
                             <span>Quick chat: &ldquo;{turn.user.text}&rdquo;</span>
                             {turn.channel !== "web" && (
                               <span className="capitalize opacity-70">· via {turn.channel}</span>
@@ -2034,10 +2034,10 @@ export default function App() {
                           className="flex flex-col gap-3"
                         >
                           {showGroupHeader && (
-                            <div className="flex items-center gap-2 pt-1 text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
-                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
+                            <div className="flex items-center gap-2 pt-1 text-[11px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
+                              <span className="h-px flex-1 bg-[var(--a-mute)]/15" />
                               <span>{turn.group}</span>
-                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
+                              <span className="h-px flex-1 bg-[var(--a-mute)]/15" />
                             </div>
                           )}
 
@@ -2057,11 +2057,11 @@ export default function App() {
                                   ))}
                                 </ul>
                               )}
-                              <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11] selection:bg-[#0D0E11] selection:text-[#F4F6F8]">
+                              <div className="rounded-2xl rounded-br-md bg-[var(--a-inv)] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[var(--a-on)] selection:bg-[var(--a-bg)] selection:text-[var(--a-ink)]">
                                 {turn.user.text}
                               </div>
                               {turn.channel !== "web" && (
-                                <span className="pr-1 text-[11px] font-bold capitalize text-[#A8B0B8]">
+                                <span className="pr-1 text-[11px] font-bold capitalize text-[var(--a-mute)]">
                                   via {turn.channel} · {formatClock(turn.user.ts)}
                                 </span>
                               )}
@@ -2074,8 +2074,8 @@ export default function App() {
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ duration: 0.16 }}
-                              className={`group/reply w-full selection:bg-[#F4F6F8]/20 selection:text-[#F4F6F8] ${
-                                turn.group !== "General" ? "border-l-2 border-[#A8B0B8]/25 pl-4" : "pl-1"
+                              className={`group/reply w-full selection:bg-[var(--a-inv)]/20 selection:text-[var(--a-ink)] ${
+                                turn.group !== "General" ? "border-l-2 border-[var(--a-mute)]/25 pl-4" : "pl-1"
                               }`}
                             >
                               <MarkdownText content={m.text} />
@@ -2096,7 +2096,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => setTab("reminders")}
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 text-[12.5px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-card)] px-3.5 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]"
                                       >
                                         <Check className="h-3.5 w-3.5" />
                                         Synced to Calendar
@@ -2105,7 +2105,7 @@ export default function App() {
                                       <a
                                         href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
                                         download
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-bold text-[var(--a-on)]"
                                       >
                                         <Download className="h-3.5 w-3.5" />
                                         Calendar File
@@ -2117,7 +2117,7 @@ export default function App() {
                                         href={m.mapsUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-bold text-[var(--a-on)]"
                                       >
                                         <ExternalLink className="h-3.5 w-3.5" />
                                         Open Directions
@@ -2125,7 +2125,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => void handleSpeak(m.text)}
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/30 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--a-mute)]/30 px-3.5 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]"
                                       >
                                         <Volume2 className="h-3.5 w-3.5" />
                                         Speak Alert
@@ -2149,7 +2149,7 @@ export default function App() {
                                     disabled={busy}
                                     onClick={() => void handleSend(turn.user.text)}
                                     title="Retry this prompt"
-                                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8] disabled:opacity-40"
+                                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 px-2 py-0.5 text-[11.5px] font-bold text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/50 hover:text-[var(--a-ink)] disabled:opacity-40"
                                   >
                                     <RefreshCw className="h-3 w-3" />
                                     Retry
@@ -2159,7 +2159,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => copyText(`reply-${m.id}`, m.text)}
                                   title="Copy response"
-                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8]"
+                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 px-2 py-0.5 text-[11.5px] font-bold text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/50 hover:text-[var(--a-ink)]"
                                 >
                                   {copiedKey === `reply-${m.id}` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                                   {copiedKey === `reply-${m.id}` ? "Copied" : "Copy"}
@@ -2175,9 +2175,9 @@ export default function App() {
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleSend(fu)}
-                                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#A8B0B8]/20 bg-[#14161B] px-3 py-1 text-[12px] font-semibold text-[#D6DCE2] transition hover:border-[#F4F6F8]/60 hover:bg-[#1A1C20] hover:text-[#F4F6F8] disabled:opacity-40"
+                                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--a-mute)]/20 bg-[var(--a-bar)] px-3 py-1 text-[12px] font-semibold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/60 hover:bg-[var(--a-card)] hover:text-[var(--a-ink)] disabled:opacity-40"
                                     >
-                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
+                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--a-mute)]" />
                                       <span>{fu}</span>
                                     </button>
                                   ))}
@@ -2189,13 +2189,13 @@ export default function App() {
                       );
                     })}
                     {busy && messages[messages.length - 1]?.role === "user" && (
-                      <div className="w-full max-w-2xl animate-pulse space-y-2.5 rounded-2xl border border-[#A8B0B8]/15 bg-[#14161B] p-4">
-                        <div className="flex items-center gap-2 text-[12px] font-bold text-[#D6DCE2]">
-                          <span className="h-2 w-2 rounded-full bg-[#F4F6F8]" />
+                      <div className="w-full max-w-2xl animate-pulse space-y-2.5 rounded-2xl border border-[var(--a-mute)]/15 bg-[var(--a-bar)] p-4">
+                        <div className="flex items-center gap-2 text-[12px] font-bold text-[var(--a-ink)]">
+                          <span className="h-2 w-2 rounded-full bg-[var(--a-inv)]" />
                           <span>{workingStatus}</span>
                         </div>
-                        <div className="h-3 w-3/4 rounded bg-[#1A1C20]" />
-                        <div className="h-3 w-1/2 rounded bg-[#1A1C20]" />
+                        <div className="h-3 w-3/4 rounded bg-[var(--a-card)]" />
+                        <div className="h-3 w-1/2 rounded bg-[var(--a-card)]" />
                       </div>
                     )}
                     <div ref={chatBottomRef} className="h-40 shrink-0" aria-hidden="true" />
@@ -2213,11 +2213,11 @@ export default function App() {
                 transition={{ duration: 0.18 }}
                 className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-8 sm:px-6 lg:px-10"
               >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[#A8B0B8]/12 pb-5">
+                <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--a-mute)]/12 pb-5">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8B0B8]">Connected Ecosystem</p>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--a-mute)]">Connected Ecosystem</p>
                     <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">Integrations</h1>
-                    <p className="mt-1 text-[14px] text-[#A8B0B8]">
+                    <p className="mt-1 text-[14px] text-[var(--a-mute)]">
                       Connect once on the web. Every linked channel shares one AES-256-GCM vault.
                     </p>
                   </div>
@@ -2226,7 +2226,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void refreshConnections()}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-5 text-[13px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-5 text-[13px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                       >
                         <Check className="h-4 w-4" />
                         Google Connected
@@ -2235,7 +2235,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void handleGoogleConnect()}
-                        className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                        className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-5 text-[13px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                       >
                         Connect Google
                       </button>
@@ -2243,7 +2243,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setTab("devices")}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-5 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-mute)]/30 px-5 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                     >
                       <Smartphone className="h-4 w-4" />
                       Manage Devices
@@ -2255,13 +2255,13 @@ export default function App() {
                 <SpotlightCard className="mb-6 p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="max-w-3xl">
-                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
+                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
                         {INTEGRATION_SPOTLIGHTS[spotlightIdx].eyebrow}
                       </div>
-                      <div className="mt-1 text-[17px] font-extrabold text-[#F4F6F8]">
+                      <div className="mt-1 text-[17px] font-extrabold text-[var(--a-ink)]">
                         {INTEGRATION_SPOTLIGHTS[spotlightIdx].title}
                       </div>
-                      <p className="mt-1 text-[13.5px] leading-relaxed text-[#D6DCE2]">
+                      <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--a-ink)]">
                         {INTEGRATION_SPOTLIGHTS[spotlightIdx].desc}
                       </p>
                     </div>
@@ -2273,7 +2273,7 @@ export default function App() {
                           onClick={() => setSpotlightIdx(i)}
                           aria-label={`Spotlight ${i + 1}`}
                           className={`h-2 rounded-full transition-all ${
-                            spotlightIdx === i ? "w-6 bg-[#F4F6F8]" : "w-2 bg-[#A8B0B8]/35 hover:bg-[#D6DCE2]"
+                            spotlightIdx === i ? "w-6 bg-[var(--a-inv)]" : "w-2 bg-[var(--a-mute)]/35 hover:bg-[var(--a-ink)]"
                           }`}
                         />
                       ))}
@@ -2285,13 +2285,13 @@ export default function App() {
                 <div className="mb-6 grid gap-4 lg:grid-cols-2">
                   <form
                     onSubmit={(e) => void handleSaveHomePlace(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                         Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
                       </div>
-                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                         Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
                       </p>
                     </div>
@@ -2302,12 +2302,12 @@ export default function App() {
                         onChange={(e) => setHomeAddress(e.target.value)}
                         placeholder="City or address (e.g. Ikeja, Lagos)"
                         aria-label="Home city or address"
-                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingHome || !homeAddress.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingHome ? "Saving..." : "Save Home"}
                       </button>
@@ -2316,19 +2316,19 @@ export default function App() {
 
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                           Vault Keys &amp; Webhooks
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                           Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
                         </p>
                       </div>
                       {discordConfigured && (
-                        <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[10.5px] font-bold text-[#F4F6F8]">
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
                           Discord Ready
                         </span>
                       )}
@@ -2338,7 +2338,7 @@ export default function App() {
                         aria-label="Credential provider"
                         value={credProvider}
                         onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
-                        className="h-[42px] shrink-0 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
                       >
                         <option value="github">GitHub PAT</option>
                         <option value="treg">Treg Token</option>
@@ -2350,12 +2350,12 @@ export default function App() {
                         onChange={(e) => setCredToken(e.target.value)}
                         placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
                         aria-label="Token or webhook URL"
-                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingCred || !credToken.trim()}
-                        className="h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingCred ? "Saving..." : "Save"}
                       </button>
@@ -2364,16 +2364,16 @@ export default function App() {
 
                   <form
                     onSubmit={(e) => void handleAddMcpClient(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                           Remote MCP Servers
                         </span>
-                        <span className="tabular-nums text-[11px] font-semibold text-[#D6DCE2]">{mcpServers.length} linked</span>
+                        <span className="tabular-nums text-[11px] font-semibold text-[var(--a-ink)]">{mcpServers.length} linked</span>
                       </div>
-                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                         Attach external Streamable HTTP MCP servers (HTTPS) to discover tools.
                       </p>
                       {mcpServers.length > 0 && (
@@ -2381,14 +2381,14 @@ export default function App() {
                           {mcpServers.map((s) => (
                             <span
                               key={s.id}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 text-[11px] text-[#D6DCE2]"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 text-[11px] text-[var(--a-ink)]"
                             >
                               <span>{s.name} ({s.tools.length})</span>
                               <button
                                 type="button"
                                 aria-label={`Remove ${s.name}`}
                                 onClick={() => void handleDeleteMcpClient(s.id)}
-                                className="text-[#A8B0B8] hover:text-[#F4F6F8]"
+                                className="text-[var(--a-mute)] hover:text-[var(--a-ink)]"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -2404,7 +2404,7 @@ export default function App() {
                         onChange={(e) => setMcpUrl(e.target.value)}
                         placeholder="https://..."
                         aria-label="Remote MCP HTTPS endpoint"
-                        className="min-h-[42px] min-w-[140px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] min-w-[140px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <input
                         type="password"
@@ -2412,18 +2412,18 @@ export default function App() {
                         onChange={(e) => setMcpBearer(e.target.value)}
                         placeholder="Token (opt)"
                         aria-label="Optional MCP bearer token"
-                        className="min-h-[42px] w-24 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] w-24 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingMcp || !mcpUrl.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingMcp ? "Linking..." : "Add MCP"}
                       </button>
                     </div>
                     {mcpError && (
-                      <div role="alert" className="text-[12px] font-semibold text-red-300">
+                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
                         {mcpError}
                       </div>
                     )}
@@ -2431,14 +2431,14 @@ export default function App() {
 
                   <form
                     onSubmit={(e) => void handleConnectCaldav(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                           Apple iCloud / CalDAV
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                           {caldavAccount
                             ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
                             : "Sync Apple Calendar events using an App-Specific Password."}
@@ -2448,7 +2448,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => void handleDisconnectCaldav()}
-                          className="rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]/50"
+                          className="rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]/50"
                         >
                           Disconnect
                         </button>
@@ -2461,7 +2461,7 @@ export default function App() {
                         onChange={(e) => setCaldavServer(e.target.value)}
                         placeholder="https://caldav.icloud.com"
                         aria-label="CalDAV server URL"
-                        className="min-h-[42px] w-44 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] w-44 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <input
                         type="text"
@@ -2469,7 +2469,7 @@ export default function App() {
                         onChange={(e) => setCaldavUser(e.target.value)}
                         placeholder="Apple ID email"
                         aria-label="CalDAV username or Apple ID"
-                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <input
                         type="password"
@@ -2477,18 +2477,18 @@ export default function App() {
                         onChange={(e) => setCaldavPass(e.target.value)}
                         placeholder="App password"
                         aria-label="CalDAV app-specific password"
-                        className="min-h-[42px] w-32 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] w-32 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingCaldav ? "Syncing..." : "Connect"}
                       </button>
                     </div>
                     {caldavError && (
-                      <div role="alert" className="text-[12px] font-semibold text-red-300">
+                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
                         {caldavError}
                       </div>
                     )}
@@ -2496,7 +2496,7 @@ export default function App() {
                 </div>
 
                 {/* Filter Tabs + Linked Counter */}
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#A8B0B8]/15 pb-3">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--a-mute)]/15 pb-3">
                   <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter integrations">
                     {(["all", "connected", "services", "channels"] as IntegrationFilter[]).map((f) => {
                       const active = integFilter === f;
@@ -2507,10 +2507,10 @@ export default function App() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setIntegFilter(f)}
-                          className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+                          className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
                             active
-                              ? "bg-[#F4F6F8] text-[#0D0E11]"
-                              : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                              ? "bg-[var(--a-inv)] text-[var(--a-on)]"
+                              : "text-[var(--a-mute)] hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
                           }`}
                         >
                           {f}
@@ -2518,13 +2518,13 @@ export default function App() {
                       );
                     })}
                   </div>
-                  <div className="text-[13px] font-bold text-[#A8B0B8]">
+                  <div className="text-[13px] font-bold text-[var(--a-mute)]">
                     {connectedKeys.size} of {INTEGRATION_CATALOG.length} active
                   </div>
                 </div>
 
                 {filteredIntegrations.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
+                  <SpotlightCard className="p-6 text-[14.5px] text-[var(--a-mute)]">
                     No connected accounts yet. Click Connect Google above to link Gmail, Calendar, and Search Console.
                   </SpotlightCard>
                 ) : (
@@ -2541,45 +2541,45 @@ export default function App() {
                             <div
                               className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors ${
                                 isLinked
-                                  ? "border-[#F4F6F8]/40 bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "border-[#A8B0B8]/20 bg-[#0D0E11] text-[#D6DCE2]"
+                                  ? "border-[var(--a-ink)]/40 bg-[var(--a-inv)] text-[var(--a-on)]"
+                                  : "border-[var(--a-mute)]/20 bg-[var(--a-bg)] text-[var(--a-ink)]"
                               }`}
                             >
                               <Icon className="h-5 w-5" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[15px] font-bold text-[#F4F6F8]">{name}</span>
+                                <span className="text-[15px] font-bold text-[var(--a-ink)]">{name}</span>
                                 <button
                                   type="button"
                                   onClick={() => setExpandedInteg(isExpanded ? null : key)}
                                   aria-expanded={isExpanded}
-                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-[12px] font-bold text-[#D6DCE2] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-[12px] font-bold text-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                 >
                                   <span
                                     className={`h-0.5 w-3 rounded-full ${
-                                      isLinked ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/35"
+                                      isLinked ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/35"
                                     }`}
                                   />
                                   <span>{isLinked ? "Linked" : category === "channels" ? "Channel" : "Ready"}</span>
                                   <ChevronDown
-                                    className={`h-3.5 w-3.5 text-[#A8B0B8] transition-transform duration-200 ${
+                                    className={`h-3.5 w-3.5 text-[var(--a-mute)] transition-transform duration-200 ${
                                       isExpanded ? "rotate-180" : ""
                                     }`}
                                   />
                                 </button>
                               </div>
-                              <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{desc}</p>
+                              <p className="mt-1 text-[13px] leading-snug text-[var(--a-mute)]">{desc}</p>
 
                               {canTry && !isExpanded && testPrompt && (
                                 <div className="mt-3 flex items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => handleTryIntegration(testPrompt)}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                   >
                                     <span>Try in Chat</span>
-                                    <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
+                                    <ArrowUpRight className="h-3.5 w-3.5 text-[var(--a-mute)]" />
                                   </button>
                                 </div>
                               )}
@@ -2594,15 +2594,15 @@ export default function App() {
                                     transition={DROPDOWN_TRANSITION}
                                     className="overflow-hidden"
                                   >
-                                    <div className="mt-3 border-t border-[#A8B0B8]/15 pt-3 text-[12.5px] leading-relaxed text-[#D6DCE2]">
+                                    <div className="mt-3 border-t border-[var(--a-mute)]/15 pt-3 text-[12.5px] leading-relaxed text-[var(--a-ink)]">
                                       <div>{setupHint}</div>
-                                      <div className="mt-1.5 text-[#A8B0B8]">Scope: {scopes}</div>
+                                      <div className="mt-1.5 text-[var(--a-mute)]">Scope: {scopes}</div>
                                       <div className="mt-3 flex flex-wrap gap-2">
                                         {canTry && testPrompt && (
                                           <button
                                             type="button"
                                             onClick={() => handleTryIntegration(testPrompt)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                           >
                                             <span>Try in Chat</span>
                                             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -2612,7 +2612,7 @@ export default function App() {
                                           <button
                                             type="button"
                                             onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                            className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                           >
                                             Connect Google
                                           </button>
@@ -2621,7 +2621,7 @@ export default function App() {
                                           <button
                                             type="button"
                                             onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full border border-[#A8B0B8]/30 px-4 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                            className="min-h-[44px] rounded-full border border-[var(--a-mute)]/30 px-4 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                           >
                                             Reconnect
                                           </button>
@@ -2630,7 +2630,7 @@ export default function App() {
                                           <button
                                             type="button"
                                             onClick={() => void handlePairPhone()}
-                                            className="min-h-[44px] rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                            className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                           >
                                             Generate Link Code
                                           </button>
@@ -2639,7 +2639,7 @@ export default function App() {
                                           <button
                                             type="button"
                                             onClick={() => copyText("mcp", `${window.location.origin}/mcp`)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#A8B0B8]/30 px-4 text-[12.5px] font-bold text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--a-mute)]/30 px-4 text-[12.5px] font-bold text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                                           >
                                             {copiedKey === "mcp" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                                             Copy /mcp URL
@@ -2660,35 +2660,35 @@ export default function App() {
                 )}
 
                 {/* Built Into Annie (Zero Setup) Section */}
-                <div className="mt-8 border-t border-[#A8B0B8]/15 pt-6">
+                <div className="mt-8 border-t border-[var(--a-mute)]/15 pt-6">
                   <div className="mb-4 flex items-end justify-between gap-2">
                     <div>
-                      <h2 className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">
+                      <h2 className="text-[17px] font-extrabold tracking-tight text-[var(--a-ink)]">
                         Built Into Annie
                       </h2>
-                      <p className="mt-0.5 text-[13px] text-[#A8B0B8]">
+                      <p className="mt-0.5 text-[13px] text-[var(--a-mute)]">
                         Ready out of the box — no sign-in or API keys needed.
                       </p>
                     </div>
-                    <span className="text-[12px] font-bold text-[#A8B0B8]">{BUILTIN_TOOLS.length} included</span>
+                    <span className="text-[12px] font-bold text-[var(--a-mute)]">{BUILTIN_TOOLS.length} included</span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {BUILTIN_TOOLS.map((tool) => (
                       <SpotlightCard key={tool.key} className="flex flex-col justify-between gap-3 p-4">
                         <div>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[14.5px] font-bold text-[#F4F6F8]">{tool.name}</span>
-                            <span className="text-[11.5px] font-bold text-[#A8B0B8]">Included</span>
+                            <span className="text-[14.5px] font-bold text-[var(--a-ink)]">{tool.name}</span>
+                            <span className="text-[11.5px] font-bold text-[var(--a-mute)]">Included</span>
                           </div>
-                          <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{tool.desc}</p>
+                          <p className="mt-1 text-[13px] leading-snug text-[var(--a-mute)]">{tool.desc}</p>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleTryIntegration(tool.prompt)}
-                          className="inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
+                          className="inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]"
                         >
                           <span>Try in Chat</span>
-                          <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
+                          <ArrowUpRight className="h-3.5 w-3.5 text-[var(--a-mute)]" />
                         </button>
                       </SpotlightCard>
                     ))}
@@ -2698,7 +2698,7 @@ export default function App() {
             )}
 
             {tab === "reminders" && (
-              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Autopilot...</div>}>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[var(--a-mute)]">Loading Autopilot...</div>}>
                 <AutopilotView
                   automations={automations}
                   reminders={reminders}
@@ -2746,7 +2746,7 @@ export default function App() {
             )}
 
             {tab === "devices" && (
-              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Devices...</div>}>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[var(--a-mute)]">Loading Devices...</div>}>
                 <DevicesView
                   devices={devices}
                   devicesLoading={devicesLoading}
@@ -2777,12 +2777,12 @@ export default function App() {
                   <div>
                     <div className="flex items-center gap-2.5">
                       <h1 className="text-2xl font-extrabold tracking-tight">Activity & Safety</h1>
-                      <span className="flex items-center gap-1.5 text-[12px] font-bold text-[#A8B0B8]">
-                        <span className={`h-1.5 w-1.5 rounded-full ${sseConnected || traces.length > 0 ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/40"}`} />
+                      <span className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--a-mute)]">
+                        <span className={`h-1.5 w-1.5 rounded-full ${sseConnected || traces.length > 0 ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/40"}`} />
                         {sseConnected ? "Live" : "Synced"}
                       </span>
                     </div>
-                    <p className="mt-1 text-[14.5px] text-[#A8B0B8]">
+                    <p className="mt-1 text-[14.5px] text-[var(--a-mute)]">
                       See every step Annie took, what it blocked, and verify nothing was tampered with.
                     </p>
                   </div>
@@ -2791,7 +2791,7 @@ export default function App() {
                       type="button"
                       onClick={() => void handleTrapTest()}
                       disabled={busy}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--a-inv)] px-4 text-[13px] font-bold text-[var(--a-on)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                     >
                       <Zap className="h-4 w-4" />
                       Test Safety Guard
@@ -2803,7 +2803,7 @@ export default function App() {
                         void refreshWatchers();
                       }}
                       aria-label="Refresh activity"
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-mute)]/30 bg-[var(--a-card)] px-4 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                     >
                       <RefreshCw className="h-4 w-4" />
                       Refresh
@@ -2811,7 +2811,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void handleKill()}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#D6DCE2]/35 bg-transparent px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-ink)]/35 bg-transparent px-4 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                     >
                       <ShieldAlert className="h-4 w-4" />
                       Stop Run
@@ -2822,14 +2822,14 @@ export default function App() {
                 {/* Background Watchers (5-Min Cloudflare Cron) */}
                 {watchers.length > 0 && (
                   <div className="mb-5 space-y-2">
-                    <div className="text-[12px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">
+                    <div className="text-[12px] font-extrabold uppercase tracking-wider text-[var(--a-mute)]">
                       Background Watchers (5m Cron)
                     </div>
                     {watchers.map((w) => (
                       <SpotlightCard key={w.id} className="flex flex-wrap items-center justify-between gap-3 p-3.5">
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{w.label || w.url}</div>
-                          <div className="truncate font-mono text-[11px] text-[#A8B0B8]">
+                          <div className="truncate text-[13.5px] font-bold text-[var(--a-ink)]">{w.label || w.url}</div>
+                          <div className="truncate font-mono text-[11px] text-[var(--a-mute)]">
                             {w.id} · {w.status} · hash {w.lastHash || "pending"} · {w.changeCount ?? 0} change(s)
                           </div>
                         </div>
@@ -2852,7 +2852,7 @@ export default function App() {
                                     setBusyWatcherId(null);
                                   }
                                 }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] disabled:opacity-40"
+                                className="min-h-[34px] rounded-lg border border-[var(--a-mute)]/25 px-3 text-[12px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] disabled:opacity-40"
                               >
                                 {busyWatcherId === w.id ? "Checking..." : "Check Now"}
                               </button>
@@ -2872,7 +2872,7 @@ export default function App() {
                                     setBusyWatcherId(null);
                                   }
                                 }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
+                                className="min-h-[34px] rounded-lg border border-[var(--a-mute)]/20 px-3 text-[12px] font-bold text-[var(--a-mute)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
                               >
                                 Stop
                               </button>
@@ -2887,16 +2887,16 @@ export default function App() {
                 {/* Minimal Telemetry Ribbon */}
                 <div className="mb-5 grid grid-cols-3 gap-3">
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Actions Run</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{uniqueRunCount}</div>
+                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Actions Run</div>
+                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{uniqueRunCount}</div>
                   </SpotlightCard>
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Steps Logged</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{traces.length}</div>
+                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Steps Logged</div>
+                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{traces.length}</div>
                   </SpotlightCard>
                   <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Threats Blocked</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{quarantinedCount}</div>
+                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Threats Blocked</div>
+                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{quarantinedCount}</div>
                   </SpotlightCard>
                 </div>
 
@@ -2911,10 +2911,10 @@ export default function App() {
                         role="tab"
                         aria-selected={active}
                         onClick={() => setMonitorFilter(f)}
-                        className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+                        className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
                           active
-                            ? "bg-[#F4F6F8] text-[#0D0E11]"
-                            : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                            ? "bg-[var(--a-inv)] text-[var(--a-on)]"
+                            : "text-[var(--a-mute)] hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
                         }`}
                       >
                         {f}
@@ -2924,7 +2924,7 @@ export default function App() {
                 </div>
 
                 {runGroups.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
+                  <SpotlightCard className="p-6 text-[14.5px] text-[var(--a-mute)]">
                     No runs recorded yet. Send a message in Chat or click Test Trap Injection above.
                   </SpotlightCard>
                 ) : (
@@ -2935,34 +2935,34 @@ export default function App() {
                       return (
                         <SpotlightCard
                           key={run.runId}
-                          className={`p-0 ${run.hasWarn ? "border-[#F4F6F8]/40" : ""}`}
+                          className={`p-0 ${run.hasWarn ? "border-[var(--a-ink)]/40" : ""}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                             <button
                               type="button"
                               onClick={() => setExpandedRunId(isExpanded ? null : run.runId)}
                               aria-expanded={isExpanded}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
                             >
                               <span
                                 className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                  run.hasWarn ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/60"
+                                  run.hasWarn ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/60"
                                 }`}
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2 text-[14px] font-extrabold text-[#F4F6F8]">
+                                <div className="flex flex-wrap items-center gap-2 text-[14px] font-extrabold text-[var(--a-ink)]">
                                   <span>{run.runId}</span>
-                                  <span className="text-[12px] font-semibold text-[#A8B0B8]">
+                                  <span className="text-[12px] font-semibold text-[var(--a-mute)]">
                                     · {run.events.length} steps {run.latestTs ? `· ${formatClock(run.latestTs)}` : ""}
                                   </span>
                                   {run.hasWarn && (
-                                    <span className="text-[11.5px] font-bold text-[#F4F6F8]">· Quarantined</span>
+                                    <span className="text-[11.5px] font-bold text-[var(--a-ink)]">· Quarantined</span>
                                   )}
                                 </div>
-                                <div className="mt-0.5 truncate text-[13px] text-[#D6DCE2]">{run.headline}</div>
+                                <div className="mt-0.5 truncate text-[13px] text-[var(--a-ink)]">{run.headline}</div>
                               </div>
                               <ChevronDown
-                                className={`h-4 w-4 shrink-0 text-[#A8B0B8] transition-transform duration-200 ${
+                                className={`h-4 w-4 shrink-0 text-[var(--a-mute)] transition-transform duration-200 ${
                                   isExpanded ? "rotate-180" : ""
                                 }`}
                               />
@@ -2971,10 +2971,10 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => void handleVerifyRun(run.runId)}
-                              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+                              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
                                 verified?.valid
-                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "border border-[#A8B0B8]/30 text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                                  ? "bg-[var(--a-inv)] text-[var(--a-on)]"
+                                  : "border border-[var(--a-mute)]/30 text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)]"
                               }`}
                             >
                               <ShieldCheck className="h-3.5 w-3.5" />
@@ -2996,28 +2996,28 @@ export default function App() {
                                 animate={{ opacity: 1, height: "auto" }}
                                 exit={{ opacity: 0, height: 0 }}
                                 transition={DROPDOWN_TRANSITION}
-                                className="overflow-hidden border-t border-[#A8B0B8]/15"
+                                className="overflow-hidden border-t border-[var(--a-mute)]/15"
                               >
                                 <div className="px-5 py-4">
-                                  <ol className="relative border-l border-[#A8B0B8]/25 pl-5">
+                                  <ol className="relative border-l border-[var(--a-mute)]/25 pl-5">
                                     {run.events.map((ev) => (
                                       <li key={`${ev.runId}:${ev.seq}`} className="mb-4 last:mb-0">
                                         <span
-                                          className={`absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border border-[#0D0E11] ${
-                                            ev.warn ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]"
+                                          className={`absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border border-[var(--a-bg)] ${
+                                            ev.warn ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]"
                                           }`}
                                         />
-                                        <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-[#F4F6F8]">
+                                        <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-[var(--a-ink)]">
                                           <span>#{ev.seq} {humanizeStepType(ev.type)}</span>
                                           {ev.ts && (
-                                            <span className="font-normal text-[#A8B0B8]">· {formatClock(ev.ts)}</span>
+                                            <span className="font-normal text-[var(--a-mute)]">· {formatClock(ev.ts)}</span>
                                           )}
                                         </div>
-                                        <div className="mt-0.5 text-[13px] leading-relaxed text-[#D6DCE2]">
+                                        <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--a-ink)]">
                                           {ev.summary}
                                         </div>
                                         {ev.hash && (
-                                          <div className="mt-1 truncate text-[11.5px] text-[#A8B0B8]">
+                                          <div className="mt-1 truncate text-[11.5px] text-[var(--a-mute)]">
                                             SHA-256: {ev.hash.slice(0, 24)}…
                                           </div>
                                         )}
@@ -3060,7 +3060,7 @@ export default function App() {
 
         {/* Mobile Thumb-Zone Bottom Bar */}
         <nav
-          className="grid shrink-0 grid-cols-5 border-t border-[#A8B0B8]/15 bg-[#0D0E11] pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="grid shrink-0 grid-cols-5 border-t border-[var(--a-mute)]/15 bg-[var(--a-bg)] pb-[env(safe-area-inset-bottom)] md:hidden"
           aria-label="Mobile navigation"
         >
           {navItems.map(({ key, label, Icon }) => {
@@ -3071,8 +3071,8 @@ export default function App() {
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 text-[11.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F4F6F8] ${
-                  active ? "text-[#F4F6F8]" : "text-[#A8B0B8]"
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 text-[11.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--a-ink)] ${
+                  active ? "text-[var(--a-ink)]" : "text-[var(--a-mute)]"
                 }`}
               >
                 <Icon className="h-[18px] w-[18px]" />
