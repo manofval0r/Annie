@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -153,7 +154,10 @@ private fun toneColor(tone: String): Color {
 fun MenuCard(menu: Menu, query: String, onPick: (MenuRow) -> Unit, modifier: Modifier = Modifier, none: String? = null) {
     Surface(modifier.fillMaxWidth().padding(bottom = 8.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
         Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(6.dp)) {
-            Text(menu.title, Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (menu.slash) "/" else "#", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Black)
+                Text(menu.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (menu.rows.isEmpty()) Text(
                 none ?: "No ${if (menu.slash) "command" else "tag"} called \"$query\". Keep typing to ask Annie directly.",
                 Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -166,7 +170,7 @@ fun MenuCard(menu: Menu, query: String, onPick: (MenuRow) -> Unit, modifier: Mod
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onPick(row) },
                         contentAlignment = Alignment.Center,
                     ) { Text("${row.count} more commands", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    is MenuRow.Cmd -> MenuLine("/", "/" + row.s.command, row.s.description, InputMenu.groupTone(row.s.group), if (row.s.runsNow) "runs now" else null) { onPick(row) }
+                    is MenuRow.Cmd -> MenuLine(MenuIcons.of(row.s.command), "/" + row.s.command, row.s.description, InputMenu.groupTone(row.s.group), if (row.s.runsNow) "runs now" else null) { onPick(row) }
                     is MenuRow.Hash -> Unit // tags are drawn as a board
                 }
             }
@@ -186,7 +190,7 @@ private fun TagBoard(menu: Menu, onPick: (MenuRow) -> Unit) {
                 val c = toneColor(InputMenu.tone(row.t))
                 Box(
                     Modifier.heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) { onPick(row) }
-                        .semantics { contentDescription = "#${row.t.tag}: ${row.t.description}" }.background(c.copy(alpha = 0.16f)).padding(horizontal = 14.dp),
+                        .semantics { contentDescription = "#${row.t.tag}: ${row.t.description}" }.padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text("#${row.t.tag}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = c) }
             }
@@ -195,15 +199,13 @@ private fun TagBoard(menu: Menu, onPick: (MenuRow) -> Unit) {
 }
 
 @Composable
-private fun MenuLine(glyph: String, name: String, desc: String, tone: String, note: String?, onClick: () -> Unit) {
+private fun MenuLine(icon: ImageVector, name: String, desc: String, tone: String, note: String?, onClick: () -> Unit) {
     val c = toneColor(tone)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(c.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Text(glyph, style = MaterialTheme.typography.titleLarge, color = c, fontWeight = FontWeight.Black)
-        }
+        Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), tint = c) }
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
