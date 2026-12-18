@@ -1,0 +1,213 @@
+{
+ "commands": [
+  {
+   "command": "brief",
+   "description": "Today at a glance",
+   "group": "Check",
+   "args": null,
+   "pinned": true,
+   "runsNow": true,
+   "screenAction": false
+  },
+  {
+   "command": "remind",
+   "description": "Set a reminder",
+   "group": "Plan",
+   "args": "what and when",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "cal",
+   "description": "Your calendar",
+   "group": "Check",
+   "args": "today, week or month",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "mail",
+   "description": "Your inbox, or search it",
+   "group": "Check",
+   "args": "what to find",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "watch",
+   "description": "Tell me when a page changes",
+   "group": "Plan",
+   "args": "a web address",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "automate",
+   "description": "Do something on repeat",
+   "group": "Plan",
+   "args": "what, and how often",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "ask-friend",
+   "description": "Plan with a friend’s Annie",
+   "group": "Plan",
+   "args": "friend and plan",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "browse",
+   "description": "Read a web page",
+   "group": "Plan",
+   "args": "a web address",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "autopilot",
+   "description": "What I’m watching for you",
+   "group": "Check",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false
+  },
+  {
+   "command": "subs",
+   "description": "Subscriptions and costs",
+   "group": "Check",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false
+  },
+  {
+   "command": "recall",
+   "description": "Find a saved note",
+   "group": "Check",
+   "args": "what to find",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "remember",
+   "description": "Keep a note",
+   "group": "Annie",
+   "args": "the note",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "quiet",
+   "description": "Quiet hours on or off",
+   "group": "Annie",
+   "args": "on or off",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "cat",
+   "description": "Play with the cat",
+   "group": "Annie",
+   "args": "nap or zoomies",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false
+  },
+  {
+   "command": "clean",
+   "description": "Clear the screen",
+   "group": "Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": true
+  },
+  {
+   "command": "stop",
+   "description": "Stop what I’m doing",
+   "group": "Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false
+  }
+ ],
+ "tags": [
+  {
+   "tag": "urgent",
+   "description": "Tell me now, even in quiet hours",
+   "group": "How urgent",
+   "pinned": true,
+   "live": false
+  },
+  {
+   "tag": "quiet",
+   "description": "Save it for the morning brief",
+   "group": "How urgent",
+   "pinned": true,
+   "live": false
+  },
+  {
+   "tag": "telegram",
+   "description": "Answer me on Telegram",
+   "group": "Send it by",
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "email",
+   "description": "Write it as an email",
+   "group": "Send it by",
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "push",
+   "description": "Answer as a notification",
+   "group": "Send it by",
+   "pinned": false,
+   "live": true
+  },
+  {
+   "tag": "discord",
+   "description": "Answer on Discord",
+   "group": "Send it by",
+   "pinned": false,
+   "live": true
+  },
+  {
+   "tag": "calendar",
+   "description": "Only look in my calendar",
+   "group": "Only look in",
+   "pinned": false,
+   "live": false
+  },
+  {
+   "tag": "gmail",
+   "description": "Only look in my mail",
+   "group": "Only look in",
+   "pinned": false,
+   "live": false
+  },
+  {
+   "tag": "autopilot",
+   "description": "Only look at what I’m watching",
+   "group": "Only look in",
+   "pinned": false,
+   "live": false
+  }
+ ]
+}
