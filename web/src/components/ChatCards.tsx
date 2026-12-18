@@ -79,6 +79,8 @@ export type UiCard =
       slots?: string[];
       seatGrid?: Array<{ id: string; row: string; col: number; status: "available" | "held" | "taken" }>;
       conflictNote?: string;
+      /** A demo agent answered. Nothing was held or booked. */
+      simulated?: boolean;
       transcript: Array<{ from: string; to: string; step: string; text: string }>;
     }
   | {
@@ -89,6 +91,29 @@ export type UiCard =
       label: string;
       lastHash: string;
       status: string;
+      was?: string;
+      now?: string;
+      lastCheckedAt?: string;
+    }
+  | {
+      type: "weather";
+      place: string;
+      tempC: number;
+      rainProbability?: number;
+      summary?: string;
+      uvIndex?: number;
+      airNote?: string;
+    }
+  | {
+      type: "web_booking";
+      cinemaName: string;
+      siteUrl: string;
+      state: "running" | "asks" | "paying" | "booked" | "stopped";
+      steps: Array<{ text: string; done: boolean }>;
+      message: string;
+      amount?: string;
+      confirmation?: string;
+      payUrl?: string;
     }
   | {
       type: "plan";
@@ -694,10 +719,62 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
+  if (card.type === "weather") {
+    return (
+      <div className="mt-3 flex items-center gap-4 rounded-xl border border-[#A8B0B8]/25 bg-[#121419] p-4">
+        <div className="text-[44px] font-black leading-none tracking-tight text-[#F4F6F8]">{Math.round(card.tempC)}°</div>
+        <div className="min-w-0 text-[13px] text-[#A8B0B8]">
+          <div className="truncate text-[15px] font-extrabold text-[#F4F6F8]">{card.place}</div>
+          {card.summary && <div>{card.summary}</div>}
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px]">
+            {card.rainProbability !== undefined && <span>{Math.round(card.rainProbability)}% chance of rain</span>}
+            {card.uvIndex !== undefined && <span>UV {Math.round(card.uvIndex)}</span>}
+            {card.airNote && <span>{card.airNote}</span>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "web_booking") {
+    const link = card.payUrl && /^https:\/\//i.test(card.payUrl) ? card.payUrl : null;
+    return (
+      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        <div className="flex items-center justify-between gap-3 border-b border-[#A8B0B8]/15 px-4 py-3">
+          <div className="min-w-0 truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.cinemaName}</div>
+          {(card.confirmation || card.amount) && (
+            <div className="shrink-0 text-[15px] font-black text-[#F4F6F8]">{card.confirmation ?? card.amount}</div>
+          )}
+        </div>
+        <ul className="space-y-1 px-4 py-3 text-[12.5px]">
+          {card.steps.map((st, i) => (
+            <li key={i} className="flex justify-between gap-3 text-[#D6DCE2]">
+              <span className="min-w-0">{st.text}</span>
+              <span className={st.done ? "text-emerald-300" : "text-[#A8B0B8]"}>{st.done ? "Done" : "Waiting"}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="border-t border-[#A8B0B8]/15 px-4 py-3 text-[12.5px] text-[#A8B0B8]">
+          {card.message}
+          {card.state === "paying" && link && (
+            <a href={link} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-[40px] items-center rounded-lg bg-[#F4F6F8] px-4 text-[13px] font-extrabold text-[#0D0E11]">
+              Open pay page
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (card.type === "a2a") {
     const VenueIcon = card.venueType === "cinema" ? Ticket : card.venueType === "restaurant" ? Utensils : Bot;
     return (
       <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
+        {card.simulated && (
+          <div className="border-b border-amber-400/25 bg-amber-500/10 px-4 py-2 text-[12px] font-bold text-amber-200">
+            Demo only. Nothing was held or booked.
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#F4F6F8] text-[#0D0E11]">
@@ -842,6 +919,13 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             <div className="font-mono text-[11px] text-[#A8B0B8]">
               {card.id} · 5m Cron · hash {card.lastHash}
             </div>
+            {(card.was || card.now) && (
+              <div className="mt-1 text-[11.5px] text-[#D6DCE2]">
+                {card.was && <span>Was: {card.was} </span>}
+                {card.now && <span>Now: {card.now}</span>}
+              </div>
+            )}
+            {card.lastCheckedAt && <div className="text-[11px] text-[#A8B0B8]">Last checked {new Date(card.lastCheckedAt).toLocaleString()}</div>}
           </div>
         </div>
         <span className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-bold text-emerald-200">

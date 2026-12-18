@@ -22,6 +22,7 @@ import {
   Volume2,
   X,
   Zap,
+  Trash2,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
 import {
@@ -64,7 +65,8 @@ const AutopilotView = lazy(() => import("./views/AutopilotView"));
 type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
 type MonitorFilter = "all" | "quarantined" | "policy" | "tools";
-type ChatGroupKey = "All" | "Calendar" | "Gmail" | "Briefs" | "News" | "General";
+// "All", then the subject names the server gave. Older messages fall back to the local guess below.
+type ChatGroupKey = string;
 
 interface ChatMessage {
   id: string;
@@ -78,6 +80,16 @@ interface ChatMessage {
   uiCard?: UiCard;
   usedTools?: string[];
   followUps?: string[];
+  groupId?: string;
+  groupName?: string;
+  smallTalk?: boolean;
+}
+
+/** The server's subject for a turn, or the local guess when it gave none. Greetings stay in General. */
+function groupFor(user: ChatMessage, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
+  const served = user.groupName || reply?.groupName;
+  if (user.smallTalk || reply?.smallTalk) return "General";
+  return served ? served : classifyChatGroup(user.text, reply);
 }
 
 function classifyChatGroup(prompt: string, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
@@ -1043,6 +1055,8 @@ export default function App() {
       }
     } finally {
       setBusy(false);
+      // Pick up the subject the server gave this turn, so the group chips match across devices.
+      void refreshMessages();
     }
   };
 
@@ -1075,8 +1089,63 @@ export default function App() {
       }
       return;
     }
+    if (file.type.startsWith("image/")) {
+      if (!me?.authenticated) {
+        pushMsg({ role: "annie", text: "Sign in to send photos." });
+        return;
+      }
+      setHistoryRevealed(true);
+      pushMsg({ role: "user", text: `Sent a photo: ${file.name}` });
+      setBusy(true);
+      try {
+        const form = new FormData();
+        form.append("message", "What is in this photo?");
+        form.append("file", file);
+        const res = await fetch("/api/attachments", { method: "POST", body: form });
+        const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[] };
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.runId) setLastRunId(data.runId);
+        pushMsg({ role: "annie", text: data.attachmentErrors?.[0] ?? (data.reply || "I could not read that photo.") });
+      } catch (err) {
+        pushMsg({ role: "annie", text: `Photo upload failed: ${err instanceof Error ? err.message : String(err)}` });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const content = await file.slice(0, 8192).text();
     await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
+  };
+
+  /** Everything Annie holds for this account, as one file. */
+  const handleDownloadData = async () => {
+    try {
+      const res = await fetch("/api/export");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "annie-my-data.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Could not download your data: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!window.confirm("Delete your account? This removes your chats, reminders, notes, connections and saved places for good.")) return;
+    try {
+      const res = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "DELETE MY ACCOUNT" }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await handleSignOut();
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Could not delete the account: ${err instanceof Error ? err.message : String(err)}` });
+    }
   };
 
   const handleSignOut = async () => {
@@ -1388,7 +1457,7 @@ export default function App() {
       const m = messages[i];
       if (m.role === "user") {
         const next = messages[i + 1] && messages[i + 1].role !== "user" ? messages[i + 1] : undefined;
-        const group = classifyChatGroup(m.text, next);
+        const group = groupFor(m, next);
         turns.push({
           id: m.id,
           user: m,
@@ -1419,15 +1488,8 @@ export default function App() {
   }, [structuredTurns, chatGroupFilter]);
 
   const groupCounts = useMemo(() => {
-    const counts: Record<ChatGroupKey, number> = {
-      All: structuredTurns.length,
-      Calendar: 0,
-      Gmail: 0,
-      Briefs: 0,
-      News: 0,
-      General: 0,
-    };
-    for (const t of structuredTurns) counts[t.group]++;
+    const counts: Record<ChatGroupKey, number> = { All: structuredTurns.length };
+    for (const t of structuredTurns) counts[t.group] = (counts[t.group] ?? 0) + 1;
     return counts;
   }, [structuredTurns]);
 
@@ -1436,7 +1498,7 @@ export default function App() {
       version: "1.0.0",
       exported_at: new Date().toISOString(),
       user: me ? { id: me.userId, name: me.name, email: me.email } : { id: "guest" },
-      groups: (["Calendar", "Gmail", "Briefs", "News", "General"] as const).map((g) => ({
+      groups: Object.keys(groupCounts).filter((g) => g !== "All").map((g) => ({
         group: g,
         count: groupCounts[g],
         turns: structuredTurns
@@ -1711,6 +1773,24 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => void handleDownloadData()}
+                  aria-label="Download my data"
+                  title="Download my data"
+                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                >
+                  <Download className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteAccount()}
+                  aria-label="Delete my account"
+                  title="Delete my account"
+                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#FF9A8F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleSignOut()}
                   aria-label="Sign out"
                   title="Sign out"
@@ -1973,8 +2053,8 @@ export default function App() {
                     {/* Forever-Chat Group Filter Bar + Filler Fold + JSON Export */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 pb-3">
                       <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Chat topic groups">
-                        {(["All", "Calendar", "Gmail", "Briefs", "News"] as ChatGroupKey[]).map((g) => {
-                          const count = groupCounts[g];
+                        {(["All", ...Object.keys(groupCounts).filter((g) => g !== "All" && g !== "General").sort((a, b) => groupCounts[b] - groupCounts[a]).slice(0, 8)] as ChatGroupKey[]).map((g) => {
+                          const count = groupCounts[g] ?? 0;
                           if (g !== "All" && count === 0) return null;
                           const active = chatGroupFilter === g;
                           return (

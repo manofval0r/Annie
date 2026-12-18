@@ -4,6 +4,9 @@ import tailwindcss from "@tailwindcss/vite";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
 
+// Point ANNIE_API at a deployed Worker to try the web app without running the server locally.
+const api = process.env.ANNIE_API ?? "http://localhost:3000";
+
 export default defineConfig({
   plugins: [
     react(),
@@ -30,12 +33,12 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/message": "http://localhost:3000",
-      "/api": "http://localhost:3000",
-      "/monitor": "http://localhost:3000",
-      "/kill": "http://localhost:3000",
-      "/artifacts": "http://localhost:3000",
-      "/auth": "http://localhost:3000",
+      "/message": api,
+      "/api": api,
+      "/monitor": api,
+      "/kill": api,
+      "/artifacts": api,
+      "/auth": api,
     },
   },
 });

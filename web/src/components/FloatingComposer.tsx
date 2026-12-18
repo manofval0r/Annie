@@ -484,7 +484,7 @@ export function FloatingComposer({
             ref={fileRef}
             type="file"
             hidden
-            accept=".pdf,.txt,.eml,.json,.ics"
+            accept=".pdf,.txt,.eml,.json,.ics,image/*"
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) {

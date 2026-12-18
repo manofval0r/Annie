@@ -4,7 +4,7 @@
 @layer base {
   html, body, #root {
     height: 100%;
-    font-family: "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "Nunito Variable", "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
   }
   button:focus-visible,
