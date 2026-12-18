@@ -300,6 +300,16 @@ private fun Row2(name: String, line: String, last: Boolean = false, right: @Comp
 
 @Composable
 fun SettingsScreen(annie: Annie, onBack: () -> Unit) {
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("Delete your account?") },
+        text = { Text("This removes everything Annie holds for you: chats, reminders, notes, connections and saved places. It cannot be undone.") },
+        confirmButton = {
+            Button({ deleting = false; annie.deleteAccount() }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) { Text("Delete everything") }
+        },
+        dismissButton = { TextButton({ deleting = false }) { Text("Keep my account") } },
+    )
     val dark = when (Prefs.theme) { "dark" -> true; "light" -> false; else -> androidx.compose.foundation.isSystemInDarkTheme() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 10.dp).padding(bottom = 28.dp)) {
@@ -321,13 +331,17 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit) {
                 Row(Modifier.padding(vertical = 8.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Text", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("0.92" to "Small", "1.0" to "Normal", "1.3" to "Large"), Prefs.text.toString().let { s -> listOf("0.92", "1.0", "1.3").minByOrNull { kotlin.math.abs(it.toFloat() - Prefs.text) } ?: s }) { Prefs.text = it.toFloat(); Prefs.save() } } }
             }
             Group("Annie") {
+                Row2("Show the cat", "Turn off for a quieter Annie, with no cat anywhere") { Switch(Prefs.showCat, { Prefs.showCat = it; Prefs.save() }) }
                 Row2("Let her move", "She blinks, waves her tail and gets about") { Switch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
                 Row2("Vibrate", "When you pet her, or you answer her", last = true) { Switch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
             }
             Group("Account") {
                 Row2("Clear this chat", "Annie keeps what she has remembered") { TextButton({ annie.clearMessages(); onBack() }) { Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) } }
                 if (annie.account !is Account.SignedIn) Row2("Sign in with Google", "Starts fresh. A guest's chats don't move across yet") { TextButton(annie::startSignIn) { Text("Sign in", fontWeight = FontWeight.ExtraBold) } }
-                Row2("Sign out", if (annie.account is Account.SignedIn) "Back to the start screen" else "Leave guest mode", last = true) { TextButton(annie::signOut) { Text("Sign out", fontWeight = FontWeight.ExtraBold) } }
+                Row2("Sign out", if (annie.account is Account.SignedIn) "Back to the start screen" else "Leave guest mode") { TextButton(annie::signOut) { Text("Sign out", fontWeight = FontWeight.ExtraBold) } }
+                if (annie.account is Account.SignedIn) Row2("Delete my account", "Removes your chats, reminders, notes and connections for good", last = true) {
+                    TextButton({ deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) }
+                }
             }
             Group("This app") {
                 Column(Modifier.padding(18.dp)) {

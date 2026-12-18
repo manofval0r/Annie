@@ -25,6 +25,11 @@ pub struct Message {
     pub chips: Vec<String>,
     /// Written, but not yet received by the server.
     pub waiting: bool,
+    /// The subject this belongs to, as the server grouped it. Empty for older messages.
+    pub group_id: String,
+    pub group_name: String,
+    /// Greetings and thanks. Left out of the dial and the group headings.
+    pub small_talk: bool,
 }
 
 /// What happens while Annie works on a reply. Called from a background thread.
@@ -73,6 +78,12 @@ struct Stored {
     card: Value,
     #[serde(default)]
     chips: Vec<String>,
+    #[serde(default)]
+    group_id: String,
+    #[serde(default)]
+    group_name: String,
+    #[serde(default)]
+    small_talk: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -94,6 +105,9 @@ impl Stored {
             card: ui::card(&self.card),
             chips: self.chips.clone(),
             waiting: false,
+            group_id: self.group_id.clone(),
+            group_name: self.group_name.clone(),
+            small_talk: self.small_talk,
         }
     }
 }
@@ -112,6 +126,9 @@ impl Session {
             card: None,
             chips: vec![],
             waiting: true,
+            group_id: String::new(),
+            group_name: String::new(),
+            small_talk: false,
         });
         chat.messages.iter().map(Stored::show).chain(waiting).collect()
     }
@@ -126,7 +143,17 @@ impl Session {
             let id = m.text("id");
             // The server doesn't keep suggestions, so hold on to ours.
             let chips = chat.messages.iter().find(|old| old.id == id).map(|old| old.chips.clone()).unwrap_or_default();
-            Stored { mine: m["role"] == "user", text: m.text("text"), at: m.text("ts"), card: m["uiCard"].clone(), chips, id }
+            Stored {
+                mine: m["role"] == "user",
+                text: m.text("text"),
+                at: m.text("ts"),
+                card: m["uiCard"].clone(),
+                chips,
+                id,
+                group_id: m.text("groupId"),
+                group_name: m.text("groupName"),
+                small_talk: m["smallTalk"].as_bool().unwrap_or(false),
+            }
             });
             chat.messages = fresh.collect();
         });
@@ -294,7 +321,7 @@ impl Session {
     fn remember(&self, owner: u64, q: &Queued, reply: Option<&Value>) {
         // The same IDs the server gives them, so the next refresh replaces instead of repeats.
         let run = reply.and_then(|r| r.filled("runId")).unwrap_or_else(|| q.id.clone());
-        let mine = Stored { id: format!("u-{run}"), mine: true, text: q.text.clone(), at: q.at.clone(), card: Value::Null, chips: vec![] };
+        let mine = Stored { id: format!("u-{run}"), mine: true, text: q.text.clone(), at: q.at.clone(), card: Value::Null, chips: vec![], group_id: String::new(), group_name: String::new(), small_talk: false };
         let theirs = reply.map(|r| Stored {
                 id: format!("a-{run}"),
                 mine: false,
@@ -302,6 +329,9 @@ impl Session {
                 at: q.at.clone(),
                 card: r["uiCard"].clone(),
                 chips: r.list("followUps").iter().filter_map(|c| Some(c.as_str()?.to_string())).collect(),
+                group_id: String::new(),
+                group_name: String::new(),
+                small_talk: false,
         });
         self.keep(owner, |chat| {
             chat.messages.push(mine);

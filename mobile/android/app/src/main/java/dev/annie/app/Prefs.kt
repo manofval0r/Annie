@@ -16,6 +16,8 @@ object Prefs {
     /** Annie's own movement. Off, she stays still. */
     var animate by mutableStateOf(true)
     var vibrate by mutableStateOf(true)
+    /** Off for people who would rather not see the cat. Annie still answers the same. */
+    var showCat by mutableStateOf(true)
 
     fun init(context: Context) {
         if (store != null) return
@@ -24,9 +26,10 @@ object Prefs {
         text = s.getFloat("text", 1f)
         animate = s.getBoolean("animate", true)
         vibrate = s.getBoolean("vibrate", true)
+        showCat = s.getBoolean("showCat", true)
     }
 
     fun save() {
-        store?.edit()?.putString("theme", theme)?.putFloat("text", text)?.putBoolean("animate", animate)?.putBoolean("vibrate", vibrate)?.apply()
+        store?.edit()?.putString("theme", theme)?.putFloat("text", text)?.putBoolean("animate", animate)?.putBoolean("vibrate", vibrate)?.putBoolean("showCat", showCat)?.apply()
     }
 }

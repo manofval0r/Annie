@@ -40,6 +40,10 @@ private val TAIL = intArrayOf(0, 1, 2, 1)
  */
 @Composable
 fun Cat(height: Dp, modifier: Modifier = Modifier, busy: Boolean = false, asleep: Boolean = false) {
+    if (!Prefs.showCat) {
+        androidx.compose.foundation.layout.Spacer(modifier.size(height))
+        return
+    }
     val frames = ImageBitmap.imageResource(R.drawable.annie_frames)
     val density = LocalDensity.current
     val scale = with(density) { (height.toPx() / HEIGHT).toInt().coerceAtLeast(1) }

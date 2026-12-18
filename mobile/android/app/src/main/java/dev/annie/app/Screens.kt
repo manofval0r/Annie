@@ -128,6 +128,10 @@ fun AnnieApp(annie: Annie) {
             annie.notice = null
         }
     }
+    // Clearing waits 5 seconds on purpose, so there is time to take it back.
+    LaunchedEffect(annie.clearing) {
+        if (annie.clearing && snackbar.showSnackbar("Chat cleared", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short) == androidx.compose.material3.SnackbarResult.ActionPerformed) annie.undoClear()
+    }
     BackHandler(settings || drawer.open || tab != Tab.Chat) { if (settings) settings = false else if (drawer.open) drawer.open = false else tab = Tab.Chat }
     val toChat = { tab = Tab.Chat }
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp

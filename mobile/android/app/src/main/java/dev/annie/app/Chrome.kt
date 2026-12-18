@@ -225,7 +225,14 @@ private val TOPICS = listOf(
 /** For now Annie groups by kind of request. The server will group by subject and send the names. */
 class Grouping(messages: List<uniffi.annie_core.Message>) {
     val questions = messages.mapIndexedNotNull { i, m -> if (m.mine) i to m else null }
-    private val names = questions.map { (_, m) -> if (SMALL.matches(m.text.trim())) "Just chatting" else TOPICS.firstOrNull { it.first.containsMatchIn(m.text) }?.second ?: "General" }
+    private val names = questions.map { (_, m) ->
+        when {
+            m.smallTalk -> "Just chatting"
+            m.groupName.isNotBlank() -> m.groupName
+            SMALL.matches(m.text.trim()) -> "Just chatting"
+            else -> TOPICS.firstOrNull { it.first.containsMatchIn(m.text) }?.second ?: "General"
+        }
+    }
     private val colors = names.distinct().withIndex().associate { (i, n) -> n to HUES[i % HUES.size] }
     fun name(q: Int) = names[q]
     val items = questions.mapIndexed { q, (_, m) -> DialItem(names[q], colors.getValue(names[q]), m.text, android.text.format.DateUtils.getRelativeTimeSpanString(runCatching { java.time.Instant.parse(m.at).toEpochMilli() }.getOrDefault(System.currentTimeMillis())).toString(), names[q] == "Just chatting") }

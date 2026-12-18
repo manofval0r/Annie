@@ -158,3 +158,14 @@ fn a_form_sends_numbers_and_switches_as_such_and_shows_refusals() {
     assert_eq!(refused, Err(AnnieError::Refused { reason: "Could not locate \"Nowhere\"".into() }));
     assert!(p.session.submit(form(FieldKind::Number), fill("lots")).is_err());
 }
+
+#[test]
+fn messages_carry_the_subject_group_the_server_gave_them() {
+    let history = r#"{"messages":[{"id":"a1","role":"user","text":"Explain godfatherism","ts":"t","groupId":"topic:godfatherism","groupName":"Godfatherism","smallTalk":false},{"id":"a2","role":"user","text":"thanks","ts":"t","groupId":"fixed:small-talk","groupName":"Small talk","smallTalk":true},{"id":"a3","role":"user","text":"old","ts":"t"}]}"#;
+    let p = signed_in(vec![Ok((200, history))]);
+    p.session.refresh_messages().unwrap();
+    let m = p.session.messages();
+    assert_eq!((m[0].group_id.as_str(), m[0].group_name.as_str(), m[0].small_talk), ("topic:godfatherism", "Godfatherism", false));
+    assert!(m[1].small_talk);
+    assert_eq!((m[2].group_id.as_str(), m[2].group_name.as_str()), ("", ""));
+}

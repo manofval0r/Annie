@@ -12,6 +12,8 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -156,7 +158,7 @@ class Annie private constructor(private val context: Context) {
 
     private fun showAccount() {
         account = session.account()
-        messages = session.messages()
+        messages = shown()
     }
 
     /** Sends what was waiting and fetches what happened elsewhere. Quiet when there's no connection. */
@@ -189,7 +191,7 @@ class Annie private constructor(private val context: Context) {
         if (isDecision(clean)) return decide(clean)
         run {
             work { session.write(clean, now(), zone()) }
-            messages = session.messages()
+            messages = shown()
             if (working == null) deliver()
         }
     }
@@ -216,7 +218,7 @@ class Annie private constructor(private val context: Context) {
             if (messages.none { it.waiting }) throw e
         } finally {
             working = null
-            messages = session.messages()
+            messages = shown()
         }
         // Written while that was sending, so the sender may already have looked.
         if (online && messages.any { it.waiting }) withProgress(block)
@@ -236,13 +238,44 @@ class Annie private constructor(private val context: Context) {
 
     fun takeBack(message: Message) = run {
         work { session.unwrite(message.id) }
-        messages = session.messages()
+        messages = shown()
         draft = message.text
     }
 
-    fun clearMessages() = run {
-        work { session.clearMessages() }
-        messages = session.messages()
+    /** True for the few seconds when the chat is hidden but the server has not been told yet. */
+    var clearing by mutableStateOf(false)
+        private set
+    private var clearJob: Job? = null
+
+    private fun shown() = if (clearing) emptyList() else session.messages()
+
+    /** Hides the chat now and clears it for real after 5 seconds, unless the person taps Undo. */
+    fun clearMessages() {
+        clearJob?.cancel()
+        clearing = true
+        messages = emptyList()
+        clearJob = scope.launch {
+            delay(5_000)
+            try {
+                work { session.clearMessages() }
+            } catch (e: AnnieException) {
+                notice = explain(e)
+            }
+            clearing = false
+            messages = shown()
+        }
+    }
+
+    fun undoClear() {
+        clearJob?.cancel()
+        clearing = false
+        messages = shown()
+    }
+
+    /** Removes the account and everything Annie holds for it, then goes back to the start screen. */
+    fun deleteAccount() = run {
+        work { session.call("DELETE", "/api/account", """{"confirm":"DELETE MY ACCOUNT"}""", "Your account was deleted.") }
+        signOut()
     }
 
     // ---- other screens ----
