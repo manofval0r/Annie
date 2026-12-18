@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
 @import "./tokens.css";
+@import "./tokens.css";
 
 @layer base {
   html, body, #root {
@@ -131,3 +132,10 @@
 .living > canvas { position: absolute; left: 0; width: 100%; display: block; }
 .living > canvas.sky { top: 0; height: 100%; border-radius: inherit; }
 .living > canvas.world { pointer-events: none; border-radius: 0 0 18px 18px; }
+
+/* The cat badge's eyes: they look about, or read left to right when she is working. */
+.annie-look { animation: annie-look 5s steps(1) infinite; }
+.annie-read { animation: annie-read 1.6s steps(4) infinite; }
+@keyframes annie-look { 0%, 45% { transform: translateX(0); } 50%, 70% { transform: translateX(2px); } 75%, 100% { transform: translateX(-2px); } }
+@keyframes annie-read { from { transform: translateX(-3px); } to { transform: translateX(5px); } }
+@media (prefers-reduced-motion: reduce) { .annie-look, .annie-read { animation: none; } }
