@@ -46,7 +46,7 @@ export class Weather {
     this.u = { t: { value: 0 }, res: { value: new THREE.Vector2(1, 1) } };
     for (const k of COL) this.u[k] = { value: this.cur[k].clone() };
     for (const k of ['stars', 'wind', 'glow', 'rain', 'snow']) this.u[k] = { value: this.cur[k] };
-    this.u.sun = { value: new THREE.Vector2(.7, .75) }; this.u.cat = { value: new THREE.Vector3(catX, 0, 0) }; this.u.clipY = { value: 1e5 }; this.u.cat2 = { value: new THREE.Vector3(9, 0, 0) };
+    this.u.sun = { value: new THREE.Vector2(.7, .75) }; this.u.cat = { value: new THREE.Vector3(catX, 0, 0) }; this.u.clipY = { value: 1e5 }; this.u.cat2 = { value: new THREE.Vector3(9, 0, 0) }; this.u.mouse = { value: new THREE.Vector3(9, 9, 0) };
 
     // Pass 1: the sky, clipped by the card. Pass 2: the world, free to rise above the card's edge.
     this.skyScene = new THREE.Scene(); this.world = new THREE.Scene(); this.world.environment = studio; this.world.environmentIntensity = .22;
@@ -73,6 +73,29 @@ export class Weather {
       { canvas: sky, scene: this.skyScene, camera: this.skyCam, every: 4, resize: (w, h) => this.u.res.value.set(w, h) },
       { canvas: world, scene: this.world, camera: this.cam, resize: aim },
     ], (t, dt) => this.update(t, dt), { length: 6, max: full ? 1.7 : 2 });
+    this.pointer(card, world);
+  }
+
+  /**
+   * With a mouse, the scene answers it. By day the butterfly is the cursor. At night the fireflies come to it,
+   * each a little behind the one before, and the cat watches. The grass parts around it. Touch screens keep
+   * their own scrolling: this only listens when there is a real pointer that hovers.
+   */
+  pointer(card, canvas) {
+    const P = this.ptr = { on: false, at: -9, nx: 0, ny: 0, speed: 0, pull: 0, grass: 0, tgt: new THREE.Vector3(), gnd: new THREE.Vector3(9, 0, 9), m: [0, 1, 2, 3].map(() => new THREE.Vector3()) };
+    if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    this.ray = new THREE.Raycaster(); this.plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -.35); this.floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -.05);
+    card.addEventListener('pointermove', (e) => {
+      const r = canvas.getBoundingClientRect(); if (!r.width) return; const nx = (e.clientX - r.left) / r.width * 2 - 1, ny = -((e.clientY - r.top) / r.height * 2 - 1);
+      P.speed = Math.min(1, Math.hypot(nx - P.nx, ny - P.ny) * 7 + P.speed * .5); P.nx = nx; P.ny = ny; P.on = true; P.at = performance.now();
+    });
+    card.addEventListener('pointerleave', () => { P.on = false; });
+  }
+  /** Where the pointer is in the scene, if it is over it and has moved lately. */
+  aim() {
+    const P = this.ptr; if (!this.ray || !P.on || performance.now() - P.at > 2200) return false;
+    this.ray.setFromCamera({ x: P.nx, y: P.ny }, this.cam); if (!this.ray.ray.intersectPlane(this.plane, P.tgt)) return false;
+    P.tgt.y = clamp(P.tgt.y, .3, 2.4); P.tgt.x = clamp(P.tgt.x, -3.2, 3.2); if (!this.ray.ray.intersectPlane(this.floor, P.gnd)) P.gnd.set(9, 0, 9); return true;
   }
 
   set(cond) {
@@ -161,11 +184,11 @@ export class Weather {
       a.set([x, groundY(x, z) - .02, z, r() * 6.283], i * 4); b.set([(.15 + r() * .19) * near * (z > 1.6 ? .8 : 1), .010 + r() * .010, r()], i * 3);
     }
     g.setAttribute('a', new THREE.InstancedBufferAttribute(a, 4)); g.setAttribute('b', new THREE.InstancedBufferAttribute(b, 3)); g.instanceCount = N;
-    const m = new THREE.Mesh(g, sh(`${NOISE}attribute vec4 a;attribute vec3 b;uniform float t,wind,snow;varying float y,h,gust,sh;uniform vec3 cat,cat2;
+    const m = new THREE.Mesh(g, sh(`${NOISE}attribute vec4 a;attribute vec3 b;uniform float t,wind,snow;varying float y,h,gust,sh;uniform vec3 cat,cat2,mouse;
       void main(){y=position.y;h=b.z;float c=cos(a.w),s=sin(a.w);vec3 p=vec3(position.x*b.y*c,0.,position.x*b.y*s);
         gust=noise(vec2(a.x*.8-t*(.9+wind*.9),a.z*.7+t*.15));float f=noise(vec2(a.x*4.-t*3.,a.z*4.));
         float lean=(.10+wind*.42)*(gust*1.25+.08)+.10*(f-.5)*(.6+wind)+(h-.5)*.35;float L=b.x*(1.-.35*snow);
-        vec2 cd=(a.xz-cat.xz-vec2(0.,.30))*vec2(1.,.62);L*=mix(1.,mix(.36,1.,smoothstep(.30,.72,length(cd))),cat.y*smoothstep(-.35,-.05,a.z-cat.z));vec2 ce=(a.xz-cat2.xz-vec2(0.,.30))*vec2(1.,.62);L*=mix(1.,mix(.36,1.,smoothstep(.30,.72,length(ce))),cat2.y*smoothstep(-.35,-.05,a.z-cat2.z));float ang=lean*1.15*y;p.x+=sin(ang)*y*L+(c*.10*y*y*L);p.y+=cos(ang)*y*L;p.z+=s*.22*y*y*L;
+        vec2 cd=(a.xz-cat.xz-vec2(0.,.30))*vec2(1.,.62);L*=mix(1.,mix(.36,1.,smoothstep(.30,.72,length(cd))),cat.y*smoothstep(-.35,-.05,a.z-cat.z));vec2 ce=(a.xz-cat2.xz-vec2(0.,.30))*vec2(1.,.62);L*=mix(1.,mix(.36,1.,smoothstep(.30,.72,length(ce))),cat2.y*smoothstep(-.35,-.05,a.z-cat2.z));vec2 dm=a.xz-mouse.xy;float mk=exp(-dot(dm,dm)*5.)*mouse.z;vec2 away=normalize(dm+vec2(1e-4))*mk;L*=1.-mk*.3;float ang=lean*1.15*y;p.x+=sin(ang)*y*L+(c*.10*y*y*L)+away.x*.34*y*y;p.y+=cos(ang)*y*L;p.z+=s*.22*y*y*L+away.y*.34*y*y;
         sh=1.-.55*exp(-dot(a.xz-cat.xz-vec2(-.06,-.04),a.xz-cat.xz-vec2(-.06,-.04))*8.)*cat.y-.5*exp(-dot(a.xz-cat2.xz-vec2(-.06,-.04),a.xz-cat2.xz-vec2(-.06,-.04))*8.)*cat2.y;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p+a.xyz,1.);}`,
       `uniform vec3 g0,g1,key,low;uniform float glow,snow;varying float y,h,gust,sh;void main(){vec3 c=mix(g0*.55,mix(g0,g1,.35+h*.65),smoothstep(0.,.95,y));c+=g1*smoothstep(.52,.95,gust)*y*.38;c+=key*pow(y,3.)*glow*.13;c=mix(c,g1,snow*smoothstep(.25,.8,y)*.85);gl_FragColor=vec4(c*sh,1.);${OUT}}`, this.u, { side: THREE.DoubleSide }));
@@ -194,8 +217,8 @@ export class Weather {
     const wg = new THREE.ShapeGeometry(s, 10), wm = new THREE.MeshStandardMaterial({ color: '#ff8a3c', emissive: '#c24a10', emissiveIntensity: .5, side: THREE.DoubleSide, roughness: .6 });
     this.wingL = new THREE.Mesh(wg, wm); this.wingR = new THREE.Mesh(wg, wm); this.wingR.scale.x = -1; const body = new THREE.Mesh(new THREE.CapsuleGeometry(.008, .07, 4, 8), new THREE.MeshStandardMaterial({ color: '#2a1a14' })); b.add(this.wingL, this.wingR, body); this.world.add(b);
     const n = 16, pts = new Float32Array(n * 3); for (let i = 0; i < n; i++) pts[i * 3] = i; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-    this.flies = new THREE.Points(g, sh(`uniform float t,on,px;varying float k;void main(){float i=position.x;float a=i*2.399;vec3 p=vec3(sin(a+t*.22)*(.5+mod(i,5.)*.32),.28+.3*sin(i*1.7+t*.5)+mod(i,4.)*.16,cos(a*1.3+t*.17)*1.3+.2);k=(.35+.65*pow(.5+.5*sin(t*1.5+i*2.1),2.))*on;vec4 m=modelViewMatrix*vec4(p,1.);gl_PointSize=px*(.85+.4*sin(i));gl_Position=projectionMatrix*m;}`,
-      `varying float k;void main(){float r=length(gl_PointCoord-.5)*2.;float g=pow(max(0.,1.-r),2.6)+smoothstep(.2,.08,r);gl_FragColor=vec4(vec3(.93,1.,.5)*g*k,g*k*.4);}`, { t: this.u.t, on: { value: 0 }, px: { value: 26 } }, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })); this.flies.frustumCulled = false; this.flies.renderOrder = 8; this.world.add(this.flies);
+    this.flies = new THREE.Points(g, sh(`uniform float t,on,px,pull;uniform vec3 m0,m1,m2,m3;varying float k;void main(){float i=position.x;float a=i*2.399;vec3 p=vec3(sin(a+t*.22)*(.5+mod(i,5.)*.32),.28+.3*sin(i*1.7+t*.5)+mod(i,4.)*.16,cos(a*1.3+t*.17)*1.3+.2);float h=mod(i,4.);vec3 mt=h<.5?m0:h<1.5?m1:h<2.5?m2:m3;vec3 o=vec3(sin(t*1.7+i*2.1),.6*sin(t*2.1+i*1.3),cos(t*1.5+i*1.7))*(.10+.05*mod(i,3.));p=mix(p,mt+o,pull*(.5+.45*fract(i*.37)));k=(.35+.65*pow(.5+.5*sin(t*1.5+i*2.1),2.))*on*(1.+pull*.9);vec4 m=modelViewMatrix*vec4(p,1.);gl_PointSize=px*(.85+.4*sin(i));gl_Position=projectionMatrix*m;}`,
+      `varying float k;void main(){float r=length(gl_PointCoord-.5)*2.;float g=pow(max(0.,1.-r),2.6)+smoothstep(.2,.08,r);gl_FragColor=vec4(vec3(.93,1.,.5)*g*k,g*k*.4);}`, { t: this.u.t, on: { value: 0 }, px: { value: 26 }, pull: { value: 0 }, m0: { value: new THREE.Vector3() }, m1: { value: new THREE.Vector3() }, m2: { value: new THREE.Vector3() }, m3: { value: new THREE.Vector3() } }, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })); this.flies.frustumCulled = false; this.flies.renderOrder = 8; this.world.add(this.flies);
   }
 
   buildUmbrella() {
@@ -257,9 +280,9 @@ export class Weather {
     const day = c.moon < .5 && c.rain < .4 && c.snow < .4, name = this.routine || (c.rain > .4 ? 'rain' : c.snow > .4 ? 'snow' : c.moon > .5 ? 'night' : 'play');
     const peek = routineAt(name, t, [0, 0]), near = this.catX + peek.x, chase = peek.move === 'crouch' || peek.move === 'jump' || peek.move === 'bat';
     const a = t * .85, side = peek.move === 'bat' ? .30 : -.62, bx = this.catX + mix(Math.sin(a) * .72 + .1, side, chase ? .8 : 0), by = mix(.98 + Math.sin(a * 2.3) * .15, peek.move === 'bat' ? .82 : .62 + (peek.move === 'jump' ? peek.u * .7 : 0), chase ? .85 : 0), bz = .35 + Math.cos(a * .9) * .2;
-    const f = this.flyAt ||= new THREE.Vector3(bx, by, bz), fk = hub.frozen !== null ? 1 : Math.min(1, (dt || 0) * 4); f.x += (bx - f.x) * fk; f.y += (by - f.y) * fk; f.z += (bz - f.z) * fk;
-    this.fly.visible = day; this.fly.position.copy(f); this.fly.rotation.set(.5, Math.cos(a) * .9, -Math.cos(a) * .25); const fl = Math.sin(t * 21) * .95; this.wingL.rotation.y = -fl; this.wingR.rotation.y = fl; this.fly.scale.setScalar(this.hasCat * 1.15 + .001);
-    this.flies.material.uniforms.on.value = clamp(c.moon - c.snow * 1.2); this.flies.material.uniforms.px.value = this.stage ? this.stage.passes[1].canvas.width / 38 : 26;
+    const hov = this.aim(), P = this.ptr, f = this.flyAt ||= new THREE.Vector3(bx, by, bz), fk = hub.frozen !== null ? 1 : Math.min(1, (dt || 0) * (hov ? 9 : 4)); f.x += ((hov ? P.tgt.x : bx) - f.x) * fk; f.y += ((hov ? P.tgt.y : by) - f.y) * fk; f.z += ((hov ? P.tgt.z : bz) - f.z) * fk; P.speed *= Math.exp(-(dt || 0) * 5);
+    this.fly.visible = day; this.fly.position.copy(f); this.fly.rotation.set(.5, Math.cos(a) * .9, -Math.cos(a) * .25); const fl = Math.sin(t * (21 + P.speed * 20)) * .95; this.wingL.rotation.y = -fl; this.wingR.rotation.y = fl; this.fly.scale.setScalar(this.hasCat * 1.15 + .001);
+    this.flies.material.uniforms.on.value = clamp(c.moon - c.snow * 1.2); { const U = this.flies.material.uniforms, want = hov && U.on.value > .2 ? 1 : 0, ease = hub.frozen !== null ? 1 : Math.min(1, (dt || .016) * (want ? 4 : 2)); if (want && P.pull < .02) P.m.forEach((m) => m.copy(P.tgt)); P.pull += (want - P.pull) * ease; if (want) P.m.forEach((m, i) => m.lerp(P.tgt, hub.frozen !== null ? 1 : Math.min(1, (dt || .016) * [14, 7, 4, 2.4][i]))); U.pull.value = P.pull; U.m0.value.copy(P.m[0]); U.m1.value.copy(P.m[1]); U.m2.value.copy(P.m[2]); U.m3.value.copy(P.m[3]); P.grass += ((hov ? 1 : 0) - P.grass) * (hub.frozen !== null ? 1 : Math.min(1, (dt || .016) * 5)); u.mouse.value.set(P.gnd.x, P.gnd.z, P.grass); } this.flies.material.uniforms.px.value = this.stage ? this.stage.passes[1].canvas.width / 38 : 26;
     const look = c.rain > .4 ? [Math.sin(t * .5) * .4, .3] : [clamp((f.x - near) * 1.25 - peek.yaw * .6, -1, 1), clamp((f.y - .70) * 1.4, -.4, .9)];
     const now = routineAt(name, t, look), x = this.catX + now.x; this.cat.root.position.set(x, groundY(x, 0) + .015 + now.p.y * this.cat.size, 0); u.cat.value.set(x, this.hasCat * (1 - clamp(now.p.y * 1.2) * .7), 0);
     this.cat.lines = this.stage ? this.stage.passes[1].canvas.height : 800;

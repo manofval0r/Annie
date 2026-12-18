@@ -13,7 +13,12 @@ export function setup(canvas, z = 7.2) {
   const cam = new THREE.PerspectiveCamera(fov, 1, .1, 40); cam.position.set(0, 0, z);
   const key = new THREE.DirectionalLight('#fff3e0', 2.6); key.position.set(-3, 5, 5); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -2.4, right: 2.4, top: 2.4, bottom: -2.4, near: 1, far: 16 }); key.shadow.bias = -.0015; key.shadow.normalBias = .02; key.shadow.radius = 5;
   const rim = new THREE.DirectionalLight('#9cc4ff', 2.4); rim.position.set(4, 2, -4); const fill = new THREE.DirectionalLight('#ffd9c9', .5); fill.position.set(4, -2, 4);
-  scene.add(key, rim, fill); const root = new THREE.Group(); scene.add(root);
+  scene.add(key, rim, fill); const tilt = new THREE.Group(), root = new THREE.Group(); tilt.add(root); scene.add(tilt);
+  // With a mouse, the object turns a little to face it.
+  const host = canvas.closest('.card, .blk, .job'); if (host && matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    let tx = 0, ty = 0; host.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); tx = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / 260)); ty = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / 200)); }); host.addEventListener('pointerleave', () => { tx = ty = 0; });
+    scene.onBeforeRender = () => { tilt.rotation.y += (tx * .5 - tilt.rotation.y) * .1; tilt.rotation.x += (ty * .35 - tilt.rotation.x) * .1; };
+  }
   return { scene, cam, root, pass: { canvas, scene, camera: cam, resize: (w, h) => { cam.aspect = w / h; cam.updateProjectionMatrix(); } } };
 }
 export const phys = (o) => new THREE.MeshPhysicalMaterial({ roughness: .35, ...o });
