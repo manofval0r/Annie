@@ -291,7 +291,7 @@ private fun SkySwitch(dark: Boolean, set: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -> Unit) {
+fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         Row(Modifier.padding(4.dp)) {
             options.forEach { (v, label) ->
