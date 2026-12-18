@@ -109,10 +109,48 @@ async function searchTavily(query: string, apiKey: string, signal?: AbortSignal)
   }
 }
 
+/** Optional keyed search (Brave free plan: one request a second). Returns [] on any problem so the free tiers take over. */
+async function searchBrave(query: string, apiKey: string, signal?: AbortSignal): Promise<WebSearchItem[]> {
+  if (!apiKey) return [];
+  const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query).replace(/%20/g, "+")}&count=6&safesearch=moderate`;
+  if (!isUrlAllowed(url).allowed) return [];
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
+      signal: signal ?? AbortSignal.timeout(8_000),
+      redirect: "manual",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { web?: { results?: Array<{ title?: string; url?: string; description?: string }> } };
+    const out: WebSearchItem[] = [];
+    for (const item of data.web?.results ?? []) {
+      if (out.length >= 6) break;
+      if (!item?.url || !item.title || !/^https:\/\//i.test(item.url)) continue;
+      let domain = "";
+      try {
+        domain = new URL(item.url).hostname.replace(/^www\./, "");
+      } catch {
+        continue;
+      }
+      if (out.some((r) => r.url === item.url)) continue;
+      const strip = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, ""));
+      out.push({
+        title: sanitiseExternalData(strip(item.title)).clean.slice(0, 140),
+        url: item.url,
+        domain,
+        snippet: sanitiseExternalData(strip(item.description || "")).clean.slice(0, 260),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function searchWebOpen(
   query: string,
   signal?: AbortSignal,
-  options?: { searxngUrl?: string; tavilyKey?: string }
+  options?: { searxngUrl?: string; tavilyKey?: string; braveKey?: string }
 ): Promise<WebSearchResponse> {
   const cleanQuery = query.trim().slice(0, 200);
   if (!cleanQuery) return { query: "", results: [], source: "duckduckgo" };
@@ -123,6 +161,10 @@ export async function searchWebOpen(
   // -1. Tavily (hosted, free monthly credits, only when a key is configured)
   const tavily = await searchTavily(cleanQuery, (options?.tavilyKey ?? process.env.TAVILY_API_KEY ?? "").trim(), signal);
   if (tavily.length > 0) return { query: cleanQuery, results: tavily, source: "Tavily" };
+
+  // -0.5 Brave (hosted, free plan, only when a key is configured)
+  const brave = await searchBrave(cleanQuery, (options?.braveKey ?? process.env.BRAVE_API_KEY ?? "").trim(), signal);
+  if (brave.length > 0) return { query: cleanQuery, results: brave, source: "Brave" };
 
   // 0. Optional Self-Hosted SearXNG JSON API (unthrottled multi-engine metasearch when SEARXNG_URL is configured)
   const searxBase = (options?.searxngUrl || process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");
