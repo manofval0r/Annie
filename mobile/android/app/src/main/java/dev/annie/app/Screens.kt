@@ -221,8 +221,9 @@ private fun Welcome(annie: Annie) {
             store.edit().putBoolean("seen", true).apply()
             seen = true
         }
-        // Skipping lands on the plain welcome screen, which has the same two choices.
-        Onboarding(onSkip = finish) { google ->
+        // Skipping lands on the plain welcome screen, which has the same two choices. It is not
+        // remembered, so someone whose page failed to load meets Annie on a later launch.
+        Onboarding(onSkip = { seen = true }) { google ->
             finish()
             if (google) annie.startSignIn() else annie.startAsGuest()
         }

@@ -15,8 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
-/** Long enough for the splash to have opened on a slow phone. */
-private const val STUCK_AFTER_MS = 15_000L
+/** Long enough for the splash to have opened on a slow phone, then time for the page to say so. */
+private const val ASK_AFTER_MS = 20_000L
+private const val GIVE_UP_AFTER_MS = 30_000L
 
 /** True once the page has a real height and has moved past its splash. */
 private const val PAGE_WORKS = "(function(){var p=document.getElementById('phone');return !!p&&p.offsetHeight>200&&!document.querySelector('.splash')})()"
@@ -26,7 +27,7 @@ private const val PAGE_WORKS = "(function(){var p=document.getElementById('phone
  * It only ever loads that one file, so the bridge it gets is reachable by nothing else.
  *
  * This screen stands in front of the whole app, so it must never be able to trap anyone: [onSkip] is
- * called on Back, if the page does not come up, or if its renderer dies.
+ * called on Back, if the page has not come up in time, or if its renderer dies.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -52,7 +53,10 @@ fun Onboarding(onSkip: () -> Unit, onDone: (google: Boolean) -> Unit) {
                     fun done(go: String) { post { onDone(go == "google") } }
                 }, "AnnieHost")
                 loadUrl("file:///android_asset/index.html")
-                postDelayed({ if (isAttachedToWindow) evaluateJavascript(PAGE_WORKS) { if (it != "true") onSkip() } }, STUCK_AFTER_MS)
+                // A page that is busy or hung never answers, so giving up must not depend on its answer.
+                var works = false
+                postDelayed({ if (isAttachedToWindow) evaluateJavascript(PAGE_WORKS) { works = it == "true" } }, ASK_AFTER_MS)
+                postDelayed({ if (isAttachedToWindow && !works) onSkip() }, GIVE_UP_AFTER_MS)
             }
         },
         onRelease = { it.destroy() },
