@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -21,29 +21,37 @@ import {
   ShieldAlert,
   ChevronDown,
   Sparkles,
+  Pause,
+  SunMoon,
+  Target,
+  Undo2,
   Users,
   X,
 } from "lucide-react";
 import { AnnieMascot } from "./AnnieMascot";
 import { AttachButton, Chips, accept, type Pick } from "./AttachTray";
 import {
+  addTag,
   BUILTIN_COMMANDS,
   BUILTIN_TAGS,
   hashMenu,
+  keepTaken,
   parseServerList,
   slashMenu,
   tagTone,
+  willDo,
   type Cmd,
   type Row,
   type Tag,
 } from "./composerMenu";
+import { setLook } from "../theme";
 
 const ICONS: Record<string, typeof Sparkles> = {
   brief: Sparkles, remind: Bell, automate: Repeat, autopilot: Radar, quiet: Moon, mail: Mail, cal: Calendar,
   "ask-friend": Users, watch: Radar, browse: Globe, subs: CreditCard, remember: Bookmark, recall: Search,
-  cat: Cat, clean: Eraser, stop: ShieldAlert,
+  cat: Cat, clean: Eraser, stop: ShieldAlert, focus: Target, pause: Pause, undo: Undo2, look: SunMoon,
 };
-const GROUP_TONE: Record<string, string> = { Plan: "work", Check: "home", Annie: "fam" };
+const GROUP_TONE: Record<string, string> = { Today: "home", "Get done": "work", Memory: "fam", "Control Annie": "mute" };
 const TONE_VAR: Record<string, string> = {
   err: "var(--a-err)", work: "var(--a-work)", home: "var(--a-home)", fam: "var(--a-fam)", mute: "var(--a-mute)",
 };
@@ -70,7 +78,6 @@ interface FloatingComposerProps {
   mascotMood?: "rest" | "nap" | "purr" | "zoomies";
   statusLabel?: string;
   inputHistory?: string[];
-  dynamicHashTags?: Array<{ tag: string; description: string }>;
 }
 
 export function FloatingComposer({
@@ -83,7 +90,6 @@ export function FloatingComposer({
   mascotMood,
   statusLabel,
   inputHistory = [],
-  dynamicHashTags = [],
 }: FloatingComposerProps) {
   const [text, setText] = useState("");
   const [activeCmd, setActiveCmd] = useState<string | null>(null);
@@ -153,18 +159,16 @@ export function FloatingComposer({
     return null;
   }, [text, activeCmd, menuDismissed, disabled]);
 
-  const allTags = useMemo<Tag[]>(() => {
-    const friends: Tag[] = dynamicHashTags.map((d) => ({ tag: d.tag.toLowerCase(), description: d.description, group: "Friends", pinned: false, live: false }));
-    const base = serverList?.tags ?? BUILTIN_TAGS;
-    return [...base, ...friends.filter((f) => !base.some((b) => b.tag === f.tag))];
-  }, [dynamicHashTags, serverList]);
+  const allTags = serverList?.tags ?? BUILTIN_TAGS;
+  const chosen = cmds.find((c) => c.command === activeCmd) ?? null;
+  const will = willDo(chosen, activeTags.flatMap((n) => allTags.filter((t) => t.tag === n)));
 
   const menu = useMemo(() => {
     if (!trigger) return null;
     return trigger.mode === "slash"
       ? slashMenu(cmds, trigger.query, expanded)
-      : hashMenu(allTags, activeTags, trigger.query, expanded);
-  }, [trigger, cmds, allTags, activeTags, expanded]);
+      : hashMenu(allTags, activeTags, trigger.query, chosen);
+  }, [trigger, cmds, allTags, activeTags, expanded, chosen]);
   const rows: Row[] = menu?.rows ?? [];
 
   useEffect(() => {
@@ -187,13 +191,15 @@ export function FloatingComposer({
       return;
     }
     setActiveCmd(c.command);
+    setActiveTags((prev) => keepTaken(prev, c, allTags));
     setText("");
     inputRef.current?.focus();
   };
 
   const selectHash = (tag: string) => {
     if (!trigger) return;
-    if (!activeTags.includes(tag)) setActiveTags((prev) => [...prev, tag]);
+    const info = allTags.find((t) => t.tag === tag);
+    if (info) setActiveTags((prev) => addTag(prev, info, allTags));
     const before = text.slice(0, trigger.tokenStart).replace(/\s+$/, "");
     setText(before ? `${before} ` : "");
     setMenuDismissed(false);
@@ -323,6 +329,12 @@ export function FloatingComposer({
     setHistoryIdx(-1);
     setSavedDraft("");
     setMenuDismissed(false);
+    // The look belongs to this device, so it is changed here and nothing is sent.
+    const look = clean.match(/^\/look (light|dark|system)$/i);
+    if (look) {
+      setLook(look[1].toLowerCase() as "light" | "dark" | "system");
+      return;
+    }
     await onSend(clean);
   };
 
@@ -413,8 +425,46 @@ export function FloatingComposer({
             <div className="px-3 pb-1 pt-2 text-[13px] font-bold text-[var(--a-mute)]">{menu.title}</div>
             {rows.length === 0 ? (
               <div className="px-3 pb-3 pt-1 text-[14px] text-[var(--a-mute)]">
-                Nothing called &ldquo;{trigger.query}&rdquo;. Keep typing and I will send it as you wrote it.
+                {trigger.mode === "hash" && chosen && !chosen.takes.length
+                  ? `/${chosen.command} takes no tags. It just does it.`
+                  : `No ${trigger.mode === "slash" ? "command" : "tag"} called “${trigger.query}”. Keep typing to ask Annie directly.`}
               </div>
+            ) : trigger.mode === "hash" ? (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5 px-1.5 pb-1">
+                  {rows.map((row, idx) => {
+                    if (row.kind !== "tag") return null;
+                    const col = TONE_VAR[tagTone(row.tag)];
+                    const head = menu.heads.get(idx);
+                    return (
+                      <Fragment key={row.tag.tag}>
+                        {head && <div className="w-full px-1.5 pt-2 text-[13px] font-bold text-[var(--a-mute)]">{head}</div>}
+                        <button
+                          id={`composer-opt-${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === selectedIdx}
+                          title={row.tag.description}
+                          onPointerDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => setSelectedIdx(idx)}
+                          onClick={() => pickRow(row)}
+                          className="min-h-[40px] rounded-full px-3.5 text-[14.5px] font-extrabold"
+                          style={{
+                            background: `color-mix(in srgb, ${col} 16%, transparent)`,
+                            color: col,
+                            boxShadow: idx === selectedIdx ? `inset 0 0 0 2px ${col}` : undefined,
+                          }}
+                        >
+                          #{row.tag.tag}
+                        </button>
+                      </Fragment>
+                    );
+                  })}
+                </div>
+                <div className="sticky -bottom-1.5 border-t border-[var(--a-line)] bg-[var(--a-bar)] px-3 py-2 text-[14px] font-bold text-[var(--a-ink)]">
+                  {rows[selectedIdx]?.kind === "tag" ? (rows[selectedIdx] as Extract<Row, { kind: "tag" }>).tag.description : ""}
+                </div>
+              </>
             ) : (
               rows.map((row, idx) => {
                 const isSel = idx === selectedIdx;
@@ -437,7 +487,7 @@ export function FloatingComposer({
                       onClick={() => setExpanded(true)}
                       className={`flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-[10px] text-[14px] font-bold text-[var(--a-mute)] ${isSel ? "bg-[var(--a-mod)]" : ""}`}
                     >
-                      {row.count} more {trigger.mode === "slash" ? "shortcuts" : "tags"}
+                      {row.count} more commands
                       <ChevronDown className="h-4 w-4" />
                     </button>
                   );
@@ -535,7 +585,7 @@ export function FloatingComposer({
             {/* Pills + Input stay in one flexible container so right-side action buttons NEVER wrap to row 2 */}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               {activeCmd && (
-                <span className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--a-inv)] py-1 pl-3 pr-1.5 text-[13px] font-extrabold text-[var(--a-on)]">
+                <span className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-[10px] bg-[var(--a-inv)] py-1 pl-3 pr-1.5 text-[13px] font-extrabold text-[var(--a-on)]">
                   /{activeCmd}
                   <button
                     type="button"
@@ -550,7 +600,7 @@ export function FloatingComposer({
 
               {activeTags.map((tag) => {
                 const info = allTags.find((t) => t.tag === tag);
-                const col = TONE_VAR[tagTone({ tag, group: info?.group ?? "" })];
+                const col = TONE_VAR[tagTone({ tag, family: info?.family ?? "" })];
                 return (
                   <span
                     key={tag}
@@ -635,6 +685,11 @@ export function FloatingComposer({
             </div>
           </form>
         </div>
+        {will && (
+          <p aria-live="polite" className="pointer-events-auto mt-1.5 px-3 text-[13px] font-bold leading-snug text-[var(--a-mute)]">
+            {will}
+          </p>
+        )}
       </div>
     </div>
   );
