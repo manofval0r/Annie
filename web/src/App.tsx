@@ -366,7 +366,6 @@ export default function App() {
   const [autopilotApprovals, setAutopilotApprovals] = useState<AutopilotApproval[]>([]);
   const [peerProposals, setPeerProposals] = useState<AutopilotPeerProposal[]>([]);
   const [mascotMood, setMascotMood] = useState<"rest" | "nap" | "purr" | "zoomies">("rest");
-  const [dynamicPeerTags, setDynamicPeerTags] = useState<Array<{ tag: string; description: string }>>([]);
   const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [mcpConfigured, setMcpConfigured] = useState(false);
@@ -516,19 +515,6 @@ export default function App() {
         setAutopilotApprovals(data.pendingApprovals ?? []);
         setPeerProposals(data.peerProposals ?? []);
       }
-      fetch("/api/peers")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { contacts?: Array<{ friendName: string; peerHandle: string }> } | null) => {
-          if (d?.contacts) {
-            setDynamicPeerTags(
-              d.contacts.map((c) => ({
-                tag: c.friendName.toLowerCase().replace(/[^a-z0-9_-]/g, "") || c.peerHandle,
-                description: `Target ${c.friendName}'s Annie (${c.peerHandle})`,
-              }))
-            );
-          }
-        })
-        .catch(() => {});
     } catch {
       // ignore offline
     }
@@ -3053,7 +3039,6 @@ export default function App() {
               mascotMood={mascotMood}
               statusLabel={workingStatus}
               inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
-              dynamicHashTags={dynamicPeerTags}
             />
           </>
         )}
