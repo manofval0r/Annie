@@ -8,6 +8,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -62,6 +70,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -383,3 +392,38 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
 }
 
 private fun Modifier.width3() = this.widthIn(min = 56.dp)
+
+/**
+ * "Chat cleared", with five seconds to take it back. The ring empties as the time runs out and the number
+ * says how many seconds are left. The server is only told when it reaches zero.
+ */
+@Composable
+fun UndoBar(visible: Boolean, endsAt: Long, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    // The bar only draws the hold's own clock (`Annie.clearingEndsAt`); it keeps no timer of its own.
+    var fraction by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    androidx.compose.runtime.LaunchedEffect(visible, endsAt) {
+        while (visible) {
+            fraction = ((endsAt - System.currentTimeMillis()) / 5_000f).coerceIn(0f, 1f)
+            androidx.compose.runtime.withFrameMillis { }
+        }
+    }
+    val left = object { val value get() = fraction }
+    AnimatedVisibility(visible, modifier, enter = androidx.compose.animation.slideInVertically { it / 2 } + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.slideOutVertically { it / 2 } + androidx.compose.animation.fadeOut()) {
+        Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shadowElevation = 10.dp) {
+            Row(Modifier.padding(start = 22.dp, end = 8.dp).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Chat cleared", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                TextButton(onUndo, Modifier.heightIn(min = 48.dp)) { Text("Undo", fontWeight = FontWeight.Black, fontSize = 16.sp, color = MaterialTheme.colorScheme.onPrimary) }
+                val seconds = kotlin.math.ceil(left.value * 5f).toInt().coerceIn(0, 5)
+                val ink = MaterialTheme.colorScheme.onPrimary
+                Box(Modifier.size(44.dp).semantics { stateDescription = "$seconds seconds left to undo" }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                        val w = 3.dp.toPx()
+                        drawArc(ink.copy(alpha = .22f), 0f, 360f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                        drawArc(ink, -90f, 360f * left.value, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    }
+                    Text("$seconds", fontWeight = FontWeight.Black, fontSize = 15.sp)
+                }
+            }
+        }
+    }
+}

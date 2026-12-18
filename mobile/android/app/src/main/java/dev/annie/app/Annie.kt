@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.IOException
@@ -288,6 +289,9 @@ class Annie private constructor(private val context: Context) {
     /** True for the few seconds when the chat is hidden but the server has not been told yet. */
     var clearing by mutableStateOf(false)
         private set
+    /** When the held clear will be sent, in milliseconds since 1970. The undo bar draws its countdown from this. */
+    var clearingEndsAt by mutableLongStateOf(0L)
+        private set
     private var clearJob: Job? = null
 
     private fun shown() = if (clearing) emptyList() else session.messages()
@@ -296,6 +300,7 @@ class Annie private constructor(private val context: Context) {
     fun clearMessages() {
         clearJob?.cancel()
         clearing = true
+        clearingEndsAt = System.currentTimeMillis() + 5_000
         messages = emptyList()
         clearJob = scope.launch {
             delay(5_000)
