@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Banknote, CalendarRange, Globe, MapPin, Newspaper, Search, Sparkles, Sun, Ticket, Brain, type LucideIcon } from "lucide-react";
 
 export interface Service {
   id: "google" | "github" | "discord" | "calendar" | "treg" | "tools" | "friends";
@@ -12,10 +13,24 @@ export interface Service {
   onOpen?: () => void;
 }
 
-const COLOUR: Record<Service["id"], string> = { google: "#1C4587", github: "#101820", discord: "#454FBF", calendar: "#F1E7D8", treg: "#101820", tools: "#17433A", friends: "#8A3B2A" };
+// Each service has its own colour, connected or not: that is how the wall is read.
+const COLOUR: Record<Service["id"], string> = { google: "#1C4587", github: "#24292F", discord: "#454FBF", calendar: "#F1E7D8", treg: "#8A5A0B", tools: "#17433A", friends: "#8A3B2A" };
 
-/** Services as a wall of blocks, each drawn for its service: connected in colour, not connected only an outline. */
-export function ServiceWall({ services }: { services: Service[] }) {
+const BUILT_IN: Array<[name: string, line: string, prompt: string, colour: string, Icon: LucideIcon]> = [
+  ["Daily brief", "Your day in one go", "Brief me for today", "#B4540A", Sun],
+  ["Plan my week", "Free time and clashes", "Plan my week", "#5B3A8E", CalendarRange],
+  ["Web browser", "Reads pages for you", "Browse https://news.ycombinator.com", "#0F5E73", Globe],
+  ["Web search", "Finds and sums up", "Search the web for free things to do this weekend", "#2F5D9E", Search],
+  ["Tables and seats", "Books only when you say", "Check available seats for Dune tonight", "#9B2C48", Ticket],
+  ["Currency", "Over 160 of them", "Convert $250 to NGN", "#1F6B45", Banknote],
+  ["News", "The topics you pick", "Any interesting news?", "#3D4652", Newspaper],
+  ["Places and routes", "What's near, how long", "Find a pharmacy nearby", "#4E6B1F", MapPin],
+  ["Memory", "What you told her", "What do you remember about me?", "#6D3A6E", Brain],
+  ["Look things up", "Facts and food labels", "Look up Lisbon", "#7A4A2B", Sparkles],
+];
+
+/** Everything she can reach, as one wall of blocks: what you connect, then what is already there. */
+export function ServiceWall({ services, onTry }: { services: Service[]; onTry: (prompt: string) => void }) {
   const [openId, setOpenId] = useState<Service["id"] | null>(null);
   const open = services.find((s) => s.id === openId);
   useEffect(() => {
@@ -25,17 +40,34 @@ export function ServiceWall({ services }: { services: Service[] }) {
   }, []);
   return (
     <>
-      <div className="grid grid-cols-2 overflow-hidden rounded-[18px]">
-        {services.map((s, i) => (
-          <button key={s.id} type="button" onClick={() => { s.onOpen?.(); setOpenId(s.id); }}
-            className={`relative flex min-h-[200px] flex-col items-start overflow-hidden p-4 text-left ${i === 0 ? "col-span-2" : ""} ${s.connected ? "" : "text-[var(--a-ink)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--a-mute)_35%,transparent)]"}`}
-            style={s.connected ? { background: COLOUR[s.id], color: s.id === "calendar" ? "#1B1E26" : "#fff" } : undefined}>
-            <b className="relative z-[1] text-[20px] font-black">{s.name}</b>
-            <span className="relative z-[1] text-[13px] opacity-80">{s.line}</span>
-            <img src={`/services/${s.id}.svg`} alt="" className={`pointer-events-none absolute ${i === 0 ? "bottom-1 right-1 w-[46%] max-w-[260px]" : "bottom-10 right-2 w-[62%] max-w-[200px]"} ${s.connected ? "" : "opacity-40 grayscale"}`} />
-            <span className="relative z-[1] mt-auto text-[12px] font-extrabold">{s.connected ? "Connected" : "Connect"}</span>
-          </button>
-        ))}
+      <div className="overflow-hidden rounded-[26px]">
+        <div className="grid grid-cols-2 sm:grid-cols-4">
+          {services.map((s, i) => {
+            const wide = i === 0;
+            return (
+              <button key={s.id} type="button" onClick={() => { s.onOpen?.(); setOpenId(s.id); }}
+                className={`group relative flex min-h-[210px] flex-col items-start overflow-hidden p-4 text-left ${wide ? "col-span-2" : ""}`}
+                style={{ background: COLOUR[s.id], color: s.id === "calendar" ? "#1B1E26" : "#fff" }}>
+                <b className="relative z-[1] text-[21px] font-black leading-tight">{s.name}</b>
+                <span className="relative z-[1] mt-0.5 text-[13px] opacity-80">{s.line}</span>
+                <img src={`/services/${s.id}.svg`} alt="" className={`pointer-events-none absolute bottom-9 right-2 max-h-[104px] transition-transform duration-300 group-hover:-translate-y-1.5 motion-reduce:transform-none ${wide ? "w-[48%]" : "w-[66%]"}`} />
+                <span className="relative z-[1] mt-auto flex items-center gap-1.5 text-[12px] font-extrabold">
+                  {s.connected ? <><i className="size-2 rounded-full bg-[#4ADE80]" />Connected</> : "Connect +"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <h2 className="bg-[var(--a-card)] px-4 py-3 text-[13px] font-extrabold text-[var(--a-mute)]">Already built in. Tap one to try it.</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-5">
+          {BUILT_IN.map(([name, line, prompt, colour, Icon]) => (
+            <button key={name} type="button" onClick={() => onTry(prompt)} className="group relative flex min-h-[132px] flex-col items-start overflow-hidden p-3.5 text-left text-white" style={{ background: colour }}>
+              <b className="relative z-[1] text-[15px] font-black leading-tight">{name}</b>
+              <span className="relative z-[1] mt-0.5 text-[12px] opacity-80">{line}</span>
+              <Icon aria-hidden="true" strokeWidth={1.6} className="absolute -bottom-3 -right-2 size-[84px] opacity-35 transition-transform duration-300 group-hover:-rotate-12 group-hover:scale-110 motion-reduce:transform-none" />
+            </button>
+          ))}
+        </div>
       </div>
       {open && (
         <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/60 sm:items-center" onClick={() => setOpenId(null)}>
@@ -47,7 +79,7 @@ export function ServiceWall({ services }: { services: Service[] }) {
               </div>
               <button type="button" autoFocus onClick={() => setOpenId(null)} className="min-h-[44px] rounded-[10px] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Close</button>
             </div>
-            <div className="mt-3">{open.body}</div>
+            <div className="mt-3 space-y-3">{open.body}</div>
           </div>
         </div>
       )}

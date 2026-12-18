@@ -65,6 +65,7 @@ import type {
   ReminderItem,
 } from "./views/AutopilotView";
 
+const FriendsPanel = lazy(() => import("./components/FriendsPanel"));
 const DevicesView = lazy(() => import("./views/DevicesView"));
 const AutopilotView = lazy(() => import("./views/AutopilotView"));
 
@@ -142,36 +143,7 @@ function inferWorkingStatus(text: string): string {
   return "Thinking...";
 }
 
-const BUILTIN_TOOLS: Array<{ key: string; name: string; desc: string; prompt: string }> = [
-  { key: "browser", name: "Background Headless Browser", desc: "Real Cloudflare Chromium visits live pages, extracts data, and captures screenshots", prompt: "Browse https://news.ycombinator.com" },
-  { key: "a2a_dining", name: "A2A Restaurant & Cinema Agents", desc: "Linux Foundation A2A v1.0 agent-to-agent seat/table negotiation with calendar conflict checks", prompt: "Check available seats for Dune tonight and hold 2 tickets" },
-  { key: "watchers", name: "Cron Background Watchers", desc: "Monitor any URL every 5 minutes on Cloudflare Cron and alert on changes", prompt: "Watch https://example.com for ticket drops" },
-  { key: "currency", name: "Live Currency Exchange", desc: "Convert 160+ currencies (USD, EUR, GBP, NGN) via Frankfurter & Open ExchangeRate", prompt: "Convert $250 to NGN" },
-  { key: "weather", name: "Weather & Air Quality", desc: "Live Open-Meteo forecasts, rain chance, and UV alerts", prompt: "Brief me for today" },
-  { key: "news", name: "Personalized News Feeds", desc: "Tech, Nigerian Politics, Economy, and World RSS saved to memory", prompt: "Any interesting news?" },
-  { key: "places", name: "Nearby Places & Routes", desc: "OpenStreetMap Overpass places plus OSRM live ETA directions", prompt: "Find a pharmacy near school" },
-  { key: "holidays", name: "Public Holidays", desc: "Upcoming national holidays factored into your daily briefs", prompt: "Brief me for today" },
-  { key: "knowledge", name: "Wikipedia & Groceries", desc: "Fast factual lookups and OpenFoodFacts nutrition checks", prompt: "Look up Lisbon" },
-  { key: "github_pub", name: "GitHub Public Repos", desc: "Check open issues, PRs, and stars with zero setup", prompt: "Check open pull requests on manofval0r/Annie" },
-];
 
-const INTEGRATION_SPOTLIGHTS = [
-  {
-    eyebrow: "Welcome to the Integration Family",
-    title: "Connect Google once, use it everywhere",
-    desc: "Gmail, Google Calendar, and Search Console share one encrypted vault across Web, Telegram, WhatsApp, and iMessage.",
-  },
-  {
-    eyebrow: "One-Tap Phone Pairing",
-    title: "Take Annie into Telegram and WhatsApp",
-    desc: "Tap Pair Phone to open @nianniebot with a single-use deep link. Every message syncs back to your web timeline.",
-  },
-  {
-    eyebrow: "Built-In Zero-Setup Tools",
-    title: "Weather, curated news, routes, and memory work out of the box",
-    desc: "Ask for your daily brief, local places, or personalized news beats with zero API keys required.",
-  },
-];
 
 interface TraceEvent {
   runId: string;
@@ -723,6 +695,12 @@ export default function App() {
     } finally {
       setSavingCaldav(false);
     }
+  };
+
+  const handleRemoveCredential = async (provider: string) => {
+    const res = await fetch(`/api/credentials/${provider}`, { method: "DELETE" });
+    if (!res.ok) showNotice("Could not disconnect. Try again in a moment.", "error");
+    await refreshConnections();
   };
 
   const handleDisconnectCaldav = async () => {
@@ -1695,9 +1673,8 @@ export default function App() {
     () => [
       { id: "nav-chat", label: "Go to Chat", group: "Navigate", onSelect: () => setTab("chat") },
       { id: "nav-integ", label: "Go to Integrations", group: "Navigate", onSelect: () => setTab("integrations") },
-      { id: "nav-rem", label: "Go to Autopilot", hint: "Automations, reminders, watchers & renewals", group: "Navigate", onSelect: () => setTab("reminders") },
+      { id: "nav-rem", label: "Go to Activity", hint: "Automations, reminders, watchers & renewals", group: "Navigate", onSelect: () => setTab("reminders") },
       { id: "nav-dev", label: "Go to Devices & Push Alerts", group: "Navigate", onSelect: () => setTab("devices") },
-      { id: "nav-mon", label: "Go to Activity & Safety Monitor", group: "Navigate", onSelect: () => setTab("monitor") },
       {
         id: "act-clean",
         label: "Clean Chat Canvas",
@@ -1777,9 +1754,8 @@ export default function App() {
   const navItems: Array<{ key: TabKey; label: string; Icon: typeof MessageSquare }> = [
     { key: "chat", label: "Chat", Icon: MessageSquare },
     { key: "integrations", label: "Integrations", Icon: Blocks },
-    { key: "reminders", label: "Autopilot", Icon: Bell },
+    { key: "reminders", label: "Activity", Icon: Bell },
     { key: "devices", label: "Devices", Icon: Smartphone },
-    { key: "monitor", label: "Activity", Icon: Activity },
   ];
 
   const menuItems: MenuItem[] = [
@@ -2207,48 +2183,11 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-8 sm:px-6 lg:px-10"
+                className="mx-auto w-full max-w-[1040px] px-4 pb-28 pt-20 sm:px-6"
               >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--a-mute)]/12 pb-5">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--a-mute)]">Connected Ecosystem</p>
-                    <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">Integrations</h1>
-                    <p className="mt-1 text-[14px] text-[var(--a-mute)]">
-                      Connect once on the web. Every linked channel shares one AES-256-GCM vault.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {googleConnected ? (
-                      <button
-                        type="button"
-                        onClick={() => void refreshConnections()}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-5 text-[13px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                      >
-                        <Check className="h-4 w-4" />
-                        Google Connected
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleGoogleConnect()}
-                        className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-5 text-[13px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                      >
-                        Connect Google
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setTab("devices")}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-mute)]/30 px-5 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                    >
-                      <Smartphone className="h-4 w-4" />
-                      Manage Devices
-                    </button>
-                  </div>
-                </div>
-
-                {/* Services, as a wall of blocks. Each opens to what she may do and how to connect. */}
+                <h1 className="sr-only">Integrations</h1>
                 <ServiceWall
+                  onTry={handleTryIntegration}
                   services={[
                     {
                       id: "google", name: "Google", line: "Gmail, Calendar and Search Console", connected: googleConnected,
@@ -2261,6 +2200,7 @@ export default function App() {
                       id: "github", name: "GitHub", line: "Private repos, read only", connected: connectedKeys.has("github"),
                       can: "Read your repositories, issues and pull requests.", onOpen: () => setCredProvider("github"),
                       body: (
+<>
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2308,12 +2248,15 @@ export default function App() {
                       </button>
                     </div>
                   </form>
+                        {connectedKeys.has("github") && <button type="button" onClick={() => void handleRemoveCredential("github")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect GitHub</button>}
+                        </>
                       ),
                     },
                     {
                       id: "discord", name: "Discord", line: "Posts your alerts to a channel", connected: discordConfigured,
                       can: "Post your alerts to one channel.", onOpen: () => setCredProvider("discord_webhook"),
                       body: (
+<>
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2361,6 +2304,8 @@ export default function App() {
                       </button>
                     </div>
                   </form>
+                        {discordConfigured && <button type="button" onClick={() => void handleRemoveCredential("discord_webhook")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect Discord</button>}
+                        </>
                       ),
                     },
                     {
@@ -2437,6 +2382,7 @@ export default function App() {
                       id: "treg", name: "Treg", line: "TikTok stats and SEO data", connected: connectedKeys.has("treg"),
                       can: "Look up TikTok stats and SEO data when you ask.", onOpen: () => setCredProvider("treg"),
                       body: (
+<>
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2484,12 +2430,15 @@ export default function App() {
                       </button>
                     </div>
                   </form>
+                        {connectedKeys.has("treg") && <button type="button" onClick={() => void handleRemoveCredential("treg")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect Treg</button>}
+                        </>
                       ),
                     },
                     {
                       id: "tools", name: "Tool servers", line: "Any tool a server offers", connected: mcpServers.length > 0,
                       can: "Use any tool the server offers.",
                       body: (
+<>
                   <form
                     onSubmit={(e) => void handleAddMcpClient(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2556,19 +2505,20 @@ export default function App() {
                       </div>
                     )}
                   </form>
+                        <button type="button" onClick={() => copyText("mcp", `${window.location.origin}/mcp`)} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">{copiedKey === "mcp" ? "Copied" : "Copy Annie’s own tool server address"}</button>
+                        </>
                       ),
                     },
                     {
                       id: "friends", name: "Friends’ Annies", line: "Find a time together", connected: peerContacts > 0,
                       can: "Compare free times with a friend’s Annie. Neither sees the other’s calendar.",
                       body: (
-                        <button type="button" onClick={() => setTab("reminders")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">Add a friend in Autopilot</button>
+                        <Suspense fallback={<p className="text-[13px] text-[var(--a-mute)]">Loading…</p>}><FriendsPanel /></Suspense>
                       ),
                     },
                   ]}
                 />
-
-                <div className="my-6">
+                <div className="mt-4">
                   <form
                     onSubmit={(e) => void handleSaveHomePlace(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2600,212 +2550,22 @@ export default function App() {
                     </div>
                   </form>
                 </div>
-
-                {/* Filter Tabs + Linked Counter */}
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--a-mute)]/15 pb-3">
-                  <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter integrations">
-                    {(["all", "connected", "services", "channels"] as IntegrationFilter[]).map((f) => {
-                      const active = integFilter === f;
-                      return (
-                        <button
-                          key={f}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setIntegFilter(f)}
-                          className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
-                            active
-                              ? "bg-[var(--a-inv)] text-[var(--a-on)]"
-                              : "text-[var(--a-mute)] hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
-                          }`}
-                        >
-                          {f}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="text-[13px] font-bold text-[var(--a-mute)]">
-                    {connectedKeys.size} of {INTEGRATION_CATALOG.length} active
-                  </div>
-                </div>
-
-                {filteredIntegrations.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[var(--a-mute)]">
-                    No connected accounts yet. Click Connect Google above to link Gmail, Calendar, and Search Console.
-                  </SpotlightCard>
-                ) : (
-                  <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {filteredIntegrations.map((item) => {
-                      const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
-                      const isLinked = connectedKeys.has(key);
-                      const isExpanded = expandedInteg === key;
-                      const canTry = Boolean(testPrompt && (isLinked || key === "github"));
-                      return (
-                        <div key={key} id={`integ-${key}`}>
-                          <SpotlightCard className="p-0">
-                          <div className="flex items-start gap-4 p-4">
-                            <div
-                              className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors ${
-                                isLinked
-                                  ? "border-[var(--a-ink)]/40 bg-[var(--a-inv)] text-[var(--a-on)]"
-                                  : "border-[var(--a-mute)]/20 bg-[var(--a-bg)] text-[var(--a-ink)]"
-                              }`}
-                            >
-                              <Icon className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[15px] font-bold text-[var(--a-ink)]">{name}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedInteg(isExpanded ? null : key)}
-                                  aria-expanded={isExpanded}
-                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-[12px] font-bold text-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                >
-                                  <span
-                                    className={`h-0.5 w-3 rounded-full ${
-                                      isLinked ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/35"
-                                    }`}
-                                  />
-                                  <span>{isLinked ? "Linked" : category === "channels" ? "Channel" : "Ready"}</span>
-                                  <ChevronDown
-                                    className={`h-3.5 w-3.5 text-[var(--a-mute)] transition-transform duration-200 ${
-                                      isExpanded ? "rotate-180" : ""
-                                    }`}
-                                  />
-                                </button>
-                              </div>
-                              <p className="mt-1 text-[13px] leading-snug text-[var(--a-mute)]">{desc}</p>
-
-                              {canTry && !isExpanded && testPrompt && (
-                                <div className="mt-3 flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTryIntegration(testPrompt)}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                  >
-                                    <span>Try in Chat</span>
-                                    <ArrowUpRight className="h-3.5 w-3.5 text-[var(--a-mute)]" />
-                                  </button>
-                                </div>
-                              )}
-
-                              <AnimatePresence initial={false}>
-                                {isExpanded && (
-                                  <motion.div
-                                    key="drawer"
-                                    initial={{ opacity: 0, height: 0 }}
-                                    animate={{ opacity: 1, height: "auto" }}
-                                    exit={{ opacity: 0, height: 0 }}
-                                    transition={DROPDOWN_TRANSITION}
-                                    className="overflow-hidden"
-                                  >
-                                    <div className="mt-3 border-t border-[var(--a-mute)]/15 pt-3 text-[12.5px] leading-relaxed text-[var(--a-ink)]">
-                                      <div>{setupHint}</div>
-                                      <div className="mt-1.5 text-[var(--a-mute)]">Scope: {scopes}</div>
-                                      <div className="mt-3 flex flex-wrap gap-2">
-                                        {canTry && testPrompt && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleTryIntegration(testPrompt)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                          >
-                                            <span>Try in Chat</span>
-                                            <ArrowUpRight className="h-3.5 w-3.5" />
-                                          </button>
-                                        )}
-                                        {oauth && !isLinked && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                          >
-                                            Connect Google
-                                          </button>
-                                        )}
-                                        {oauth && isLinked && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full border border-[var(--a-mute)]/30 px-4 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                          >
-                                            Reconnect
-                                          </button>
-                                        )}
-                                        {key === "telegram" && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handlePairPhone()}
-                                            className="min-h-[44px] rounded-full bg-[var(--a-inv)] px-4 text-[12.5px] font-bold text-[var(--a-on)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                          >
-                                            Generate Link Code
-                                          </button>
-                                        )}
-                                        {key === "mcp" && (
-                                          <button
-                                            type="button"
-                                            onClick={() => copyText("mcp", `${window.location.origin}/mcp`)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--a-mute)]/30 px-4 text-[12.5px] font-bold text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                                          >
-                                            {copiedKey === "mcp" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                                            Copy /mcp URL
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          </div>
-                        </SpotlightCard>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Built Into Annie (Zero Setup) Section */}
-                <div className="mt-8 border-t border-[var(--a-mute)]/15 pt-6">
-                  <div className="mb-4 flex items-end justify-between gap-2">
-                    <div>
-                      <h2 className="text-[17px] font-extrabold tracking-tight text-[var(--a-ink)]">
-                        Built Into Annie
-                      </h2>
-                      <p className="mt-0.5 text-[13px] text-[var(--a-mute)]">
-                        Ready out of the box — no sign-in or API keys needed.
-                      </p>
-                    </div>
-                    <span className="text-[12px] font-bold text-[var(--a-mute)]">{BUILTIN_TOOLS.length} included</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {BUILTIN_TOOLS.map((tool) => (
-                      <SpotlightCard key={tool.key} className="flex flex-col justify-between gap-3 p-4">
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[14.5px] font-bold text-[var(--a-ink)]">{tool.name}</span>
-                            <span className="text-[11.5px] font-bold text-[var(--a-mute)]">Included</span>
-                          </div>
-                          <p className="mt-1 text-[13px] leading-snug text-[var(--a-mute)]">{tool.desc}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleTryIntegration(tool.prompt)}
-                          className="inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]"
-                        >
-                          <span>Try in Chat</span>
-                          <ArrowUpRight className="h-3.5 w-3.5 text-[var(--a-mute)]" />
-                        </button>
-                      </SpotlightCard>
-                    ))}
-                  </div>
-                </div>
               </motion.div>
             )}
 
             {tab === "reminders" && (
               <Suspense fallback={<div className="p-8 text-center text-[13px] text-[var(--a-mute)]">Loading Autopilot...</div>}>
                 <AutopilotView
+                  done={(() => {
+                    const acted = runGroups.filter((g) => g.hasWarn || g.events.some((e) => e.actor === "tool" || e.type.startsWith("write_")));
+                    return [...acted.filter((g) => g.hasWarn).slice(0, 2), ...acted.filter((g) => !g.hasWarn).slice(0, 3)].map((g) => ({
+                      id: g.runId,
+                      title: g.headline,
+                      when: g.latestTs ? new Date(g.latestTs).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "",
+                      blocked: g.hasWarn,
+                      steps: g.events.slice(0, 6).map((e) => e.summary),
+                    }));
+                  })()}
                   automations={automations}
                   reminders={reminders}
                   watchers={autopilotWatchers}
@@ -2870,277 +2630,6 @@ export default function App() {
               </Suspense>
             )}
 
-            {tab === "monitor" && (
-              <motion.div
-                key="monitor"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-3xl px-4 pb-28 pt-8"
-              >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <h1 className="text-2xl font-extrabold tracking-tight">Activity & Safety</h1>
-                      <span className="flex items-center gap-1.5 text-[12px] font-bold text-[var(--a-mute)]">
-                        <span className={`h-1.5 w-1.5 rounded-full ${sseConnected || traces.length > 0 ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/40"}`} />
-                        {sseConnected ? "Live" : "Synced"}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[14.5px] text-[var(--a-mute)]">
-                      See every step Annie took, what it blocked, and verify nothing was tampered with.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleTrapTest()}
-                      disabled={busy}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--a-inv)] px-4 text-[13px] font-bold text-[var(--a-on)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                    >
-                      <Zap className="h-4 w-4" />
-                      Test Safety Guard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void refreshEvents();
-                        void refreshWatchers();
-                      }}
-                      aria-label="Refresh activity"
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-mute)]/30 bg-[var(--a-card)] px-4 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                      Refresh
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleKill()}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--a-ink)]/35 bg-transparent px-4 text-[13px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                    >
-                      <ShieldAlert className="h-4 w-4" />
-                      Stop Run
-                    </button>
-                  </div>
-                </div>
-
-                {/* Background Watchers (5-Min Cloudflare Cron) */}
-                {watchers.length > 0 && (
-                  <div className="mb-5 space-y-2">
-                    <div className="text-[12px] font-extrabold uppercase tracking-wider text-[var(--a-mute)]">
-                      Background Watchers (5m Cron)
-                    </div>
-                    {watchers.map((w) => (
-                      <SpotlightCard key={w.id} className="flex flex-wrap items-center justify-between gap-3 p-3.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-bold text-[var(--a-ink)]">{w.label || w.url}</div>
-                          <div className="truncate font-mono text-[11px] text-[var(--a-mute)]">
-                            {w.id} · {w.status} · hash {w.lastHash || "pending"} · {w.changeCount ?? 0} change(s)
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {w.status === "active" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyWatcherId === w.id}
-                                onClick={async () => {
-                                  setBusyWatcherId(w.id);
-                                  try {
-                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}/check`, { method: "POST" });
-                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                    await refreshWatchers();
-                                    showNotice(`Checked ${w.label || w.id}.`, "info");
-                                  } catch (err) {
-                                    showNotice(`Watcher check failed: ${err instanceof Error ? err.message : String(err)}`, "error");
-                                  } finally {
-                                    setBusyWatcherId(null);
-                                  }
-                                }}
-                                className="min-h-[34px] rounded-lg border border-[var(--a-mute)]/25 px-3 text-[12px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)] disabled:opacity-40"
-                              >
-                                {busyWatcherId === w.id ? "Checking..." : "Check Now"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyWatcherId === w.id}
-                                onClick={async () => {
-                                  setBusyWatcherId(w.id);
-                                  try {
-                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
-                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                    await refreshWatchers();
-                                    showNotice(`Stopped watcher ${w.id}.`, "info");
-                                  } catch (err) {
-                                    showNotice(`Could not stop watcher: ${err instanceof Error ? err.message : String(err)}`, "error");
-                                  } finally {
-                                    setBusyWatcherId(null);
-                                  }
-                                }}
-                                className="min-h-[34px] rounded-lg border border-[var(--a-mute)]/20 px-3 text-[12px] font-bold text-[var(--a-mute)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-                              >
-                                Stop
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </SpotlightCard>
-                    ))}
-                  </div>
-                )}
-
-                {/* Minimal Telemetry Ribbon */}
-                <div className="mb-5 grid grid-cols-3 gap-3">
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Actions Run</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{uniqueRunCount}</div>
-                  </SpotlightCard>
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Steps Logged</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{traces.length}</div>
-                  </SpotlightCard>
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[var(--a-mute)]">Threats Blocked</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[var(--a-ink)]">{quarantinedCount}</div>
-                  </SpotlightCard>
-                </div>
-
-                {/* Filter Bar */}
-                <div className="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter runs">
-                  {(["all", "quarantined", "policy", "tools"] as MonitorFilter[]).map((f) => {
-                    const active = monitorFilter === f;
-                    return (
-                      <button
-                        key={f}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setMonitorFilter(f)}
-                        className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
-                          active
-                            ? "bg-[var(--a-inv)] text-[var(--a-on)]"
-                            : "text-[var(--a-mute)] hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
-                        }`}
-                      >
-                        {f}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {runGroups.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[var(--a-mute)]">
-                    No runs recorded yet. Send a message in Chat or click Test Trap Injection above.
-                  </SpotlightCard>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {runGroups.map((run) => {
-                      const isExpanded = expandedRunId === run.runId;
-                      const verified = verifiedRuns[run.runId];
-                      return (
-                        <SpotlightCard
-                          key={run.runId}
-                          className={`p-0 ${run.hasWarn ? "border-[var(--a-ink)]/40" : ""}`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedRunId(isExpanded ? null : run.runId)}
-                              aria-expanded={isExpanded}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                            >
-                              <span
-                                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                  run.hasWarn ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/60"
-                                }`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2 text-[14px] font-extrabold text-[var(--a-ink)]">
-                                  <span>{run.runId}</span>
-                                  <span className="text-[12px] font-semibold text-[var(--a-mute)]">
-                                    · {run.events.length} steps {run.latestTs ? `· ${formatClock(run.latestTs)}` : ""}
-                                  </span>
-                                  {run.hasWarn && (
-                                    <span className="text-[11.5px] font-bold text-[var(--a-ink)]">· Quarantined</span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 truncate text-[13px] text-[var(--a-ink)]">{run.headline}</div>
-                              </div>
-                              <ChevronDown
-                                className={`h-4 w-4 shrink-0 text-[var(--a-mute)] transition-transform duration-200 ${
-                                  isExpanded ? "rotate-180" : ""
-                                }`}
-                              />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleVerifyRun(run.runId)}
-                              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
-                                verified?.valid
-                                  ? "bg-[var(--a-inv)] text-[var(--a-on)]"
-                                  : "border border-[var(--a-mute)]/30 text-[var(--a-ink)] hover:border-[var(--a-ink)] hover:text-[var(--a-ink)]"
-                              }`}
-                            >
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              {verified
-                                ? verified.error
-                                  ? `Failed (${verified.error})`
-                                  : verified.valid
-                                    ? `Verified (${verified.count})`
-                                    : "Tampered"
-                                : "Verify Chain"}
-                            </button>
-                          </div>
-
-                          <AnimatePresence initial={false}>
-                            {isExpanded && (
-                              <motion.div
-                                key="timeline"
-                                initial={{ opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: "auto" }}
-                                exit={{ opacity: 0, height: 0 }}
-                                transition={DROPDOWN_TRANSITION}
-                                className="overflow-hidden border-t border-[var(--a-mute)]/15"
-                              >
-                                <div className="px-5 py-4">
-                                  <ol className="relative border-l border-[var(--a-mute)]/25 pl-5">
-                                    {run.events.map((ev) => (
-                                      <li key={`${ev.runId}:${ev.seq}`} className="mb-4 last:mb-0">
-                                        <span
-                                          className={`absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border border-[var(--a-bg)] ${
-                                            ev.warn ? "bg-[var(--a-inv)]" : "bg-[var(--a-mute)]"
-                                          }`}
-                                        />
-                                        <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-[var(--a-ink)]">
-                                          <span>#{ev.seq} {humanizeStepType(ev.type)}</span>
-                                          {ev.ts && (
-                                            <span className="font-normal text-[var(--a-mute)]">· {formatClock(ev.ts)}</span>
-                                          )}
-                                        </div>
-                                        <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--a-ink)]">
-                                          {ev.summary}
-                                        </div>
-                                        {ev.hash && (
-                                          <div className="mt-1 truncate text-[11.5px] text-[var(--a-mute)]">
-                                            SHA-256: {ev.hash.slice(0, 24)}…
-                                          </div>
-                                        )}
-                                      </li>
-                                    ))}
-                                  </ol>
-                                </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </SpotlightCard>
-                      );
-                    })}
-                  </div>
-                )}
-              </motion.div>
-            )}
           </AnimatePresence>
         </main>
 
