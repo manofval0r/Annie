@@ -20,8 +20,8 @@ describe("shortcut and tag list", () => {
   it("offers a tag only on a command where it does something", () => {
     const by = Object.fromEntries(buildCommandList().commands.map((c) => [c.command, c.takes]));
     expect(by.remind).toEqual(["when", "send", "repeat", "place", "private"]);
-    expect(by.watch).not.toContain("repeat");
-    expect(by.cal).not.toContain("place");
+    expect(by.watch).toEqual(["when", "send", "repeat"]);
+    expect(by.cal).toContain("place");
     expect(by.stop).toEqual([]);
   });
 

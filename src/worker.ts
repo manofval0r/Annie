@@ -41,7 +41,7 @@ import {
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
 import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
-import { holdForBrief, loadDelivery, peekAsk, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
+import { ensureTagTables, holdForBrief, loadDelivery, peekAsk, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
 import { CONTROL_COMMANDS, focusingUntil, rememberAction, runControl } from "./core/controls.js";
 import {
   ACCESS_TTL_SECONDS,
@@ -889,6 +889,8 @@ async function runD1Pipeline(
       ? [...new Set([...rawSanitised.suspicions, ...extra.extraSuspicions])]
       : rawSanitised.suspicions,
   };
+  /** Filled by a calendar answer, for a place tag's leave-by time. */
+  let calendarEvents: Array<{ title: string; start: string }> = [];
   // The # tags are read here and enforced below; the parser and the model only see the words.
   const read = readTags(sanitised.clean);
   const tags = read.tags;
@@ -975,6 +977,16 @@ async function runD1Pipeline(
       await db.prepare("UPDATE reminders SET location_label = ? WHERE id = ? AND user_id = ?").bind(place, newReminder, userId).run().catch(() => {});
       reply = `${reply}\n\n_I'll work out when to leave for ${place}._`;
     }
+    if (place && intent === "calendar_list" && status === "completed") {
+      const minutes = await travelFromHome(db, userId, place);
+      const next = calendarEvents.filter((e) => Date.parse(e.start) > now.getTime()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+      if (minutes === null) reply = `${reply}\n\n_I couldn't work out the travel time to ${place}. Save Home and ${place} in Settings._`;
+      else if (!next) reply = `${reply}\n\n_${place} is about ${minutes} minutes from home._`;
+      else {
+        const leave = new Date(Date.parse(next.start) - minutes * 60_000).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" });
+        reply = `${reply}\n\n_${place} is about ${minutes} minutes from home. Leave by **${leave}** for ${next.title}._`;
+      }
+    }
     if (drafting) {
       // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
       await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
@@ -984,14 +996,20 @@ async function runD1Pipeline(
       if (status === "awaiting_approval") status = "completed";
       receipt = "Draft only: nothing was sent.";
       reply = `${reply}\n\n_${receipt}_`;
-    } else if (hasDeliveryTags(tags) && status === "completed") {
+    } else if ((hasDeliveryTags(tags) || place) && status === "completed") {
       const card = uiCard as { type?: string; id?: string } | undefined;
-      const later = typeof extra.reminderId === "string" ? extra.reminderId : card?.type === "automation" || card?.type === "watcher" ? card.id : undefined;
+      const later =
+        typeof extra.reminderId === "string"
+          ? extra.reminderId
+          : typeof extra.peerProposalId === "string"
+            ? extra.peerProposalId
+            : card?.type === "automation" || card?.type === "watcher"
+              ? card.id
+              : undefined;
       try {
         if (later) {
-          await saveDelivery(db, later, userId, tags);
-          receipt = scheduleReceipt(newReminder ? tags : { ...tags, repeat: null });
-          if (tags.repeat && !newReminder && card?.type === "watcher") receipt = `${receipt} A watcher already checks every few minutes, so the repeat tag changes nothing.`.trim();
+          await saveDelivery(db, later, userId, { ...tags, place });
+          receipt = scheduleReceipt(tags);
         } else if (tags.send.length) {
           const done = await sendToChannels(db, userId, tags.send, "Annie", reply);
           receipt = deliveryReceipt(done.sent, done.failed);
@@ -1758,6 +1776,7 @@ async function runD1Pipeline(
           ? `For **${rangeLabel}**, you just have **${merged[0].title}** (${merged[0].timeLabel}${merged[0].location ? `, ${merged[0].location}` : ""}).`
           : `**${rangeLabel}'s schedule (${merged.length}):**\n${merged.map((e) => `- **${e.title}** — ${e.timeLabel}${e.location ? ` (${e.location})` : ""}`).join("\n")}`;
 
+    calendarEvents = merged;
     return finish(parsed.intent, "completed", reply, {
       usedTools,
       ...(showCalendarCard
@@ -3725,7 +3744,7 @@ async function runD1Pipeline(
 
     const slotHuman = formatHumanDate(mutual.start, now);
     const reply = `Spoke with **${matched.friend_name}'s Annie** (free/busy only) and found a mutual slot: **${slotHuman}**.\n\n- **Ticket Hold:** \`${holdId}\` (${ticketsCount} tickets)\n- **Status:** \`waiting_for_authorization\` (dual consent required)\n\nApprove in **Autopilot** (both you and ${matched.friend_name} must confirm before tickets finalize and both calendars update).`;
-    return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"] });
+    return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"], peerProposalId: proposalId });
   }
 
   if (parsed.intent === "watch_url") {
@@ -4353,6 +4372,15 @@ async function sendToChannels(
   return { sent, failed };
 }
 
+/** Walking time from home to one of the person's saved places, or null if it cannot be worked out. */
+async function travelFromHome(db: D1Database, userId: string, place: string): Promise<number | null> {
+  const at = (label: string) =>
+    db.prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = ?").bind(userId, label).first<{ lat: number; lon: number }>().catch(() => null);
+  const [home, dest] = await Promise.all([at("home"), at(place)]);
+  const eta = home && dest ? await fetchOsrmRouteEta(home, dest).catch(() => null) : null;
+  return eta?.durationMinutes ?? null;
+}
+
 /** When the morning brief is next due for this person: the end of their quiet hours, 07:00 by default. */
 async function nextBriefAt(db: D1Database, userId: string, now: Date): Promise<string> {
   const prefs = await db
@@ -4665,8 +4693,12 @@ async function deliverAutomationNotification(
   /** The routine this is about, whose # tags decide when and where it goes. */
   ref?: string
 ): Promise<void> {
-  const tags = ref ? await loadDelivery(env.DB, ref) : { when: null, send: [] as SendTo[] };
+  const tags = ref ? await loadDelivery(env.DB, ref) : { when: null, send: [] as SendTo[], place: null };
   if (tags.when === "now") critical = true;
+  if (tags.place) {
+    const minutes = await travelFromHome(env.DB, userId, tags.place);
+    if (minutes !== null) body = `${body} It's about ${minutes} minutes to ${tags.place}.`;
+  }
   // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
   let suppressedByQuiet = false;
   if (!critical) {
@@ -6372,7 +6404,13 @@ app.post("/a2a/peer/:handle", async (c) => {
         : next.state === "declined"
           ? `${prop.counterparty_name} declined the proposal.`
           : `${prop.counterparty_name} approved — open Autopilot to give your final confirmation.`,
-      ["push", "telegram"]
+      ["push", "telegram"],
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      prop.id
     );
     return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId: prop.id, ...next, calendarCommitted: Boolean(calendarCommitted) } });
   }
@@ -7474,9 +7512,22 @@ app.post("/mcp", async (c) => {
 
 async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
   const now = new Date().toISOString();
+  // #daily, #weekdays and #weekly space a watcher's checks out. Filtered in the query, so a
+  // watcher that is waiting does not take one of the five places.
+  await ensureTagTables(env.DB);
+  const ago = (hours: number) => new Date(Date.parse(now) - hours * 3600_000).toISOString();
+  const weekend = [0, 6].includes(new Date(now).getUTCDay());
   const q = singleTaskId
     ? env.DB.prepare("SELECT * FROM background_tasks WHERE id = ? AND status = 'active'").bind(singleTaskId)
-    : env.DB.prepare("SELECT * FROM background_tasks WHERE status = 'active' ORDER BY last_checked_at ASC LIMIT 5");
+    : env.DB.prepare(
+        `SELECT t.* FROM background_tasks t LEFT JOIN delivery_tags d ON d.ref_id = t.id
+         WHERE t.status = 'active' AND (
+           d.repeat_tag IS NULL OR t.last_checked_at IS NULL
+           OR (d.repeat_tag = 'daily' AND t.last_checked_at <= ?)
+           OR (d.repeat_tag = 'weekdays' AND t.last_checked_at <= ?)
+           OR (d.repeat_tag = 'weekly' AND t.last_checked_at <= ?))
+         ORDER BY t.last_checked_at ASC LIMIT 5`
+      ).bind(ago(24), weekend ? "" : ago(24), ago(168));
   const { results } = await q.all<{
     id: string;
     user_id: string;
