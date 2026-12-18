@@ -13,6 +13,7 @@ import * as Cards from './cards.js';
 import { drop } from './drop.js';
 import * as AppIcon from './appicon.js';
 import * as Web from './web.js';
+import * as Cmd from './cmd.js';
 const WEB = document.documentElement.dataset.mode === 'web';
 import { Page } from './icons2.js';
 import * as Onb from './onboard.js';
@@ -188,12 +189,14 @@ async function start() {
     if (hitCard && !files.length) { await wait(1500); go(hitCard[1]); }
   };
 
+  const cmd = Cmd.mount(phone, { working: () => walker.working, web: WEB, clean: () => { $('#empty').hidden = false; chat.scrollTop = 0; } });
+
   // For checking and exporting frames: any card, at any second.
   // ---- splash and onboarding ----
   const onb = Onb.mount(phone, { done: () => { open('chat'); chat.scrollTop = 0; } });
   $('#pSplash').onclick = () => { sheet(false); onb.play(false); }; for (const [b, f] of [['#pDay', 'set'], ['#pNight', 'rise']]) $(b).onclick = () => { sheet(false); onb.play(true, f); };
   if (location.hash !== '#app' && !WEB) onb.play(true);
 
-  window.annie = { AppIcon, flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
+  window.annie = { cmd, AppIcon, flying, menu, hero, catLab, onb, painterFor: painter, walker, hub, scenes, by, setWx, open, integ, auto, jump: (id, y = 0) => { chat.scrollTop = el(id).offsetTop + y; } };
 }
 start();
