@@ -466,7 +466,8 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     val noTags = chosen?.takeIf { it.takes.isEmpty() && trig?.slash == false }?.let { "/${it.command} takes no tags. It just does it." }
 
     Column {
-        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick, none = noTags)
+        // Weighted, so the bar is measured first and the menu takes what the keyboard leaves.
+        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick, Modifier.weight(1f, fill = false), none = noTags)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AttachButton(picks)
             Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
