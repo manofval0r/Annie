@@ -154,7 +154,7 @@ export function FloatingComposer({
   }, [text, activeCmd, menuDismissed, disabled]);
 
   const allTags = useMemo<Tag[]>(() => {
-    const friends: Tag[] = dynamicHashTags.map((d) => ({ tag: d.tag.toLowerCase(), description: d.description, group: "Friends", pinned: false }));
+    const friends: Tag[] = dynamicHashTags.map((d) => ({ tag: d.tag.toLowerCase(), description: d.description, group: "Friends", pinned: false, live: false }));
     const base = serverList?.tags ?? BUILTIN_TAGS;
     return [...base, ...friends.filter((f) => !base.some((b) => b.tag === f.tag))];
   }, [dynamicHashTags, serverList]);
@@ -177,7 +177,7 @@ export function FloatingComposer({
 
   const selectSlash = (c: Cmd) => {
     setMenuDismissed(false);
-    if (c.runsNow && picks.length === 0) {
+    if ((c.runsNow || c.screenAction) && picks.length === 0) {
       // Nothing to fill in: it runs straight away.
       const out = finalText(c.command, activeTags, "");
       setText("");

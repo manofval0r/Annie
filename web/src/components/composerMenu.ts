@@ -16,12 +16,14 @@ export interface Tag {
   description: string;
   group: string;
   pinned: boolean;
+  /** false: the server reads it but nothing happens yet, so it is not offered. */
+  live?: boolean;
 }
 
 /** Places and friends come from the account; these two are the safe defaults. */
 const DEFAULT_PLACES: Tag[] = [
-  { tag: "home", description: "Your saved place: Home", group: "Where", pinned: true },
-  { tag: "school", description: "Your saved place: School", group: "Where", pinned: false },
+  { tag: "home", description: "Your saved place: Home", group: "Where", pinned: true, live: false },
+  { tag: "school", description: "Your saved place: School", group: "Where", pinned: false, live: false },
 ];
 
 export const BUILTIN_COMMANDS: Cmd[] = builtin.commands as Cmd[];
@@ -72,9 +74,9 @@ export function slashMenu(cmds: Cmd[], q: string, expanded: boolean): Menu {
 
 export function hashMenu(tags: Tag[], taken: string[], q: string, expanded: boolean): Menu {
   const heads = new Map<number, string>();
-  const free = tags.filter((t) => !taken.includes(t.tag));
+  const free = tags.filter((t) => t.live !== false && !taken.includes(t.tag));
   if (q) {
-    return { rows: rank(free, q, (t) => t.tag, (t) => t.description).map((tag) => ({ kind: "tag", tag })), heads, title: "Tags: how and where I answer" };
+    return { rows: rank(free, q, (t) => t.tag, (t) => t.description).map((tag) => ({ kind: "tag", tag })), heads, title: "Send it by" };
   }
   if (expanded) {
     const rows: Row[] = [];
@@ -86,11 +88,11 @@ export function hashMenu(tags: Tag[], taken: string[], q: string, expanded: bool
     }
     return { rows, heads, title: "All tags" };
   }
-  const pins = free.filter((t) => t.pinned).slice(0, 5);
+  const pins = free.length <= 5 ? free : free.filter((t) => t.pinned).slice(0, 5);
   const rest = free.length - pins.length;
   const rows: Row[] = pins.map((tag) => ({ kind: "tag", tag }));
   if (rest > 0) rows.push({ kind: "more", count: rest });
-  return { rows, heads, title: "Tags: how and where I answer" };
+  return { rows, heads, title: "Send it by" };
 }
 
 /** Accept a server list only if it has the shape we draw from. */

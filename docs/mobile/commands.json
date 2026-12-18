@@ -150,55 +150,64 @@
    "tag": "urgent",
    "description": "Tell me now, even in quiet hours",
    "group": "How urgent",
-   "pinned": true
+   "pinned": true,
+   "live": false
   },
   {
    "tag": "quiet",
    "description": "Save it for the morning brief",
    "group": "How urgent",
-   "pinned": true
+   "pinned": true,
+   "live": false
   },
   {
    "tag": "telegram",
    "description": "Answer me on Telegram",
    "group": "Send it by",
-   "pinned": true
+   "pinned": true,
+   "live": true
   },
   {
    "tag": "email",
    "description": "Write it as an email",
    "group": "Send it by",
-   "pinned": true
+   "pinned": true,
+   "live": true
   },
   {
    "tag": "push",
    "description": "Answer as a notification",
    "group": "Send it by",
-   "pinned": false
+   "pinned": false,
+   "live": true
   },
   {
    "tag": "discord",
    "description": "Answer on Discord",
    "group": "Send it by",
-   "pinned": false
+   "pinned": false,
+   "live": true
   },
   {
    "tag": "calendar",
    "description": "Only look in my calendar",
    "group": "Only look in",
-   "pinned": false
+   "pinned": false,
+   "live": false
   },
   {
    "tag": "gmail",
    "description": "Only look in my mail",
    "group": "Only look in",
-   "pinned": false
+   "pinned": false,
+   "live": false
   },
   {
    "tag": "autopilot",
    "description": "Only look at what I’m watching",
    "group": "Only look in",
-   "pinned": false
+   "pinned": false,
+   "live": false
   }
  ],
  "note": "Built-in fallback. Tags in the groups 'Where' (the person's saved places) and 'Friends' (paired friends) come from the account, not from this file."
