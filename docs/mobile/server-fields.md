@@ -36,3 +36,13 @@ A guest (`web:` id) who signs in with Google keeps their chat, reminders, notes,
 
 - Clear with Undo: the app holds `DELETE /api/messages` for about 5 seconds and drops it if the person taps Undo.
 - Quieter mode without the cat: a setting stored on the phone.
+
+## Added later
+
+- `web_booking` card: `cinemaName`, `state` (running, asks, paying, booked, stopped), `steps[{text,done}]`, `message`, `amount`, `confirmation`, `payUrl`. Annie never pays: `payUrl` is for the person to open.
+- `a2a` card: `simulated: true` means a demo agent answered and nothing was held.
+- `watcher` card: `was`, `now`, `lastCheckedAt`.
+- `weather` card: `place`, `tempC`, `rainProbability`, `summary`, `uvIndex`, `airNote`.
+- `POST /api/attachments` (multipart: `message`, up to 4 `file`), `GET /api/export`, `DELETE /api/account` (body `{"confirm":"DELETE MY ACCOUNT"}`), `GET /api/suggestions`.
+- `/api/messages` carries `groupId`, `groupName`, `smallTalk`.
+- Env: `CINEMAS` (JSON list of cinemas), `TAVILY_API_KEY`, `BRAVE_API_KEY`, `EXA_API_KEY`.
