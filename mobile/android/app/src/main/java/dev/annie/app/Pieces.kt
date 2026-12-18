@@ -227,7 +227,7 @@ fun AttachButton(picks: MutableList<Pick>) {
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
     var shot by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        shot?.let { if (ok && picks.size < 4) picks.add(Pick("Photo.jpg", it)) }
+        shot?.let { if (ok && picks.size < 4) picks.add(Pick("Photo.jpg", it)) else if (!ok) context.contentResolver.delete(it, null, null) }
         shot = null
     }
     val takePhoto = {

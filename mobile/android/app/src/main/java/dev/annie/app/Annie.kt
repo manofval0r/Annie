@@ -80,6 +80,7 @@ class Annie private constructor(private val context: Context) {
     private var asked = -1L
 
     init {
+        runCatching { purgeCameraShots(java.io.File(context.cacheDir, "camera"), System.currentTimeMillis(), 0) }
         val network = context.getSystemService(ConnectivityManager::class.java)
         online = network.activeNetwork != null
         network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -236,6 +237,7 @@ class Annie private constructor(private val context: Context) {
                 restore()
             } finally {
                 working = null
+                runCatching { purgeCameraShots(java.io.File(context.cacheDir, "camera"), System.currentTimeMillis(), 10 * 60_000L) }
             }
         }
     }
@@ -294,16 +296,36 @@ class Annie private constructor(private val context: Context) {
         private set
     private var clearJob: Job? = null
 
-    private fun shown() = if (clearing) emptyList() else session.messages()
+    private var hidden: Set<String> = emptySet()
+
+    private fun shown(): List<Message> {
+        val all = session.messages()
+        if (!clearing) return all
+        // Annie replied while the chat was hidden. Clearing now would erase it unseen, so the clear is dropped.
+        if (arrivedWhileClearing(hidden, all.map { it.id })) {
+            clearJob?.cancel()
+            clearing = false
+            notice = "Annie replied, so the chat was not cleared. Clear it again when you're ready."
+            return all
+        }
+        return emptyList()
+    }
 
     /** Hides the chat now and clears it for real after 5 seconds, unless the person taps Undo. */
     fun clearMessages() {
         clearJob?.cancel()
+        hidden = session.messages().map { it.id }.toSet()
         clearing = true
         clearingEndsAt = System.currentTimeMillis() + 5_000
         messages = emptyList()
         clearJob = scope.launch {
             delay(5_000)
+            if (arrivedWhileClearing(hidden, session.messages().map { it.id })) {
+                clearing = false
+                messages = shown()
+                notice = "Annie replied, so the chat was not cleared. Clear it again when you're ready."
+                return@launch
+            }
             try {
                 work { session.clearMessages() }
             } catch (e: AnnieException) {
