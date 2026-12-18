@@ -59,6 +59,7 @@ class Annie private constructor(private val context: Context) {
     val screens = mutableStateMapOf<Screen, ScreenData>()
     var devices by mutableStateOf<uniffi.annie_core.DeviceList?>(null)
         private set
+    private var pushRegistered: String? = null
     var loading by mutableStateOf<Screen?>(null)
         private set
 
@@ -148,11 +149,12 @@ class Annie private constructor(private val context: Context) {
         }
         Push.token { token ->
             Push.saveToken(context, token)
-            if (Push.registeredFor(context) == "$who|$token") return@token
+            // Once per launch, so the server can tie this address to the session and stop it on sign out.
+            if (pushRegistered == "$who|$token") return@token
             scope.launch {
                 try {
                     work { session.registerPush(token) }
-                    Push.setRegisteredFor(context, "$who|$token")
+                    pushRegistered = "$who|$token"
                 } catch (_: AnnieException) {
                     // Offline or a server hiccup: the next catch-up tries again.
                 }
@@ -162,7 +164,6 @@ class Annie private constructor(private val context: Context) {
 
     fun signOut() = run {
         Push.savedToken(context)?.let { token -> work { session.unregisterPush(token) } }
-        Push.setRegisteredFor(context, null)
         work { session.signOut() }
         forgetScreens()
         showAccount()
@@ -171,6 +172,7 @@ class Annie private constructor(private val context: Context) {
     private fun forgetScreens() {
         screens.clear()
         devices = null
+        pushRegistered = null
         draft = ""
     }
 
