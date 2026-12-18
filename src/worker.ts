@@ -40,6 +40,8 @@ import {
   type SemanticMemoryCandidate,
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
+import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
+import { holdForBrief, loadDelivery, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
 import {
   ACCESS_TTL_SECONDS,
   appTokenFromHeader,
@@ -103,6 +105,7 @@ import {
   compileAutomationFromText,
   computeNextRun,
   computeQuietEndIso,
+  formatMorningDigest,
   dispatchDiscordWebhook,
   evaluateCondition,
   fetchMajorHolidaysForYear,
@@ -885,6 +888,20 @@ async function runD1Pipeline(
       ? [...new Set([...rawSanitised.suspicions, ...extra.extraSuspicions])]
       : rawSanitised.suspicions,
   };
+  // The # tags are read here and enforced below; the parser and the model only see the words.
+  const read = readTags(sanitised.clean);
+  const tags = read.tags;
+  let untagged = read.text;
+  let place: string | null = null;
+  if (untagged.includes("#")) {
+    const saved = await db
+      .prepare("SELECT label FROM saved_places WHERE user_id = ?")
+      .bind(userId)
+      .all<{ label: string }>()
+      .catch(() => ({ results: [] as Array<{ label: string }> }));
+    ({ place, text: untagged } = readPlace(untagged, saved.results.map((r) => r.label)));
+  }
+  sanitised.clean = untagged || sanitised.clean;
   await db
     .prepare(
       `INSERT INTO runs (id, user_id, channel, sender_id, intent, status, estimated_cost_usd, created_at)
@@ -934,11 +951,53 @@ async function runD1Pipeline(
   }> => {
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
-    const followUps = Array.isArray(extra.followUps)
+    const followUps = tags.draft
+      ? []
+      : Array.isArray(extra.followUps)
       ? (extra.followUps as string[]).slice(0, 3)
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
-    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
+    let receipt = "";
+    // A card carries its own list, so only plain answers are cut down.
+    if (tags.length === "short" && !uiCard && status === "completed") reply = shorten(reply);
+    const newReminder = typeof extra.reminderId === "string" ? extra.reminderId : null;
+    if (place && newReminder) {
+      await db.prepare("UPDATE reminders SET location_label = ? WHERE id = ? AND user_id = ?").bind(place, newReminder, userId).run().catch(() => {});
+      reply = `${reply}\n\n_I'll work out when to leave for ${place}._`;
+    }
+    if (tags.draft) {
+      // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
+      await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
+      const made = uiCard as { type?: string; id?: string } | undefined;
+      // A routine that sends must go on asking, even if the words said "without asking".
+      if (made?.type === "automation" && made.id) await db.prepare("UPDATE automations SET approval_required = 1 WHERE id = ?").bind(made.id).run().catch(() => {});
+      if (status === "awaiting_approval") status = "completed";
+      receipt = "Draft only: nothing was sent.";
+      reply = `${reply}\n\n_${receipt}_`;
+    } else if (hasDeliveryTags(tags) && status === "completed") {
+      const card = uiCard as { type?: string; id?: string } | undefined;
+      const later = typeof extra.reminderId === "string" ? extra.reminderId : card?.type === "automation" || card?.type === "watcher" ? card.id : undefined;
+      try {
+        if (later) {
+          await saveDelivery(db, later, userId, tags);
+          receipt = scheduleReceipt(newReminder ? tags : { ...tags, repeat: null });
+          if (tags.repeat && !newReminder && card?.type === "watcher") receipt = `${receipt} A watcher already checks every few minutes, so the repeat tag changes nothing.`.trim();
+        } else if (tags.send.length) {
+          const done = await sendToChannels(db, userId, tags.send, "Annie", reply);
+          receipt = deliveryReceipt(done.sent, done.failed);
+        }
+      } catch {
+        receipt = "I couldn't apply your # tags to this one.";
+      }
+      if (receipt) reply = `${reply}\n\n_${receipt}_`;
+    }
+    if (tags.private) {
+      const note = "Not saved to your history or memory.";
+      receipt = receipt ? `${receipt} ${note}` : note;
+      reply = `${reply}\n\n_${note}_`;
+    }
+
+    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: tags.private ? "(private)" : reply });
     await db
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
       .bind(intent, status, doneAt, runId)
@@ -954,7 +1013,7 @@ async function runD1Pipeline(
       ...buildAgUiEvent("RUN_FINISHED", runId, { intent, status, channel: msg.channel }),
     }).catch(() => {});
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
-    try {
+    if (!tags.private) try {
       await ensureChatTable(db);
       const subject = await subjectFor(db, userId, msg.text, intent);
       await db
@@ -985,7 +1044,7 @@ async function runD1Pipeline(
     } catch {
       // non-fatal
     }
-    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra, uiCard, card: uiCard, followUps };
+    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra, uiCard, card: uiCard, followUps, ...(receipt ? { receipt } : {}) };
   };
 
   if (!sanitised.clean && sanitised.suspicions.length > 0) {
@@ -1208,6 +1267,7 @@ async function runD1Pipeline(
     // non-fatal
   }
   const conversationCtx = {
+    lengthHint: tags.length ?? undefined,
     history: recentHistory,
     channel: msg.channel,
     connectedProviders,
@@ -1248,7 +1308,7 @@ async function runD1Pipeline(
         ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
         : ""
     })`,
-    payload: parsed,
+    payload: tags.private ? { intent: parsed.intent } : parsed,
   });
 
   const decision = evaluatePolicy({
@@ -1273,6 +1333,29 @@ async function runD1Pipeline(
 
   if (!decision.allowed) {
     return finish(parsed.intent, decision.requiresApproval ? "awaiting_approval" : "failed", `Blocked by policy: ${decision.reason}`);
+  }
+
+  // # tags that stop an action are decided here, before anything is done.
+  if (tags.private && parsed.intent === "remember_note") {
+    return finish(parsed.intent, "completed", "I haven't kept that note, because you marked it #private.");
+  }
+  if (tags.draft && sendsDespiteDraft(parsed.intent, parsed.params)) {
+    return finish(parsed.intent, "completed", "I haven't done this: it would contact someone, and you asked for a draft only.");
+  }
+  if (tags.ask && (acts(parsed.intent, parsed.params) || tags.send.length > 0)) {
+    const approvalId = `apr-${randomBytes(4).toString("hex")}`;
+    await db
+      .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, 'ask_first', 0, 0, ?)")
+      .bind(approvalId, runId, userId, now.toISOString())
+      .run();
+    await saveAsk(db, approvalId, userId, withoutAsk(msg.text), now);
+    const plan = parsed.intent.replace(/_/g, " ");
+    return finish(
+      parsed.intent,
+      "awaiting_approval",
+      `Here's what I would do (**${plan}**): "${untagged.slice(0, 300)}"\n\nNothing has been done yet. Reply \`YES ${approvalId}\` to go ahead, or \`NO ${approvalId}\` to drop it.`,
+      { followUps: [`YES ${approvalId}`, `NO ${approvalId}`], approvalId }
+    );
   }
 
   if (parsed.intent === "link_channel") {
@@ -1881,6 +1964,13 @@ async function runD1Pipeline(
       .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
     if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
+    }
+
+    // A message held by #ask: now that they said yes, run it as they wrote it.
+    if (apr.action === "ask_first") {
+      const held = await takeAsk(db, apr.id, userId);
+      if (!held) return finish(parsed.intent, "completed", "I no longer have that request. Please send it again.");
+      return runD1Pipeline(db, { ...msg, text: held, messageId: `ask-${apr.id}` }, userId, callerTimeZone, { ...extra, forcedIntent: undefined });
     }
 
     // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code
@@ -3301,6 +3391,11 @@ async function runD1Pipeline(
 
   if (parsed.intent === "manage_automation") {
     const act = String(parsed.params.action || "create").toLowerCase();
+    if (act === "create" && tags.repeat) {
+      const words = tags.repeat === "daily" ? "every day" : tags.repeat === "weekdays" ? "every weekday" : "every week";
+      const raw = String(parsed.params.rawText || effectiveInput);
+      if (!/\bevery\b|\bdaily\b|\bweekly\b/i.test(raw)) parsed.params.rawText = `${words} ${raw}`;
+    }
 
     if (act === "list") {
       const { results: rows } = await db
@@ -4226,6 +4321,65 @@ async function dispatchBrowserPush(
   return sent;
 }
 
+/** Sends one thing to the places named by # tags, and says which of them could be reached. */
+async function sendToChannels(
+  db: D1Database,
+  userId: string,
+  channels: ReadonlyArray<string>,
+  title: string,
+  body: string,
+  url = "https://anny-bre.pages.dev",
+  buttons?: Array<{ label: string; action: string; url?: string }>
+): Promise<{ sent: SendTo[]; failed: SendTo[] }> {
+  const sent: SendTo[] = [];
+  const failed: SendTo[] = [];
+  for (const channel of new Set(channels)) {
+    let ok = false;
+    try {
+      if (channel === "push") {
+        ok = (await dispatchUserWebPush(db, userId, { title, body, url, tag: `tag-${userId}` })) > 0;
+      } else if (channel === "telegram") {
+        const chatId = await resolveTelegramChatId(db, userId);
+        if (chatId) ok = (await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons), true);
+      } else if (channel === "discord") {
+        const hook = await db
+          .prepare("SELECT target FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook' ORDER BY created_at DESC LIMIT 1")
+          .bind(userId)
+          .first<{ target: string }>();
+        if (hook?.target && isValidDiscordWebhookUrl(hook.target)) ok = (await dispatchDiscordWebhook(hook.target, `**${title}**\n${body}`)).ok;
+      } else if (channel === "email") {
+        const user = await db.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
+        if (user?.email) ok = (await sendGmailMessageD1(db, userId, user.email, title, body)).ok;
+      } else {
+        continue;
+      }
+    } catch {
+      ok = false;
+    }
+    (ok ? sent : failed).push(channel as SendTo);
+  }
+  return { sent, failed };
+}
+
+/** When the morning brief is next due for this person: the end of their quiet hours, 07:00 by default. */
+async function nextBriefAt(db: D1Database, userId: string, now: Date): Promise<string> {
+  const prefs = await db
+    .prepare("SELECT timezone, quiet_end FROM user_preferences WHERE user_id = ?")
+    .bind(userId)
+    .first<{ timezone: string; quiet_end: number }>()
+    .catch(() => null);
+  return computeQuietEndIso(now, prefs?.timezone || "Africa/Lagos", prefs?.quiet_end ?? 7);
+}
+
+/** Sends what was held overnight or tagged #later, as one message per person. */
+async function flushHeld(db: D1Database, now: Date, onlyUserId: string | null): Promise<void> {
+  for (const [userId, items] of await takeDueHeld(db, now, onlyUserId)) {
+    const digest = formatMorningDigest(items);
+    const channels = items.flatMap((i) => i.channels).filter((c) => ["push", "telegram", "email", "discord"].includes(c));
+    await sendToChannels(db, userId, channels.length ? channels : ["push"], digest.title, digest.body, items.length === 1 ? items[0].url ?? undefined : undefined);
+  }
+}
+
 /** Cron and alarms run everyone's; an HTTP caller passes `onlyUserId`. */
 async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: string | null = null) {
   const { results: due } = await db
@@ -4245,6 +4399,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       sender_id: string;
     }>();
 
+  await flushHeld(db, now, onlyUserId);
   const alerts: Array<{ body: string; buttons: Array<{ label: string; action: string; url?: string }> }> = [];
   for (const rem of due) {
     const claim = await db
@@ -4269,7 +4424,11 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       dest ? fetchOpenMeteoWeather(dest.lat, dest.lon) : Promise.resolve(null),
     ]);
 
-    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
+    const zone = await resolveTimeZone(db, rem.user_id, "Africa/Lagos");
+    const leaveBy = eta
+      ? new Date(Date.parse(rem.event_at) - eta.durationMinutes * 60_000).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" })
+      : "";
+    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km). Leave by ${leaveBy}.` : "Live ETA unavailable.";
     const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
     const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now)}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
@@ -4284,8 +4443,10 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       prefs?.quiet_enabled && isWithinQuietHours(now, prefs.timezone, prefs.quiet_start, prefs.quiet_end)
     );
 
-    if (inQuiet && prefs) {
-      const deliverAfter = computeQuietEndIso(now, prefs.timezone, prefs.quiet_end);
+    const tags = await loadDelivery(db, rem.id);
+    const held = tags.when === "later" || (inQuiet && tags.when !== "now");
+    if (held) {
+      const deliverAfter = tags.when === "later" || !prefs ? await nextBriefAt(db, rem.user_id, now) : computeQuietEndIso(now, prefs.timezone, prefs.quiet_end);
       await db
         .prepare(
           "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -4296,12 +4457,14 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
           `Annie: ${rem.title}`,
           body,
           mapsUrl,
-          JSON.stringify(["push", rem.channel]),
+          JSON.stringify(tags.send.length ? tags.send : ["push", rem.channel]),
           deliverAfter,
           now.toISOString()
         )
         .run()
         .catch(() => {});
+    } else if (tags.send.length) {
+      await sendToChannels(db, rem.user_id, tags.send, `Annie: ${rem.title}`, body, undefined, buttons);
     } else {
       if (process.env.NTFY_TOPIC) {
         await sendNtfyAlert(process.env.NTFY_TOPIC, { title: `Annie: ${rem.title}`, body, buttons });
@@ -4329,12 +4492,20 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       }).catch(() => {});
     }
 
-    await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    if (tags.repeat) {
+      // Same reminder, next time round. Missed days are skipped rather than sent in a burst.
+      let eventAt = nextOccurrence(rem.event_at, tags.repeat, zone);
+      while (Date.parse(eventAt) - 30 * 60_000 <= now.getTime()) eventAt = nextOccurrence(eventAt, tags.repeat, zone);
+      const notifyAt = new Date(Date.parse(eventAt) - 30 * 60_000).toISOString();
+      await db.prepare("UPDATE reminders SET status = 'scheduled', event_at = ?, notify_at = ? WHERE id = ?").bind(eventAt, notifyAt, rem.id).run();
+    } else {
+      await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    }
     await d1AppendAudit(db, {
       runId: rem.run_id,
       actor: "system",
-      type: inQuiet ? "proactive_heartbeat_quiet_queued" : "proactive_heartbeat_sent",
-      summary: inQuiet ? `Queued T-30m alert for ${rem.id} (Quiet Hours)` : `Dispatched T-30m alert for ${rem.id}`,
+      type: held ? "proactive_heartbeat_quiet_queued" : "proactive_heartbeat_sent",
+      summary: held ? `Held T-30m alert for ${rem.id} until the morning brief` : `Dispatched T-30m alert for ${rem.id}`,
     });
     alerts.push({ body, buttons });
   }
@@ -4492,8 +4663,12 @@ async function deliverAutomationNotification(
   buttonLabel?: string,
   critical = false,
   customButtons?: Array<{ label: string; action: string; url?: string }>,
-  pushActions?: Array<{ action: string; title: string }>
+  pushActions?: Array<{ action: string; title: string }>,
+  /** The routine this is about, whose # tags decide when and where it goes. */
+  ref?: string
 ): Promise<void> {
+  const tags = ref ? await loadDelivery(env.DB, ref) : { when: null, send: [] as SendTo[] };
+  if (tags.when === "now") critical = true;
   // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
   let suppressedByQuiet = false;
   if (!critical) {
@@ -4509,7 +4684,16 @@ async function deliverAutomationNotification(
   }
 
   const buttons = customButtons ?? (url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined);
-  if (!suppressedByQuiet && channels.includes("push")) {
+  const to: ReadonlyArray<string> = tags.send.length ? tags.send : channels;
+  if (tags.when === "later") suppressedByQuiet = true;
+  if (suppressedByQuiet) {
+    // Kept for the brief, so a held alert is delayed and never lost.
+    const now = new Date();
+    await holdForBrief(env.DB, { id: `qd-${ref ?? userId}-${now.getTime()}`, userId, title, body, url, channels: to }, await nextBriefAt(env.DB, userId, now), now).catch(() => {});
+  } else if (tags.send.length) {
+    await sendToChannels(env.DB, userId, tags.send, title, body, url, buttons);
+  }
+  if (!suppressedByQuiet && !tags.send.length && channels.includes("push")) {
     await dispatchUserWebPush(env.DB, userId, {
       title,
       body,
@@ -4518,7 +4702,7 @@ async function deliverAutomationNotification(
       actions: pushActions,
     }).catch(() => {});
   }
-  if (!suppressedByQuiet && channels.includes("telegram")) {
+  if (!suppressedByQuiet && !tags.send.length && channels.includes("telegram")) {
     const chatId = await resolveTelegramChatId(env.DB, userId);
     if (chatId) {
       await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons).catch(() => {});
@@ -4611,12 +4795,13 @@ async function executeAutomation(
       `Open Maps (${action.destination})`,
       true,
       undefined,
-      [{ action: "open_maps", title: "Open Maps" }]
+      [{ action: "open_maps", title: "Open Maps" }],
+      spec.id
     );
     summary = `Sent Maps deep-link for ${action.destination}`;
   } else if (action.type === "notify") {
     const body = condSummary ? `${action.message} (${condSummary})` : action.message;
-    await deliverAutomationNotification(env, spec.userId, `Annie: ${spec.title}`, body, action.channels, action.url);
+    await deliverAutomationNotification(env, spec.userId, `Annie: ${spec.title}`, body, action.channels, action.url, undefined, false, undefined, undefined, spec.id);
     summary = `Notified via ${action.channels.join(", ")}`;
   } else if (action.type === "send_message") {
     const msgBody = overrideHolidayName
@@ -4689,7 +4874,7 @@ async function executeAutomation(
       { browserBinding: env.MYBROWSER, aiBinding: env.AI, vectorizeBinding: env.VECTORIZE, userHub: env.USER_HUB }
     );
     const snippet = turn.reply.slice(0, 320);
-    await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia);
+    await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia, undefined, undefined, false, undefined, undefined, spec.id);
     summary = `Agent task ran (${snippet.slice(0, 80)})`;
   }
 
@@ -4725,7 +4910,11 @@ async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ pro
           duePre.message,
           duePre.channels,
           mapsUrl,
-          mapsUrl ? "Open Maps" : undefined
+          mapsUrl ? "Open Maps" : undefined,
+          false,
+          undefined,
+          undefined,
+          spec.id
         );
         await db
           .prepare("UPDATE automations SET pre_alert_sent_for = ? WHERE id = ?")
@@ -7327,6 +7516,18 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
           .run()
           .catch(() => {});
 
+        const tags = await loadDelivery(env.DB, task.id);
+        const title = `Annie Watcher: ${res.domain}`;
+        const short = `${res.title} changed \u2014 ${res.summary.slice(0, 140)}`;
+        if (tags.when === "later") {
+          const at = new Date();
+          await holdForBrief(env.DB, { id: `qd-${task.id}-${at.getTime()}`, userId: task.user_id, title, body: short, url: task.url, channels: tags.send.length ? tags.send : ["push"] }, await nextBriefAt(env.DB, task.user_id, at), at);
+          continue;
+        }
+        if (tags.send.length) {
+          await sendToChannels(env.DB, task.user_id, tags.send, title, short, task.url);
+          continue;
+        }
         if (task.channel === "telegram") {
           await telegramAdapter.sendReply(task.sender_id, alertText).catch(() => {});
         }
