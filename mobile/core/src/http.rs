@@ -46,6 +46,17 @@ pub(crate) fn use_tls() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+static DEVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// What this phone is called on the Devices screen, such as "Pixel 8". Sent with every request.
+#[uniffi::export]
+pub fn set_device_name(name: String) {
+    let clean: String = name.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(40).collect();
+    if !clean.trim().is_empty() {
+        let _ = DEVICE_NAME.set(clean.trim().to_string());
+    }
+}
+
 pub(crate) struct UreqHttp {
     quick: ureq::Agent,
     /// Annie can spend minutes on a reply.
@@ -75,6 +86,9 @@ fn run(agent: &ureq::Agent, req: &Request) -> Result<http::Response<ureq::Body>,
         Auth::Bearer(token) => builder.header("Authorization", format!("Bearer {token}")),
         Auth::Cookie(cookie) => builder.header("Cookie", cookie),
     };
+    if let Some(name) = DEVICE_NAME.get() {
+        builder = builder.header("X-Annie-Device", name);
+    }
     let result = match (req.json, req.raw) {
         (Some(json), _) => builder
             .header("Content-Type", "application/json")

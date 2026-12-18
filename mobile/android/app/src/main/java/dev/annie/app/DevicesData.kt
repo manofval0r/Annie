@@ -28,11 +28,15 @@ data class LinkedDevice(
 class Devices(val all: List<LinkedDevice>, val link: CoreButton?, val signOutOthers: CoreButton?)
 
 fun linkedDevices(annie: Annie): Devices {
-    val chats = annie.screens[Screen.INTEGRATIONS]?.sections?.firstOrNull { it.title == "Linked chats" }
-    val phone = LinkedDevice(Build.MODEL ?: "This phone", DeviceKind.PHONE, "The Annie app", current = true)
-    val linked = chats?.rows.orEmpty().map { row ->
-        val kind = if (row.title.equals("Extension", true)) DeviceKind.BROWSER else DeviceKind.CHAT
-        LinkedDevice(if (kind == DeviceKind.BROWSER) "Chrome extension" else row.title, kind, row.detail, remove = row.buttons.firstOrNull())
+    val link = annie.screens[Screen.INTEGRATIONS]?.sections?.firstOrNull { it.title == "Linked chats" }?.buttons?.firstOrNull()
+    val list = annie.devices
+    val all = list?.devices.orEmpty().map { d ->
+        val kind = when (d.kind) { "phone" -> DeviceKind.PHONE; "computer" -> DeviceKind.COMPUTER; "browser" -> DeviceKind.BROWSER; else -> DeviceKind.CHAT }
+        val name = if (d.channel == "extension") "Chrome extension" else d.name
+        val detail = d.handle.ifEmpty { if (d.channel == "app") "The Annie app" else "Signed in on the web" }
+        LinkedDevice(name, kind, detail, d.lastActiveAt.ifEmpty { null }, d.place, d.current, d.remove)
     }
-    return Devices(listOf(phone) + linked, chats?.buttons?.firstOrNull(), null)
+    // Until the list arrives (or with no connection) this phone is still worth showing.
+    val phone = LinkedDevice(Build.MODEL ?: "This phone", DeviceKind.PHONE, "The Annie app", current = true)
+    return Devices(if (all.any { it.current }) all else listOf(phone) + all, link, list?.signOutOthers)
 }

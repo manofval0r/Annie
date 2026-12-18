@@ -43,6 +43,8 @@ data class Working(val step: String = "Thinking", val text: String = "", val run
  * browser doesn't lose anything. The rules live in Rust; this only runs them off the main thread.
  */
 class Annie private constructor(private val context: Context) {
+    init { uniffi.annie_core.setDeviceName(android.os.Build.MODEL) }
+
     private val session = Session("https://anny-bre.pages.dev", KeystoreStore(context, "session"), KeystoreStore(context, "cache"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -55,6 +57,9 @@ class Annie private constructor(private val context: Context) {
     var online by mutableStateOf(true)
         private set
     val screens = mutableStateMapOf<Screen, ScreenData>()
+    var devices by mutableStateOf<uniffi.annie_core.DeviceList?>(null)
+        private set
+    private var pushRegistered: String? = null
     var loading by mutableStateOf<Screen?>(null)
         private set
 
@@ -144,11 +149,12 @@ class Annie private constructor(private val context: Context) {
         }
         Push.token { token ->
             Push.saveToken(context, token)
-            if (Push.registeredFor(context) == "$who|$token") return@token
+            // Once per launch, so the server can tie this address to the session and stop it on sign out.
+            if (pushRegistered == "$who|$token") return@token
             scope.launch {
                 try {
                     work { session.registerPush(token) }
-                    Push.setRegisteredFor(context, "$who|$token")
+                    pushRegistered = "$who|$token"
                 } catch (_: AnnieException) {
                     // Offline or a server hiccup: the next catch-up tries again.
                 }
@@ -158,7 +164,6 @@ class Annie private constructor(private val context: Context) {
 
     fun signOut() = run {
         Push.savedToken(context)?.let { token -> work { session.unregisterPush(token) } }
-        Push.setRegisteredFor(context, null)
         work { session.signOut() }
         forgetScreens()
         showAccount()
@@ -166,6 +171,8 @@ class Annie private constructor(private val context: Context) {
 
     private fun forgetScreens() {
         screens.clear()
+        devices = null
+        pushRegistered = null
         draft = ""
     }
 
@@ -373,6 +380,8 @@ class Annie private constructor(private val context: Context) {
             }
             if (loading == screen) loading = null
         }
+        // The Devices list lives beside Integrations and is refreshed with it. Offline keeps the last one.
+        if (screen == Screen.INTEGRATIONS) scope.launch { try { devices = work { session.devices() } } catch (_: AnnieException) {} }
     }
 
     fun perform(action: Action.Call, screen: Screen) = change(screen) { session.call(action.method, action.path, action.body, action.done) }
