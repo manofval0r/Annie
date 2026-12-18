@@ -139,3 +139,30 @@ describe("timing tags on a routine", () => {
     expect(out.receipt).toContain("morning brief");
   });
 });
+
+describe("repeat and place tags on a reminder", () => {
+  it("#daily keeps the reminder coming, at the same time each day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-10T12:00:00Z"));
+    const { say, beat, all } = setup();
+    const out = await say("remind me to stretch tomorrow at 9am #daily #discord");
+    expect(out.receipt).toContain("It repeats every day.");
+    const [first] = all("SELECT event_at, notify_at FROM reminders");
+    vi.setSystemTime(new Date(Date.parse(String(first.notify_at)) + 1000));
+    await beat();
+    await beat();
+    const [next] = all("SELECT event_at, status FROM reminders");
+    expect(next.status).toBe("scheduled");
+    expect(Date.parse(String(next.event_at)) - Date.parse(String(first.event_at))).toBe(86_400_000);
+    expect(posts).toHaveLength(1);
+  });
+
+  it("a saved place becomes the reminder's place", async () => {
+    const { db, say, all } = setup();
+    db.sql.exec("INSERT INTO saved_places (id, user_id, label, address, lat, lon) VALUES ('p1', 'usr-a', 'school', 'x', 1, 1)");
+    await say("remind me to hand in the form tomorrow at 9am #school");
+    const [r] = all("SELECT title, location_label FROM reminders");
+    expect(r.location_label).toBe("school");
+    expect(String(r.title)).not.toContain("#");
+  });
+});

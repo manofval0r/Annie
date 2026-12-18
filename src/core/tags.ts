@@ -66,7 +66,50 @@ export function sendsDespiteDraft(intent: string, params: Record<string, unknown
 
 export const withoutAsk = (message: string): string => message.replace(/(^|\s)#ask(?![a-z0-9_-])/gi, "$1").trim();
 
-export const hasDeliveryTags = (t: Tags): boolean => t.when !== null || t.send.length > 0;
+/** A line or two: the first two sentences, without cutting a card's list or a link in half. */
+export function shorten(reply: string): string {
+  const first = reply.split(/\n\s*\n/)[0].trim();
+  // Split only after punctuation followed by a space, so "30.5" stays whole.
+  const out = first.split(/(?<=[.!?])\s+/).slice(0, 2).join(" ").trim();
+  return out.length <= 280 ? out : `${out.slice(0, 277).replace(/\s+\S*$/, "")}...`;
+}
+
+/** Pulls out `#home`-style tags that name one of the person's saved places. */
+export function readPlace(message: string, places: ReadonlyArray<string>): { place: string | null; text: string } {
+  const byTag = new Map(places.map((p) => [p.toLowerCase().replace(/[^a-z0-9_-]/g, ""), p]));
+  let place: string | null = null;
+  const text = message
+    .replace(/(^|\s)#([a-z][a-z0-9_-]{0,31})(?![a-z0-9_-])/gi, (whole, lead: string, raw: string) => {
+      const found = byTag.get(raw.toLowerCase());
+      if (!found) return whole;
+      place = found;
+      return lead;
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return { place, text };
+}
+
+/** The same wall-clock time in the person's zone, one day, weekday or week later. */
+export function nextOccurrence(iso: string, repeat: "daily" | "weekdays" | "weekly", timeZone: string): string {
+  const wall = (ms: number) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+        .formatToParts(new Date(ms))
+        .map((x) => [x.type, x.value])
+    );
+    return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute));
+  };
+  const start = Date.parse(iso);
+  let target = wall(start) + (repeat === "weekly" ? 7 : 1) * 86_400_000;
+  if (repeat === "weekdays") while ([0, 6].includes(new Date(target).getUTCDay())) target += 86_400_000;
+  // Move by the wall-clock difference, then correct once for a clock change in between.
+  let next = start + (target - wall(start));
+  next += target - wall(next);
+  return new Date(next).toISOString();
+}
+
+export const hasDeliveryTags = (t: Tags): boolean => t.when !== null || t.send.length > 0 || t.repeat !== null;
 
 const SEND_NAME: Record<SendTo, string> = { push: "your phone", telegram: "Telegram", email: "your email", discord: "Discord" };
 
@@ -89,5 +132,6 @@ export function scheduleReceipt(tags: Tags): string {
   if (tags.send.length) parts.push(`I'll send it to ${sendNames(tags.send)}.`);
   if (tags.when === "now") parts.push("It will buzz you even in quiet hours.");
   if (tags.when === "later") parts.push("No buzz: it goes in your morning brief.");
+  if (tags.repeat) parts.push(tags.repeat === "daily" ? "It repeats every day." : tags.repeat === "weekdays" ? "It repeats on weekdays." : "It repeats every week.");
   return parts.join(" ");
 }

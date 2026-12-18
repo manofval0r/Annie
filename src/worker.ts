@@ -40,7 +40,7 @@ import {
   type SemanticMemoryCandidate,
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
-import { acts, deliveryReceipt, hasDeliveryTags, readTags, scheduleReceipt, sendsDespiteDraft, withoutAsk, type SendTo } from "./core/tags.js";
+import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
 import { holdForBrief, loadDelivery, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
 import {
   ACCESS_TTL_SECONDS,
@@ -889,7 +889,18 @@ async function runD1Pipeline(
       : rawSanitised.suspicions,
   };
   // The # tags are read here and enforced below; the parser and the model only see the words.
-  const { tags, text: untagged } = readTags(sanitised.clean);
+  const read = readTags(sanitised.clean);
+  const tags = read.tags;
+  let untagged = read.text;
+  let place: string | null = null;
+  if (untagged.includes("#")) {
+    const saved = await db
+      .prepare("SELECT label FROM saved_places WHERE user_id = ?")
+      .bind(userId)
+      .all<{ label: string }>()
+      .catch(() => ({ results: [] as Array<{ label: string }> }));
+    ({ place, text: untagged } = readPlace(untagged, saved.results.map((r) => r.label)));
+  }
   sanitised.clean = untagged || sanitised.clean;
   await db
     .prepare(
@@ -947,6 +958,13 @@ async function runD1Pipeline(
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
     let receipt = "";
+    // A card carries its own list, so only plain answers are cut down.
+    if (tags.length === "short" && !uiCard && status === "completed") reply = shorten(reply);
+    const newReminder = typeof extra.reminderId === "string" ? extra.reminderId : null;
+    if (place && newReminder) {
+      await db.prepare("UPDATE reminders SET location_label = ? WHERE id = ? AND user_id = ?").bind(place, newReminder, userId).run().catch(() => {});
+      reply = `${reply}\n\n_I'll work out when to leave for ${place}._`;
+    }
     if (tags.draft) {
       // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
       await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
@@ -962,7 +980,8 @@ async function runD1Pipeline(
       try {
         if (later) {
           await saveDelivery(db, later, userId, tags);
-          receipt = scheduleReceipt(tags);
+          receipt = scheduleReceipt(newReminder ? tags : { ...tags, repeat: null });
+          if (tags.repeat && !newReminder && card?.type === "watcher") receipt = `${receipt} A watcher already checks every few minutes, so the repeat tag changes nothing.`.trim();
         } else if (tags.send.length) {
           const done = await sendToChannels(db, userId, tags.send, "Annie", reply);
           receipt = deliveryReceipt(done.sent, done.failed);
@@ -1248,6 +1267,7 @@ async function runD1Pipeline(
     // non-fatal
   }
   const conversationCtx = {
+    lengthHint: tags.length ?? undefined,
     history: recentHistory,
     channel: msg.channel,
     connectedProviders,
@@ -3371,6 +3391,11 @@ async function runD1Pipeline(
 
   if (parsed.intent === "manage_automation") {
     const act = String(parsed.params.action || "create").toLowerCase();
+    if (act === "create" && tags.repeat) {
+      const words = tags.repeat === "daily" ? "every day" : tags.repeat === "weekdays" ? "every weekday" : "every week";
+      const raw = String(parsed.params.rawText || effectiveInput);
+      if (!/\bevery\b|\bdaily\b|\bweekly\b/i.test(raw)) parsed.params.rawText = `${words} ${raw}`;
+    }
 
     if (act === "list") {
       const { results: rows } = await db
@@ -4399,7 +4424,11 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       dest ? fetchOpenMeteoWeather(dest.lat, dest.lon) : Promise.resolve(null),
     ]);
 
-    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
+    const zone = await resolveTimeZone(db, rem.user_id, "Africa/Lagos");
+    const leaveBy = eta
+      ? new Date(Date.parse(rem.event_at) - eta.durationMinutes * 60_000).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" })
+      : "";
+    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km). Leave by ${leaveBy}.` : "Live ETA unavailable.";
     const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
     const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now)}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
@@ -4463,7 +4492,15 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       }).catch(() => {});
     }
 
-    await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    if (tags.repeat) {
+      // Same reminder, next time round. Missed days are skipped rather than sent in a burst.
+      let eventAt = nextOccurrence(rem.event_at, tags.repeat, zone);
+      while (Date.parse(eventAt) - 30 * 60_000 <= now.getTime()) eventAt = nextOccurrence(eventAt, tags.repeat, zone);
+      const notifyAt = new Date(Date.parse(eventAt) - 30 * 60_000).toISOString();
+      await db.prepare("UPDATE reminders SET status = 'scheduled', event_at = ?, notify_at = ? WHERE id = ?").bind(eventAt, notifyAt, rem.id).run();
+    } else {
+      await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    }
     await d1AppendAudit(db, {
       runId: rem.run_id,
       actor: "system",

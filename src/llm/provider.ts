@@ -638,6 +638,8 @@ export interface ConversationContext {
   currentDate?: string;
   timeZone?: string;
   activeTurnContext?: TurnContextSnapshot;
+  /** From #short or #detail. */
+  lengthHint?: "short" | "detail";
 }
 
 function getWatcherTokens(w: ActiveWatcherContext): string[] {
@@ -1410,7 +1412,13 @@ export async function generateQuickReply(
       ? ` Upcoming scheduled reminders: ${ctx.upcomingReminders.slice(0, 5).map((r) => `${r.title} (${r.eventAt})`).join(", ")}.`
       : "";
   const turnNote = ctx?.activeTurnContext ? ` ${formatTurnContextForPrompt(ctx.activeTurnContext)}` : "";
-  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}`;
+  const lengthNote =
+    ctx?.lengthHint === "short"
+      ? " The person asked for a short answer: one or two sentences, no lists."
+      : ctx?.lengthHint === "detail"
+        ? " The person asked for full detail: include everything relevant you know."
+        : "";
+  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}${lengthNote}`;
   const recentHistory = (ctx?.history ?? []).slice(-6);
 
   const groqKey = process.env.GROQ_API_KEY;
