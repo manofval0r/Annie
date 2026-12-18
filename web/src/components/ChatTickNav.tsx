@@ -56,12 +56,12 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
         <div
           id="chat-tick-preview"
           role="tooltip"
-          className="w-72 rounded-2xl border border-[#A8B0B8]/25 bg-[#1A1C20]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
+          className="w-72 rounded-2xl border border-[var(--a-mute)]/25 bg-[var(--a-card)]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
         >
-          <div className="line-clamp-2 text-[13.5px] font-bold leading-snug text-[#F4F6F8]">
+          <div className="line-clamp-2 text-[13.5px] font-bold leading-snug text-[var(--a-ink)]">
             {hoveredTurn.prompt}
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11.5px] font-semibold text-[#A8B0B8]">
+          <div className="mt-1 flex items-center gap-2 text-[11.5px] font-semibold text-[var(--a-mute)]">
             <span>{hoveredTurn.timestamp}</span>
             {hoveredTurn.group && hoveredTurn.group !== "General" && <span>· {hoveredTurn.group}</span>}
             {hoveredTurn.channel && hoveredTurn.channel !== "web" && (
@@ -69,7 +69,7 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
             )}
           </div>
           {hoveredTurn.replyPreview && (
-            <div className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[#D6DCE2]">
+            <div className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--a-ink)]">
               {cleanPreviewText(hoveredTurn.replyPreview)}
             </div>
           )}
@@ -77,7 +77,7 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
       )}
 
       {/* Minimalist Horizontal Ticks */}
-      <div className="no-scrollbar flex max-h-[70vh] flex-col items-end gap-1.5 overflow-y-auto rounded-full bg-[#0D0E11]/70 px-1.5 py-2.5 backdrop-blur-sm">
+      <div className="no-scrollbar flex max-h-[70vh] flex-col items-end gap-1.5 overflow-y-auto rounded-full bg-[var(--a-bg)]/70 px-1.5 py-2.5 backdrop-blur-sm">
         {turns.map((turn) => {
           const isActive = turn.id === activeId;
           const isHovered = turn.id === hoveredId;
@@ -91,19 +91,19 @@ export function ChatTickNav({ turns, activeId, onJump }: ChatTickNavProps) {
               onClick={() => onJump(turn.id)}
               aria-describedby={isHovered ? "chat-tick-preview" : undefined}
               aria-label={`Jump to: ${turn.prompt.slice(0, 60)}`}
-              className="group flex h-4 w-7 items-center justify-end focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+              className="group flex h-4 w-7 items-center justify-end focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
             >
               <span
                 className={`block rounded-full transition-all duration-150 ${
                   turn.isMajor ? "h-[2.5px]" : "h-[1.5px]"
                 } ${
                   isActive
-                    ? "w-5 bg-[#F4F6F8]"
+                    ? "w-5 bg-[var(--a-inv)]"
                     : isHovered
-                      ? "w-4 bg-[#D6DCE2]"
+                      ? "w-4 bg-[var(--a-ink)]"
                       : turn.isMajor
-                        ? "w-3.5 bg-[#D6DCE2]/65 group-hover:w-4 group-hover:bg-[#F4F6F8]"
-                        : "w-2 bg-[#A8B0B8]/35 group-hover:w-4 group-hover:bg-[#D6DCE2]"
+                        ? "w-3.5 bg-[var(--a-ink)]/65 group-hover:w-4 group-hover:bg-[var(--a-inv)]"
+                        : "w-2 bg-[var(--a-mute)]/35 group-hover:w-4 group-hover:bg-[var(--a-ink)]"
                 }`}
               />
             </button>

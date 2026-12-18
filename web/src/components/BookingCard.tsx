@@ -74,7 +74,7 @@ export function BookingCard(p: BookingCardProps) {
             {p.steps.map((s, i) => (
               <li key={i} className={`flex min-h-[40px] items-center gap-3 text-[14.5px] font-bold ${s.done ? "text-[var(--a-ink)]" : "text-[var(--a-mute)]"}`}>
                 <span
-                  className={`relative grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full ${s.done ? "bg-[#2FB58A] text-[#0D0E11]" : "ring-2 ring-inset ring-[var(--a-line)]"} ${i === current ? "animate-pulse ring-[var(--a-ink)]" : ""}`}
+                  className={`relative grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full ${s.done ? "bg-[#2FB58A] text-[var(--a-on)]" : "ring-2 ring-inset ring-[var(--a-line)]"} ${i === current ? "animate-pulse ring-[var(--a-ink)]" : ""}`}
                   aria-hidden="true"
                 >
                   {s.done && (
