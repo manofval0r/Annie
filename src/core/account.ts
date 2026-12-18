@@ -92,6 +92,7 @@ const USER_TABLES = [
   "user_preferences",
   "peer_agent_history",
   "quiet_digest_queue",
+  "delivery_tags",
   "mcp_servers",
   "passkeys",
   "passkey_challenges",

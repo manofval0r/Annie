@@ -2,6 +2,8 @@ import type { IntentName, PolicyDecision, ToolRisk } from "./types.js";
 
 export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "schedule_reminder",
+  // Routines, /autopilot and /quiet. Anything a routine sends out still asks first.
+  "manage_automation",
   "delete_reminder",
   "calendar_list",
   "plan_weekend",
