@@ -162,7 +162,6 @@ fun AnnieApp(annie: Annie) {
                         Tab.Chat -> ChatScreen(annie, drawer, if (wide || typing) Modifier.imePadding() else Modifier)
                         else -> ListScreen(annie, tab.parts, toChat)
                     }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp))
                 }
                 // Out of the way while typing, where every line counts.
                 if (!wide && !typing) AnnieBar(tab.ordinal, Tab.entries.map { BarItem(it.label, it.bar) }) { tab = Tab.entries[it] }
@@ -171,6 +170,8 @@ fun AnnieApp(annie: Annie) {
         UndoBar(annie.clearing, annie.clearingEndsAt, annie::undoClear, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 132.dp, start = 16.dp, end = 16.dp))
         if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
+        // Above Settings too, so what a tap there did is always said.
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().widthIn(max = 560.dp))
         // Roaming Annie, over everything. Only when the chat shows a conversation.
         if (tab == Tab.Chat && !settings && !drawer.open && !drawer.blank && (annie.messages.isNotEmpty() || annie.working != null)) RoamingAnnie(ledges, annie.working != null)
       }

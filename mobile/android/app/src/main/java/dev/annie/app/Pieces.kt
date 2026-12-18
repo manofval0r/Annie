@@ -1,5 +1,8 @@
 package dev.annie.app
 
+import uniffi.annie_core.Screen
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -322,6 +325,9 @@ private fun Row2(name: String, line: String, last: Boolean = false, right: @Comp
 @Composable
 fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit = {}) {
     var deleting by remember { mutableStateOf(false) }
+    var devicesOpen by rememberSaveable { mutableStateOf(false) }
+    if (devicesOpen) return DevicesScreen(annie) { devicesOpen = false }
+    LaunchedEffect(Unit) { annie.load(Screen.INTEGRATIONS) }
     if (deleting) androidx.compose.material3.AlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("Delete your account?") },
@@ -359,6 +365,11 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
             Group("Alerts and brief") {
                 Row2("Quiet hours", "Alerts wait until they end", ) { TextButton(onPreferences) { Text("Change", fontWeight = FontWeight.ExtraBold) } }
                 Row2("Daily brief sections", "Choose weather, email, schedule, holidays and spending", last = true) { TextButton(onPreferences) { Text("Choose", fontWeight = FontWeight.ExtraBold) } }
+            }
+            Group("Devices") {
+                val all = linkedDevices(annie).all
+                all.take(3).forEach { DeviceLine(it) }
+                Row2("All devices", if (all.size > 1) "${all.size} linked. See, add or remove them" else "Add Telegram, see where you are signed in", last = true) { TextButton({ devicesOpen = true }) { Text("Open", fontWeight = FontWeight.ExtraBold) } }
             }
             Group("Account") {
                 Row2("Clear this chat", "Annie keeps what she has remembered") { TextButton({ annie.clearMessages(); onBack() }) { Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) } }
