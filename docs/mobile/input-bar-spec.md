@@ -48,3 +48,4 @@ New, all control the app: **/focus** (hold everything except #now for a while), 
 1. **A tag is offered only when it works.** Send `live:false` for any tag not yet honoured; clients hide it.
 2. **Effects are enforced in code, not left to the model**: the server reads the parsed tags and applies delivery, timing, approval, memory and recurrence itself. `#ask`, `#draft` and `#private` must hold even if the model ignores them.
 3. Keyboard: ↑ ↓ move, Enter or Tab picks, Esc closes; Backspace on an empty bar removes the last chip. Rows are 56 high, pills at least 40 with a 44 touch area.
+4. **No backgrounds behind icons in either menu.** Command icons and the `#` / `/` marks are bare, coloured glyphs; tags in the board are coloured words with no fill. Only the highlighted row or tag is marked. Chips in the bar keep their fill.
