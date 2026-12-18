@@ -394,9 +394,19 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
 
 @Composable
 private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pick>, sent: () -> Unit) {
+    // "/" and "#" open menus only when typed; a picked shortcut or tag becomes a chip above the text.
+    var cmd by remember { mutableStateOf<String?>(null) }
+    val tags = remember { mutableStateListOf<String>() }
+    var expanded by remember { mutableStateOf(false) }
+    val trig = InputMenu.trigger(annie.draft, cmd != null)
+    LaunchedEffect(trig?.slash, trig?.query) { expanded = false }
+    val menu = trig?.let { if (it.slash) InputMenu.slash(InputMenu.builtinShortcuts, it.query, expanded) else InputMenu.hash(InputMenu.builtinTags, tags, it.query, expanded) }
+
     val send = {
-        val text = annie.draft
+        val text = InputMenu.compose(cmd, tags, annie.draft)
         annie.draft = ""
+        cmd = null
+        tags.clear()
         sent()
         if (picks.isNotEmpty()) {
             val kept = picks.toList()
@@ -404,24 +414,61 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
             annie.sendWithFiles(text, kept) { picks.addAll(kept) }
         } else annie.send(text)
     }
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AttachButton(picks)
-        Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
-            Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
-                BasicTextField(
-                    annie.draft,
-                    { annie.draft = it.take(4000) },
-                    Modifier.weight(1f).focusRequester(focus).padding(vertical = 13.dp),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    maxLines = 6,
-                    decorationBox = { field ->
-                        if (annie.draft.isEmpty()) Text("Ask Annie…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        field()
-                    },
-                )
-                FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank()) { Icon(Icons.Send, "Send") }
+    val pick: (MenuRow) -> Unit = { row ->
+        when (row) {
+            is MenuRow.More -> expanded = true
+            is MenuRow.Cmd -> if (row.s.runsNow && picks.isEmpty()) {
+                // Nothing to fill in: it runs straight away.
+                val text = InputMenu.compose(row.s.command, tags, "")
+                annie.draft = ""
+                cmd = null
+                tags.clear()
+                sent()
+                annie.send(text)
+            } else {
+                cmd = row.s.command
+                annie.draft = ""
+            }
+            is MenuRow.Hash -> {
+                tags.add(row.t.tag)
+                val before = annie.draft.substring(0, trig?.start ?: 0).trimEnd()
+                annie.draft = if (before.isEmpty()) "" else "$before "
+            }
+        }
+    }
+    val chips = buildList {
+        cmd?.let { c -> add(Triple("/$c", null as String?, { cmd = null })) }
+        tags.forEach { t ->
+            val tone = InputMenu.tone(InputMenu.builtinTags.firstOrNull { it.tag == t } ?: Tag(t, "", "Friends", false))
+            add(Triple("#$t", tone as String?, { tags.remove(t); Unit }))
+        }
+    }
+    val hint = cmd?.let { c -> InputMenu.builtinShortcuts.firstOrNull { it.command == c }?.args }
+
+    Column {
+        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AttachButton(picks)
+            Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+                Column {
+                    if (chips.isNotEmpty()) BarChips(chips)
+                    Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+                        BasicTextField(
+                            annie.draft,
+                            { annie.draft = it.take(4000) },
+                            Modifier.weight(1f).focusRequester(focus).padding(vertical = 13.dp),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            maxLines = 6,
+                            decorationBox = { field ->
+                                if (annie.draft.isEmpty()) Text(hint?.replaceFirstChar { it.uppercase() } ?: "Ask Annie, or type /", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                field()
+                            },
+                        )
+                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank()) { Icon(Icons.Send, "Send") }
+                    }
+                }
             }
         }
     }
