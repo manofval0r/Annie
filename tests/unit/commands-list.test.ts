@@ -1,56 +1,57 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildCommandList, parseSlashAndHash, tagFromName, SLASH_COMMANDS, STATIC_HASH_TAGS } from "../../src/core/commands.js";
 
 describe("shortcut and tag list", () => {
-  it("has five pinned shortcuts in the agreed order, and sixteen in all", () => {
+  it("has five pinned shortcuts in the agreed order, and twenty in all", () => {
     const { commands } = buildCommandList();
-    expect(commands).toHaveLength(16);
-    expect(commands.filter((c) => c.pinned).map((c) => c.command)).toEqual(["brief", "remind", "cal", "mail", "watch"]);
+    expect(commands).toHaveLength(20);
+    expect(commands.filter((c) => c.pinned).map((c) => c.command)).toEqual(["brief", "cal", "mail", "remind", "watch"]);
   });
 
   it("marks what runs at once and what is a screen action", () => {
     const by = Object.fromEntries(buildCommandList().commands.map((c) => [c.command, c]));
-    for (const n of ["brief", "autopilot", "subs", "stop"]) expect(by[n].runsNow).toBe(true);
+    for (const n of ["brief", "autopilot", "subs", "undo", "stop"]) expect(by[n].runsNow).toBe(true);
     expect(by.clean.screenAction).toBe(true);
-    expect(by.remind.runsNow).toBe(false);
-    expect(by.remind.args).toBe("what and when");
+    expect(by.remind).toMatchObject({ runsNow: false, args: "what and when", will: "Set a reminder" });
     expect(by.brief.args).toBeNull();
+  });
+
+  it("offers a tag only on a command where it does something", () => {
+    const by = Object.fromEntries(buildCommandList().commands.map((c) => [c.command, c.takes]));
+    expect(by.remind).toEqual(["when", "send", "repeat", "place", "private"]);
+    expect(by.watch).not.toContain("repeat");
+    expect(by.cal).not.toContain("place");
+    expect(by.stop).toEqual([]);
   });
 
   it("every shortcut has plain wording and a group, and still registers for Telegram", () => {
     for (const c of SLASH_COMMANDS) {
       expect(c.plain.length).toBeGreaterThan(2);
-      expect(["Plan", "Check", "Annie"]).toContain(c.group);
+      expect(["Today", "Get done", "Memory", "Control Annie"]).toContain(c.group);
     }
-    expect(SLASH_COMMANDS.filter((c) => c.registerRemote).length).toBe(15);
+    expect(SLASH_COMMANDS.filter((c) => c.registerRemote).length).toBe(18);
   });
 
   it("keeps one developer's places out of the shared list", () => {
     const names = STATIC_HASH_TAGS.map((t) => t.tag);
-    expect(names).not.toContain("nutm");
-    expect(names).not.toContain("lagos");
-    expect(names).not.toContain("home");
-    expect(buildCommandList().tags.map((t) => t.tag)).not.toContain("lagos");
+    for (const n of ["nutm", "lagos", "home"]) expect(names).not.toContain(n);
   });
 
-  it("adds this person's places and friends, and pins only home", () => {
-    const { tags } = buildCommandList(["home", "School", "Gym 2"], ["Tobi", "Ada Obi"]);
+  it("adds this person's places, and pins only home", () => {
+    const { tags, aliases } = buildCommandList(["home", "School", "Gym 2"]);
     const get = (t: string) => tags.find((x) => x.tag === t)!;
-    expect(get("home")).toMatchObject({ group: "Where", pinned: true });
-    expect(get("school")).toMatchObject({ group: "Where", pinned: false });
-    expect(get("gym2").group).toBe("Where");
-    expect(get("tobi")).toMatchObject({ group: "Friends", pinned: false });
-    expect(get("adaobi").description).toBe("Ask Ada Obi\u2019s Annie");
+    expect(get("home")).toMatchObject({ family: "place", group: "Place", pinned: true, onePerFamily: true, live: true });
+    expect(get("school")).toMatchObject({ pinned: false, will: "use School" });
+    expect(get("gym2").family).toBe("place");
+    expect(aliases).toEqual({ urgent: "now", quiet: "later", push: "phone" });
   });
 
   it("drops names that cannot be a tag, repeats, and names that clash with a built-in tag", () => {
-    const { tags } = buildCommandList(["", "123", "!!!", "urgent", "home", "Home"], ["email", "Tobi", "tobi"]);
-    expect(tags.filter((t) => t.tag === "urgent")).toHaveLength(1);
-    expect(tags.find((t) => t.tag === "urgent")!.group).toBe("How urgent");
+    const { tags } = buildCommandList(["", "123", "!!!", "urgent", "now", "home", "Home"]);
+    expect(tags.filter((t) => t.tag === "now")).toHaveLength(1);
+    expect(tags.some((t) => t.tag === "urgent" || t.tag === "")).toBe(false);
     expect(tags.filter((t) => t.tag === "home")).toHaveLength(1);
-    expect(tags.filter((t) => t.tag === "tobi")).toHaveLength(1);
-    expect(tags.find((t) => t.tag === "email")!.group).toBe("Send it by");
-    expect(tags.some((t) => t.tag === "")).toBe(false);
   });
 
   it("makes tags the parser itself accepts", () => {
@@ -62,9 +63,12 @@ describe("shortcut and tag list", () => {
     expect(tagFromName("???")).toBeNull();
   });
 
-  it("is honest about which tags act: only the channel tags do, and only as a hint", () => {
-    const live = buildCommandList().tags.filter((t) => t.live).map((t) => t.tag).sort();
-    expect(live).toEqual(["discord", "email", "push", "telegram"]);
+  it("still reads the old urgency words", () => {
     expect(parseSlashAndHash("/remind #urgent call Tobi at 5")).toMatchObject({ command: "remind", urgency: "urgent", args: "call Tobi at 5" });
+  });
+
+  it("matches the list built into the phone app", () => {
+    const built = JSON.parse(readFileSync("mobile/core/src/commands.json", "utf8"));
+    expect(built).toEqual(JSON.parse(JSON.stringify(buildCommandList())));
   });
 });

@@ -6508,14 +6508,13 @@ app.get("/api/suggestions", async (c) => {
 /** The shortcut and tag menu the apps show when someone types / or #, with this person's places and friends. */
 app.get("/api/commands", async (c) => {
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
-  const labels = async (sql: string) =>
-    (await c.env.DB.prepare(sql).bind(userId).all<{ n: string }>().catch(() => ({ results: [] as Array<{ n: string }> }))).results.map((r) => r.n);
-  const [places, friends] = await Promise.all([
-    labels("SELECT label AS n FROM saved_places WHERE user_id = ? ORDER BY label LIMIT 20"),
-    labels("SELECT friend_name AS n FROM peer_contacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"),
-  ]);
+  const places = await c.env.DB.prepare("SELECT label FROM saved_places WHERE user_id = ? ORDER BY label LIMIT 20")
+    .bind(userId)
+    .all<{ label: string }>()
+    .then((r) => r.results.map((p) => p.label))
+    .catch(() => [] as string[]);
   c.header("Cache-Control", "private, no-store");
-  return c.json(buildCommandList(places, friends));
+  return c.json(buildCommandList(places));
 });
 
 app.post("/api/credentials", async (c) => {
