@@ -407,16 +407,16 @@ export function FloatingComposer({
   const activeOptionId = trigger && filteredItems[selectedIdx] ? `composer-opt-${selectedIdx}` : undefined;
 
   return (
-    <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex flex-col items-center bg-gradient-to-t from-[#0D0E11] via-[#0D0E11]/95 to-transparent px-4 pb-3 pt-8 sm:px-6 sm:pr-14 md:bottom-0 md:left-60 md:pb-6">
+    <div className="pointer-events-none fixed bottom-[calc(3.6rem+env(safe-area-inset-bottom))] left-0 right-0 z-20 flex flex-col items-center bg-gradient-to-t from-[var(--a-bg)] via-[var(--a-bg)]/95 to-transparent px-4 pb-3 pt-8 sm:px-6 sm:pr-14 md:bottom-0 md:left-60 md:pb-6">
       <div className="relative w-full max-w-5xl">
         {/* Instant `/` or `#` Command Search Modal (zero open/close animation per Emil Kowalski keyboard-frequency rule) */}
         {trigger && (
           <div
             role="listbox"
             aria-label={trigger.mode === "slash" ? "Slash commands" : "Context hashtags"}
-            className="pointer-events-auto mb-2.5 overflow-hidden rounded-2xl border border-[#A8B0B8]/25 bg-[#14161A]/98 shadow-2xl backdrop-blur-md"
+            className="pointer-events-auto mb-2.5 overflow-hidden rounded-2xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]/98 shadow-2xl backdrop-blur-md"
           >
-            <div className="flex items-center justify-between border-b border-[#A8B0B8]/12 px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#A8B0B8]">
+            <div className="flex items-center justify-between border-b border-[var(--a-mute)]/12 px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--a-mute)]">
               <span>
                 {trigger.mode === "slash" ? "Commands (/)" : "Context & Routing (#)"}
                 {trigger.query ? ` · filtering "${trigger.query}"` : ""}
@@ -426,7 +426,7 @@ export function FloatingComposer({
               </span>
             </div>
             {filteredItems.length === 0 ? (
-              <div className="px-4 py-3 text-[12.5px] text-[#A8B0B8]">
+              <div className="px-4 py-3 text-[12.5px] text-[var(--a-mute)]">
                 No matching {trigger.mode === "slash" ? "commands" : "tags"} for &ldquo;{trigger.query}&rdquo;.
               </div>
             ) : (
@@ -446,15 +446,15 @@ export function FloatingComposer({
                         onMouseEnter={() => setSelectedIdx(idx)}
                         onClick={() => selectSlash(s.command)}
                         className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-100 ${
-                          isSel ? "bg-[#F4F6F8]/12 text-[#F4F6F8]" : "text-[#D6DCE2] hover:bg-[#F4F6F8]/6"
+                          isSel ? "bg-[var(--a-inv)]/12 text-[var(--a-ink)]" : "text-[var(--a-ink)] hover:bg-[var(--a-inv)]/6"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <Icon className={`h-4 w-4 shrink-0 ${s.destructive ? "text-amber-300" : "text-[#A8B0B8]"}`} />
-                          <span className="font-mono text-[13px] font-bold text-[#F4F6F8]">/{s.command}</span>
-                          {s.argsHint && <span className="hidden text-[12px] text-[#A8B0B8] sm:inline">{s.argsHint}</span>}
+                          <Icon className={`h-4 w-4 shrink-0 ${s.destructive ? "text-amber-300" : "text-[var(--a-mute)]"}`} />
+                          <span className="font-mono text-[13px] font-bold text-[var(--a-ink)]">/{s.command}</span>
+                          {s.argsHint && <span className="hidden text-[12px] text-[var(--a-mute)] sm:inline">{s.argsHint}</span>}
                         </div>
-                        <span className="truncate text-[12px] text-[#A8B0B8]">{s.description}</span>
+                        <span className="truncate text-[12px] text-[var(--a-mute)]">{s.description}</span>
                       </button>
                     );
                   }
@@ -469,17 +469,17 @@ export function FloatingComposer({
                       onMouseEnter={() => setSelectedIdx(idx)}
                       onClick={() => selectHash(h.tag)}
                       className={`flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-100 ${
-                        isSel ? "bg-[#F4F6F8]/12 text-[#F4F6F8]" : "text-[#D6DCE2] hover:bg-[#F4F6F8]/6"
+                        isSel ? "bg-[var(--a-inv)]/12 text-[var(--a-ink)]" : "text-[var(--a-ink)] hover:bg-[var(--a-inv)]/6"
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <Hash className="h-3.5 w-3.5 shrink-0 text-[#A8B0B8]" />
-                        <span className="font-mono text-[13px] font-bold text-[#F4F6F8]">#{h.tag}</span>
-                        <span className="rounded border border-[#A8B0B8]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#A8B0B8]">
+                        <Hash className="h-3.5 w-3.5 shrink-0 text-[var(--a-mute)]" />
+                        <span className="font-mono text-[13px] font-bold text-[var(--a-ink)]">#{h.tag}</span>
+                        <span className="rounded border border-[var(--a-mute)]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--a-mute)]">
                           {h.category}
                         </span>
                       </div>
-                      <span className="truncate text-[12px] text-[#A8B0B8]">{h.description}</span>
+                      <span className="truncate text-[12px] text-[var(--a-mute)]">{h.description}</span>
                     </button>
                   );
                 })}
@@ -497,9 +497,9 @@ export function FloatingComposer({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 4 }}
               transition={{ duration: 0.16 }}
-              className="mb-2 flex items-center gap-2 pl-2 text-[12.5px] font-bold text-[#D6DCE2]"
+              className="mb-2 flex items-center gap-2 pl-2 text-[12.5px] font-bold text-[var(--a-ink)]"
             >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#F4F6F8]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--a-inv)]" />
               <span>{statusLabel}</span>
             </motion.div>
           )}
@@ -507,7 +507,7 @@ export function FloatingComposer({
 
         <Chips picks={picks} onRemove={removePick} note={pickNote} />
         <div
-          className={`flex w-full min-w-0 items-center gap-1.5 rounded-[32px] transition-shadow sm:gap-2.5 ${dragging ? "ring-2 ring-[#6EE7B7]" : ""}`}
+          className={`flex w-full min-w-0 items-center gap-1.5 rounded-[32px] transition-shadow sm:gap-2.5 ${dragging ? "ring-2 ring-[var(--a-ok)]" : ""}`}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("Files")) {
               e.preventDefault();
@@ -525,7 +525,7 @@ export function FloatingComposer({
 
           <form
             onSubmit={handleSubmit}
-            className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 rounded-[28px] border border-[#A8B0B8]/30 bg-[#1A1C20]/95 py-1.5 pl-2 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[#F4F6F8] sm:gap-1.5 sm:pl-2.5"
+            className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 rounded-[28px] border border-[var(--a-mute)]/30 bg-[var(--a-card)]/95 py-1.5 pl-2 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[var(--a-ink)] sm:gap-1.5 sm:pl-2.5"
           >
             {showCat && (
               <motion.div layoutId="annie-mascot-hero" className="shrink-0 pl-1">
@@ -536,13 +536,13 @@ export function FloatingComposer({
             {/* Pills + Input stay in one flexible container so right-side action buttons NEVER wrap to row 2 */}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
               {activeCmd && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F4F6F8] px-2.5 py-1 font-mono text-[12px] font-extrabold text-[#0D0E11]">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--a-inv)] px-2.5 py-1 font-mono text-[12px] font-extrabold text-[var(--a-on)]">
                   /{activeCmd}
                   <button
                     type="button"
                     aria-label={`Remove /${activeCmd} command`}
                     onClick={() => setActiveCmd(null)}
-                    className="rounded-full p-0.5 hover:bg-[#0D0E11]/15"
+                    className="rounded-full p-0.5 hover:bg-[var(--a-bg)]/15"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -552,14 +552,14 @@ export function FloatingComposer({
               {activeTags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#A8B0B8]/35 bg-[#0D0E11] px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F4F6F8]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--a-mute)]/35 bg-[var(--a-bg)] px-2.5 py-1 font-mono text-[11.5px] font-bold text-[var(--a-ink)]"
                 >
                   #{tag}
                   <button
                     type="button"
                     aria-label={`Remove #${tag} tag`}
                     onClick={() => setActiveTags((prev) => prev.filter((t) => t !== tag))}
-                    className="rounded-full p-0.5 text-[#A8B0B8] hover:text-[#F4F6F8]"
+                    className="rounded-full p-0.5 text-[var(--a-mute)] hover:text-[var(--a-ink)]"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -594,7 +594,7 @@ export function FloatingComposer({
                 }
                 aria-label="Message Annie"
                 disabled={disabled}
-                className={`min-w-0 flex-1 bg-transparent text-[14px] text-[#F4F6F8] placeholder-[#A8B0B8] outline-none sm:text-[15px] ${
+                className={`min-w-0 flex-1 bg-transparent text-[14px] text-[var(--a-ink)] placeholder-[var(--a-mute)] outline-none sm:text-[15px] ${
                   showCat || activeCmd || activeTags.length > 0 ? "pl-1" : "pl-2"
                 }`}
               />
@@ -613,7 +613,7 @@ export function FloatingComposer({
                   setText((cur) => (cur.startsWith("/") ? cur : `/${cur}`));
                   inputRef.current?.focus();
                 }}
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--a-mute)] transition hover:bg-[var(--a-inv)]/10 hover:text-[var(--a-ink)] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
               >
                 <Slash className="h-4 w-4" />
               </button>
@@ -628,7 +628,7 @@ export function FloatingComposer({
                 setText((cur) => (cur.endsWith("#") ? cur : cur ? `${cur.trimEnd()} #` : "#"));
                 inputRef.current?.focus();
               }}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#A8B0B8] transition hover:bg-[#F4F6F8]/10 hover:text-[#F4F6F8] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--a-mute)] transition hover:bg-[var(--a-inv)]/10 hover:text-[var(--a-ink)] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
             >
               <Hash className="h-4 w-4" />
             </button>
@@ -643,7 +643,7 @@ export function FloatingComposer({
                 className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border transition disabled:opacity-40 sm:h-10 sm:w-10 ${
                   listening
                     ? "animate-pulse border-red-400/70 bg-red-500/20 text-red-300"
-                    : "border-transparent text-[#A8B0B8] hover:border-[#A8B0B8]/25 hover:text-[#F4F6F8]"
+                    : "border-transparent text-[var(--a-mute)] hover:border-[var(--a-mute)]/25 hover:text-[var(--a-ink)]"
                 }`}
               >
                 {listening ? <MicOff className="h-[17px] w-[17px]" /> : <Mic className="h-[17px] w-[17px]" />}
@@ -653,7 +653,7 @@ export function FloatingComposer({
               type="submit"
               disabled={!canSend}
               aria-label="Send message"
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#F4F6F8] text-[#0D0E11] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40 sm:h-11 sm:w-11"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--a-inv)] text-[var(--a-on)] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40 sm:h-11 sm:w-11"
             >
               <ArrowRight className="h-[18px] w-[18px]" />
             </button>

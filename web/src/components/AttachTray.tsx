@@ -139,12 +139,12 @@ export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean;
         aria-label="Attach a photo or file"
         aria-expanded={open}
         aria-haspopup="menu"
-        className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full border text-[#D6DCE2] shadow-xl transition-[transform,background-color] duration-150 hover:scale-105 active:scale-95 disabled:opacity-50 ${
-          open ? "border-[#F4F6F8] bg-[#F4F6F8] text-[#0D0E11]" : "border-[#A8B0B8]/30 bg-[#1A1C20]"
+        className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full border text-[var(--a-ink)] shadow-xl transition-[transform,background-color] duration-150 hover:scale-105 active:scale-95 disabled:opacity-50 ${
+          open ? "border-[var(--a-ink)] bg-[var(--a-inv)] text-[var(--a-on)]" : "border-[var(--a-mute)]/30 bg-[var(--a-card)]"
         }`}
       >
         <Paperclip className={`h-[17px] w-[17px] transition-transform sm:h-[19px] sm:w-[19px] ${open ? "-rotate-[38deg]" : ""}`} />
-        {count > 0 && <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#6EE7B7] px-1 text-[11px] font-black text-[#0D0E11]">{count}</span>}
+        {count > 0 && <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--a-ok)] px-1 text-[11px] font-black text-[var(--a-on)]">{count}</span>}
       </button>
       <AnimatePresence>
         {open && (

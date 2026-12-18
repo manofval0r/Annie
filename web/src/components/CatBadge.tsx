@@ -25,8 +25,8 @@ function Eye({ state, x }: { state: BadgeState; x: number }) {
 
 export function CatBadge({ state, children }: { state: BadgeState; children: React.ReactNode }) {
   return (
-    <span className="relative mt-[9px] inline-flex items-center gap-[9px] whitespace-nowrap rounded-[4px] bg-[#363D49] px-[11px] py-2 pl-[9px] text-[13px] font-extrabold leading-none text-[#F4F6F8]">
-      <svg viewBox="0 0 36 8" aria-hidden="true" className="absolute left-[5px] top-[-7px] h-2 w-9 fill-[#363D49]" shapeRendering="crispEdges">
+    <span className="relative mt-[9px] inline-flex items-center gap-[9px] whitespace-nowrap rounded-[4px] bg-[var(--a-line)] px-[11px] py-2 pl-[9px] text-[13px] font-extrabold leading-none text-[var(--a-ink)]">
+      <svg viewBox="0 0 36 8" aria-hidden="true" className="absolute left-[5px] top-[-7px] h-2 w-9 fill-[var(--a-line)]" shapeRendering="crispEdges">
         <path d="M0 8V2h2V0h2v2h2v2h2v2h2v2zM26 8V6h2V4h2V2h2V0h2v2h2v6z" />
       </svg>
       <svg viewBox="0 0 28 10" aria-hidden="true" className="h-[10px] w-7 shrink-0" style={{ color: COLOUR[state] }} shapeRendering="crispEdges">
