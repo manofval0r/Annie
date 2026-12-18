@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::commands::{self, CommandList};
 use crate::markdown::{Block, format_text};
 use crate::session::{AnnieError, Session, lock, parse};
 use crate::ui::{self, Card, FieldKind, Form, Outcome, Read, Section};
@@ -25,6 +26,38 @@ pub struct Message {
     pub chips: Vec<String>,
     /// Written, but not yet received by the server.
     pub waiting: bool,
+    /// The subject this belongs to, as the server grouped it. Empty for older messages.
+    pub group_id: String,
+    pub group_name: String,
+    /// Greetings and thanks. Left out of the dial and the group headings.
+    pub small_talk: bool,
+}
+
+/// A photo, PDF or text file to send with a message.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Upload {
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
+/// The server reads at most this many files in one message.
+const MAX_FILES: usize = 4;
+
+fn multipart(boundary: &str, text: &str, files: &[Upload]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut part = |headers: String, data: &[u8]| {
+        out.extend_from_slice(format!("--{boundary}\r\n{headers}\r\n\r\n").as_bytes());
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\r\n");
+    };
+    part("Content-Disposition: form-data; name=\"message\"".into(), text.as_bytes());
+    for f in files.iter().take(MAX_FILES) {
+        // A name is only a label. Quotes and line breaks in it would end the header early.
+        let name: String = f.name.chars().map(|c| if c.is_control() || c == '"' || c == '\\' { '_' } else { c }).take(120).collect();
+        part(format!("Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream"), &f.data);
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    out
 }
 
 /// What happens while Annie works on a reply. Called from a background thread.
@@ -73,6 +106,12 @@ struct Stored {
     card: Value,
     #[serde(default)]
     chips: Vec<String>,
+    #[serde(default)]
+    group_id: String,
+    #[serde(default)]
+    group_name: String,
+    #[serde(default)]
+    small_talk: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -94,6 +133,9 @@ impl Stored {
             card: ui::card(&self.card),
             chips: self.chips.clone(),
             waiting: false,
+            group_id: self.group_id.clone(),
+            group_name: self.group_name.clone(),
+            small_talk: self.small_talk,
         }
     }
 }
@@ -112,6 +154,9 @@ impl Session {
             card: None,
             chips: vec![],
             waiting: true,
+            group_id: String::new(),
+            group_name: String::new(),
+            small_talk: false,
         });
         chat.messages.iter().map(Stored::show).chain(waiting).collect()
     }
@@ -126,7 +171,17 @@ impl Session {
             let id = m.text("id");
             // The server doesn't keep suggestions, so hold on to ours.
             let chips = chat.messages.iter().find(|old| old.id == id).map(|old| old.chips.clone()).unwrap_or_default();
-            Stored { mine: m["role"] == "user", text: m.text("text"), at: m.text("ts"), card: m["uiCard"].clone(), chips, id }
+            Stored {
+                mine: m["role"] == "user",
+                text: m.text("text"),
+                at: m.text("ts"),
+                card: m["uiCard"].clone(),
+                chips,
+                id,
+                group_id: m.text("groupId"),
+                group_name: m.text("groupName"),
+                small_talk: m["smallTalk"].as_bool().unwrap_or(false),
+            }
             });
             chat.messages = fresh.collect();
         });
@@ -172,6 +227,19 @@ impl Session {
         }
     }
 
+    /// Sends a message with up to four files, right now. Needs a connection: files are never saved for later.
+    /// Returns anything the server could not read, in words to show. Call off the main thread.
+    pub fn send_files(&self, text: String, files: Vec<Upload>, at: String, time_zone: String) -> Result<Vec<String>, AnnieError> {
+        let _turn = lock(&self.sending);
+        let owner = self.owner();
+        let boundary = format!("annie{}", &new_id()[4..]);
+        let body = multipart(&boundary, &text, &files);
+        let reply: Value = parse(&self.upload("/api/attachments", &format!("multipart/form-data; boundary={boundary}"), &body)?)?;
+        let q = Queued { id: new_id(), text, at, time_zone };
+        self.remember(owner, &q, Some(&reply));
+        Ok(reply.list("attachmentErrors").iter().filter_map(|e| Some(e.as_str()?.to_string())).collect())
+    }
+
     /// Sends a yes or no to an approval right now. It is never saved for later.
     /// Call off the main thread.
     pub fn decide(&self, text: String, at: String, time_zone: String, progress: &dyn Progress) -> Result<(), AnnieError> {
@@ -212,6 +280,26 @@ impl Session {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// The shortcuts and tags for the input bar: the last list the server sent, or the one built
+    /// into the app. Never uses the network, so the menu opens at once.
+    pub fn commands(&self) -> CommandList {
+        let chat = lock(&self.chat);
+        chat.screens.get("Commands").and_then(commands::from_server).unwrap_or_else(commands::built_in)
+    }
+
+    /// Fetches this person's shortcuts and tags and keeps them. A reply with no shortcuts is
+    /// ignored. Call off the main thread.
+    pub fn refresh_commands(&self) -> Result<(), AnnieError> {
+        let owner = self.owner();
+        let body: Value = parse(&self.request("GET", "/api/commands", None)?)?;
+        if commands::from_server(&body).is_some() {
+            self.keep(owner, |chat| {
+                chat.screens.insert("Commands".into(), body);
+            });
+        }
+        Ok(())
     }
 
     /// Does what a button on a screen says. Call off the main thread.
@@ -294,7 +382,7 @@ impl Session {
     fn remember(&self, owner: u64, q: &Queued, reply: Option<&Value>) {
         // The same IDs the server gives them, so the next refresh replaces instead of repeats.
         let run = reply.and_then(|r| r.filled("runId")).unwrap_or_else(|| q.id.clone());
-        let mine = Stored { id: format!("u-{run}"), mine: true, text: q.text.clone(), at: q.at.clone(), card: Value::Null, chips: vec![] };
+        let mine = Stored { id: format!("u-{run}"), mine: true, text: q.text.clone(), at: q.at.clone(), card: Value::Null, chips: vec![], group_id: String::new(), group_name: String::new(), small_talk: false };
         let theirs = reply.map(|r| Stored {
                 id: format!("a-{run}"),
                 mine: false,
@@ -302,6 +390,9 @@ impl Session {
                 at: q.at.clone(),
                 card: r["uiCard"].clone(),
                 chips: r.list("followUps").iter().filter_map(|c| Some(c.as_str()?.to_string())).collect(),
+                group_id: String::new(),
+                group_name: String::new(),
+                small_talk: false,
         });
         self.keep(owner, |chat| {
             chat.messages.push(mine);

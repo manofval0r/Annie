@@ -1,3 +1,4 @@
+import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -15,6 +16,7 @@ import {
   buildDiscordCommandsPayload,
   buildTelegramCommandsPayload,
   parseSlashAndHash,
+  buildCommandList,
 } from "./core/commands.js";
 import { buildAgUiEvent } from "./core/ag-ui.js";
 import {
@@ -39,6 +41,9 @@ import {
   type SemanticMemoryCandidate,
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
+import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
+import { ensureTagTables, holdForBrief, loadDelivery, peekAsk, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
+import { CONTROL_COMMANDS, focusingUntil, rememberAction, runControl } from "./core/controls.js";
 import {
   ACCESS_TTL_SECONDS,
   appTokenFromHeader,
@@ -49,12 +54,16 @@ import {
   revokeAppSession,
   signAccessToken,
   verifyAccessToken,
+  refreshSessionId,
 } from "./core/app-auth.js";
 import {
   buildClearSessionCookie,
   buildSetSessionCookie,
+  sessionCookie,
+  sessionIdOf,
   createGuestUserId,
   getSessionUserId,
+  verifySessionToken,
 } from "./core/session.js";
 import { NormalizedMessageSchema, type IntentName } from "./core/types.js";
 import { dayStart as localDayStart } from "./core/zone.js";
@@ -75,6 +84,14 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
+import { isDemoAgentUrl, parseCinemaRegistry, routeCinemaBooking } from "./tools/cinemas.js";
+import { runWebBooking } from "./tools/web-booking.js";
+import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
+import { MAX_ATTACHMENTS, prepareAttachments, sniffKind } from "./tools/attachments.js";
+import { suggestPrompts } from "./core/suggestions.js";
+import { buildWeatherCard, parseWeatherQuestion } from "./tools/weather-card.js";
+import { buildWatcherFields } from "./tools/watcher-card.js";
+import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
 import {
   browseUrl,
   checkWatchedUrlSmart,
@@ -94,6 +111,7 @@ import {
   compileAutomationFromText,
   computeNextRun,
   computeQuietEndIso,
+  formatMorningDigest,
   dispatchDiscordWebhook,
   evaluateCondition,
   fetchMajorHolidaysForYear,
@@ -202,6 +220,10 @@ interface WorkerEnv {
   VAPID_SUBJECT?: string;
   FIREBASE_SERVICE_ACCOUNT?: string;
   SEARXNG_URL?: string;
+  TAVILY_API_KEY?: string;
+  BRAVE_API_KEY?: string;
+  EXA_API_KEY?: string;
+  CINEMAS?: string;
   BROWSER_CDP_URL?: string;
 }
 
@@ -236,6 +258,10 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "VAPID_SUBJECT",
   "FIREBASE_SERVICE_ACCOUNT",
   "SEARXNG_URL",
+  "TAVILY_API_KEY",
+  "BRAVE_API_KEY",
+  "EXA_API_KEY",
+  "CINEMAS",
   "AI_GATEWAY_URL",
   "BROWSER_CDP_URL",
 ];
@@ -377,7 +403,25 @@ function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
   return `${day} at ${time}`;
 }
 
+const chatTableReady = new WeakSet<object>();
+
+/** Which subject group a new message belongs to, judged against the person's last 30 days of questions. */
+async function subjectFor(db: D1Database, userId: string, text: string, intent: string): Promise<SubjectGroup> {
+  const since = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+  const recent = await db
+    .prepare(
+      "SELECT group_id AS groupId, group_name AS groupName, text, created_at AS ts FROM chat_messages WHERE user_id = ? AND role = 'user' AND group_id LIKE 'topic:%' AND created_at >= ? ORDER BY created_at DESC LIMIT 200"
+    )
+    .bind(userId, since)
+    .all<RecentTurn>()
+    .then((r) => r.results)
+    .catch(() => [] as RecentTurn[]);
+  // Judge the subject by what the person wrote, not by the attached-files block added after it.
+  return assignSubject({ text: text.split("\n\nAttached files (")[0], intent, recent });
+}
+
 async function ensureChatTable(db: D1Database): Promise<void> {
+  if (chatTableReady.has(db)) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS chat_messages (
@@ -390,7 +434,10 @@ async function ensureChatTable(db: D1Database): Promise<void> {
         reminder_id TEXT,
         ui_card_json TEXT,
         used_tools_json TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        group_id TEXT,
+        group_name TEXT,
+        small_talk INTEGER NOT NULL DEFAULT 0
       )`
     )
     .run();
@@ -400,6 +447,16 @@ async function ensureChatTable(db: D1Database): Promise<void> {
   } catch {
     // column already exists
   }
+  // Subject groups (round: honest booking). Each add is safe to repeat.
+  for (const col of ["group_id TEXT", "group_name TEXT", "small_talk INTEGER NOT NULL DEFAULT 0"]) {
+    try {
+      await db.prepare(`ALTER TABLE chat_messages ADD COLUMN ${col}`).run();
+    } catch {
+      // column already exists
+    }
+  }
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_chat_user_created ON chat_messages(user_id, created_at)").run().catch(() => {});
+  chatTableReady.add(db);
 }
 
 interface CalendarEventCardItem {
@@ -672,10 +729,43 @@ async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: st
 
 async function resolveUserId(db: D1Database, channel: string, senderId: string): Promise<string> {
   const row = await db
-    .prepare("SELECT user_id FROM channel_identities WHERE channel = ? AND sender_id = ?")
+    .prepare("SELECT id, user_id FROM channel_identities WHERE channel = ? AND sender_id = ?")
     .bind(channel, senderId)
-    .first<{ user_id: string }>();
+    .first<{ id: string; user_id: string }>();
+  if (row && channel !== "web") await see(db, { id: row.id, userId: row.user_id, channel, name: channel, kind: "chat", place: null }).catch(() => true);
   return row ? row.user_id : `${channel}:${senderId}`;
+}
+
+/** Where the web proxy says the visitor is. Someone calling directly can only mislabel their own session. */
+function forwardedPlace(c: { req: { header: (name: string) => string | undefined } }): { city?: string; country?: string } | undefined {
+  const country = c.req.header("x-annie-country");
+  if (!/^[A-Z]{2}$/.test(country ?? "")) return undefined;
+  let city = "";
+  try {
+    city = decodeURIComponent(c.req.header("x-annie-city") ?? "").slice(0, 60);
+  } catch {
+    // a malformed name is just left out
+  }
+  return { city: city || undefined, country };
+}
+
+/** The caller's own session, when the request carries a valid token. */
+function currentSession(c: { req: { header: (name: string) => string | undefined; raw: Request } }): Seen | null {
+  const appToken = appTokenFromHeader(c.req.header("authorization"));
+  const token = appToken ?? sessionCookie(c.req.header("cookie"));
+  const userId = token ? (appToken ? verifyAccessToken(token) : verifySessionToken(token)) : null;
+  if (!token || !userId) return null;
+  // The app names its phone; guests in the app use a cookie, so the header decides, not the token.
+  const device = (c.req.header("x-annie-device") ?? "").replace(/[^\x20-\x7e]/g, "").trim().slice(0, 40);
+  const app = Boolean(appToken || device);
+  return {
+    id: sessionIdOf(token),
+    userId,
+    channel: app ? "app" : "web",
+    name: app ? device || "Android phone" : browserName(c.req.header("user-agent") ?? ""),
+    kind: app ? "phone" : "browser",
+    place: placeOf(forwardedPlace(c) ?? (c.req.raw as { cf?: { city?: string; country?: string } }).cf),
+  };
 }
 
 /** The signed-in caller: the Android app's token if there is one, else the web cookie. */
@@ -837,6 +927,22 @@ async function runD1Pipeline(
       ? [...new Set([...rawSanitised.suspicions, ...extra.extraSuspicions])]
       : rawSanitised.suspicions,
   };
+  /** Filled by a calendar answer, for a place tag's leave-by time. */
+  let calendarEvents: Array<{ title: string; start: string }> = [];
+  // The # tags are read here and enforced below; the parser and the model only see the words.
+  const read = readTags(sanitised.clean);
+  const tags = read.tags;
+  let untagged = read.text;
+  let place: string | null = null;
+  if (untagged.includes("#")) {
+    const saved = await db
+      .prepare("SELECT label FROM saved_places WHERE user_id = ?")
+      .bind(userId)
+      .all<{ label: string }>()
+      .catch(() => ({ results: [] as Array<{ label: string }> }));
+    ({ place, text: untagged } = readPlace(untagged, saved.results.map((r) => r.label)));
+  }
+  sanitised.clean = untagged || sanitised.clean;
   await db
     .prepare(
       `INSERT INTO runs (id, user_id, channel, sender_id, intent, status, estimated_cost_usd, created_at)
@@ -886,11 +992,78 @@ async function runD1Pipeline(
   }> => {
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
-    const followUps = Array.isArray(extra.followUps)
+    // The question #ask puts is answered first; #draft applies when the held message then runs.
+    const drafting = tags.draft && !extra.asking;
+    const followUps = drafting
+      ? []
+      : Array.isArray(extra.followUps)
       ? (extra.followUps as string[]).slice(0, 3)
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
-    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
+    let receipt = "";
+    const madeCard = uiCard as { type?: string; id?: string; title?: string; label?: string } | undefined;
+    const madeKind = typeof extra.reminderId === "string" ? "reminder" : madeCard?.type === "automation" || madeCard?.type === "watcher" ? madeCard.type : null;
+    const madeId = typeof extra.reminderId === "string" ? extra.reminderId : madeCard?.id;
+    if (status === "completed" && madeKind && madeId && (intent === "schedule_reminder" || intent === "manage_automation" || intent === "watch_url")) {
+      const label = madeCard?.title || madeCard?.label || untagged.slice(0, 80);
+      await rememberAction(db, userId, madeKind, madeId, label, now).catch(() => {});
+    }
+    // A card carries its own list, so only plain answers are cut down.
+    if (tags.length === "short" && !uiCard && status === "completed") reply = shorten(reply);
+    const newReminder = typeof extra.reminderId === "string" ? extra.reminderId : null;
+    if (place && newReminder) {
+      await db.prepare("UPDATE reminders SET location_label = ? WHERE id = ? AND user_id = ?").bind(place, newReminder, userId).run().catch(() => {});
+      reply = `${reply}\n\n_I'll work out when to leave for ${place}._`;
+    }
+    if (place && intent === "calendar_list" && status === "completed") {
+      const minutes = await travelFromHome(db, userId, place);
+      const next = calendarEvents.filter((e) => Date.parse(e.start) > now.getTime()).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
+      if (minutes === null) reply = `${reply}\n\n_I couldn't work out the travel time to ${place}. Save Home and ${place} in Settings._`;
+      else if (!next) reply = `${reply}\n\n_${place} is about ${minutes} minutes from home._`;
+      else {
+        const leave = new Date(Date.parse(next.start) - minutes * 60_000).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" });
+        reply = `${reply}\n\n_${place} is about ${minutes} minutes from home. Leave by **${leave}** for ${next.title}._`;
+      }
+    }
+    if (drafting) {
+      // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
+      await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
+      const made = uiCard as { type?: string; id?: string } | undefined;
+      // A routine that sends must go on asking, even if the words said "without asking".
+      if (made?.type === "automation" && made.id) await db.prepare("UPDATE automations SET approval_required = 1 WHERE id = ?").bind(made.id).run().catch(() => {});
+      if (status === "awaiting_approval") status = "completed";
+      receipt = "Draft only: nothing was sent.";
+      reply = `${reply}\n\n_${receipt}_`;
+    } else if ((hasDeliveryTags(tags) || place) && status === "completed") {
+      const card = uiCard as { type?: string; id?: string } | undefined;
+      const later =
+        typeof extra.reminderId === "string"
+          ? extra.reminderId
+          : typeof extra.peerProposalId === "string"
+            ? extra.peerProposalId
+            : card?.type === "automation" || card?.type === "watcher"
+              ? card.id
+              : undefined;
+      try {
+        if (later) {
+          await saveDelivery(db, later, userId, { ...tags, place });
+          receipt = scheduleReceipt(tags);
+        } else if (tags.send.length) {
+          const done = await sendToChannels(db, userId, tags.send, "Annie", reply);
+          receipt = deliveryReceipt(done.sent, done.failed);
+        }
+      } catch {
+        receipt = "I couldn't apply your # tags to this one.";
+      }
+      if (receipt) reply = `${reply}\n\n_${receipt}_`;
+    }
+    if (tags.private) {
+      const note = "Not saved to your history or memory.";
+      receipt = receipt ? `${receipt} ${note}` : note;
+      reply = `${reply}\n\n_${note}_`;
+    }
+
+    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: tags.private ? "(private)" : reply });
     await db
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
       .bind(intent, status, doneAt, runId)
@@ -906,15 +1079,18 @@ async function runD1Pipeline(
       ...buildAgUiEvent("RUN_FINISHED", runId, { intent, status, channel: msg.channel }),
     }).catch(() => {});
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
-    try {
+    if (!tags.private) try {
       await ensureChatTable(db);
+      const subject = await subjectFor(db, userId, msg.text, intent);
       await db
-        .prepare("INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?)")
-        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), msg.channel, runId, now.toISOString())
+        .prepare(
+          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, created_at, group_id, group_name, small_talk) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(`u-${runId}`, userId, msg.text.slice(0, 4000), msg.channel, runId, now.toISOString(), subject.groupId, subject.groupName, subject.smallTalk ? 1 : 0)
         .run();
       await db
         .prepare(
-          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, reminder_id, ui_card_json, used_tools_json, created_at) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO chat_messages (id, user_id, role, text, channel, run_id, reminder_id, ui_card_json, used_tools_json, created_at, group_id, group_name, small_talk) VALUES (?, ?, 'annie', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           `a-${runId}`,
@@ -925,13 +1101,16 @@ async function runD1Pipeline(
           typeof extra.reminderId === "string" ? extra.reminderId : null,
           uiCard ? JSON.stringify(uiCard) : null,
           Array.isArray(extra.usedTools) ? JSON.stringify(extra.usedTools) : null,
-          doneAt
+          doneAt,
+          subject.groupId,
+          subject.groupName,
+          subject.smallTalk ? 1 : 0
         )
         .run();
     } catch {
       // non-fatal
     }
-    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra, uiCard, card: uiCard, followUps };
+    return { runId, status, intent, reply, suspicions: sanitised.suspicions, ...extra, uiCard, card: uiCard, followUps, ...(receipt ? { receipt } : {}) };
   };
 
   if (!sanitised.clean && sanitised.suspicions.length > 0) {
@@ -940,6 +1119,13 @@ async function runD1Pipeline(
       "completed",
       `Blocked: entire message was quarantined as suspicious (${sanitised.suspicions.join(", ")}). No action taken.`
     );
+  }
+
+  // Commands about Annie herself are carried out here; no parser or model is involved.
+  const control = parseSlashAndHash(sanitised.clean);
+  if (control.command && CONTROL_COMMANDS.has(control.command)) {
+    const said = await runControl(db, userId, control.command, control.args, now, timeZone);
+    return finish("manage_automation", "completed", said, { usedTools: ["Autopilot"] });
   }
 
   // Warm, guided onboarding for /start (including one-tap deep-link /start LINK-123456) and /connect
@@ -1154,6 +1340,7 @@ async function runD1Pipeline(
     // non-fatal
   }
   const conversationCtx = {
+    lengthHint: tags.length ?? undefined,
     history: recentHistory,
     channel: msg.channel,
     connectedProviders,
@@ -1194,7 +1381,7 @@ async function runD1Pipeline(
         ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
         : ""
     })`,
-    payload: parsed,
+    payload: tags.private ? { intent: parsed.intent } : parsed,
   });
 
   const decision = evaluatePolicy({
@@ -1219,6 +1406,29 @@ async function runD1Pipeline(
 
   if (!decision.allowed) {
     return finish(parsed.intent, decision.requiresApproval ? "awaiting_approval" : "failed", `Blocked by policy: ${decision.reason}`);
+  }
+
+  // # tags that stop an action are decided here, before anything is done.
+  if (tags.private && parsed.intent === "remember_note") {
+    return finish(parsed.intent, "completed", "I haven't kept that note, because you marked it #private.");
+  }
+  if (tags.draft && sendsDespiteDraft(parsed.intent, parsed.params)) {
+    return finish(parsed.intent, "completed", "I haven't done this: it would contact someone, and you asked for a draft only.");
+  }
+  if (tags.ask && (acts(parsed.intent, parsed.params) || tags.send.length > 0)) {
+    const approvalId = `apr-${randomBytes(4).toString("hex")}`;
+    await db
+      .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, 'ask_first', 0, 0, ?)")
+      .bind(approvalId, runId, userId, now.toISOString())
+      .run();
+    await saveAsk(db, approvalId, userId, withoutAsk(msg.text), now);
+    const plan = parsed.intent.replace(/_/g, " ");
+    return finish(
+      parsed.intent,
+      "awaiting_approval",
+      `Here's what I would do (**${plan}**): "${untagged.slice(0, 300)}"\n\nNothing has been done yet. Reply \`YES ${approvalId}\` to go ahead, or \`NO ${approvalId}\` to drop it.`,
+      { followUps: [`YES ${approvalId}`, `NO ${approvalId}`], approvalId, asking: true }
+    );
   }
 
   if (parsed.intent === "link_channel") {
@@ -1604,6 +1814,7 @@ async function runD1Pipeline(
           ? `For **${rangeLabel}**, you just have **${merged[0].title}** (${merged[0].timeLabel}${merged[0].location ? `, ${merged[0].location}` : ""}).`
           : `**${rangeLabel}'s schedule (${merged.length}):**\n${merged.map((e) => `- **${e.title}** — ${e.timeLabel}${e.location ? ` (${e.location})` : ""}`).join("\n")}`;
 
+    calendarEvents = merged;
     return finish(parsed.intent, "completed", reply, {
       usedTools,
       ...(showCalendarCard
@@ -1829,12 +2040,33 @@ async function runD1Pipeline(
       return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
     }
 
+    // A message held by #ask: now that they said yes, run it as they wrote it.
+    if (apr.action === "ask_first") {
+      const held = await takeAsk(db, apr.id, userId);
+      if (!held) return finish(parsed.intent, "completed", "I no longer have that request. Please send it again.");
+      return runD1Pipeline(db, { ...msg, text: held, messageId: `ask-${apr.id}` }, userId, callerTimeZone, { ...extra, forcedIntent: undefined });
+    }
+
     // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code
     const booking = await db
-      .prepare("SELECT id, venue_type, venue_name, slot_label, seats_or_party FROM a2a_bookings WHERE approval_id = ? AND user_id = ?")
+      .prepare("SELECT id, agent_url, venue_type, venue_name, slot_label, seats_or_party FROM a2a_bookings WHERE approval_id = ? AND user_id = ?")
       .bind(apr.id, userId)
-      .first<{ id: string; venue_type: string; venue_name: string; slot_label: string; seats_or_party: string }>()
+      .first<{ id: string; agent_url: string; venue_type: string; venue_name: string; slot_label: string; seats_or_party: string }>()
       .catch(() => null);
+    if (booking && isDemoAgentUrl(booking.agent_url)) {
+      // A hold made before demo bookings were switched off. It was never real, so no code is issued.
+      await db
+        .prepare("UPDATE a2a_bookings SET status = 'cancelled' WHERE id = ?")
+        .bind(booking.id)
+        .run()
+        .catch(() => {});
+      return finish(
+        parsed.intent,
+        "completed",
+        `That hold came from a demo, so nothing was booked and there is no confirmation code. Annie will book only when a real cinema or restaurant is connected.`,
+        { usedTools: ["Policy Approval"] }
+      );
+    }
     if (booking) {
       const prefix = booking.venue_type === "cinema" ? "TKT" : "RST";
       const confCode = `${prefix}-${randomBytes(3).toString("hex").toUpperCase()}`;
@@ -1944,6 +2176,7 @@ async function runD1Pipeline(
     if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is already closed or invalid.`);
     }
+    if (apr.action === "ask_first") await takeAsk(db, apr.id, userId);
     await db
       .prepare("UPDATE a2a_bookings SET status = 'declined' WHERE approval_id = ? AND user_id = ?")
       .bind(apr.id, userId)
@@ -2709,6 +2942,41 @@ async function runD1Pipeline(
     });
   }
 
+  // A plain weather question gets a weather card from Open-Meteo, not a web search.
+  if (parsed.intent === "web_search" || parsed.intent === "lookup_info" || parsed.intent === "help") {
+    const ask = parseWeatherQuestion(sanitised.clean);
+    if (ask) {
+      let where: { lat: number; lon: number; name: string } | null = null;
+      if (ask.place) {
+        const coords = await resolvePlaceCoordsD1(db, ask.place);
+        if (coords) where = { lat: coords.lat, lon: coords.lon, name: ask.place };
+      } else {
+        const home = await db
+          .prepare("SELECT lat, lon, address FROM saved_places WHERE user_id = ? AND label = 'home'")
+          .bind(userId)
+          .first<{ lat: number; lon: number; address: string }>()
+          .catch(() => null);
+        if (home) where = { lat: home.lat, lon: home.lon, name: "home" };
+      }
+      if (!where) {
+        return finish(
+          parsed.intent,
+          "completed",
+          ask.place
+            ? `I could not find **${ask.place}** on the map. Try the city and country, like "weather in ${ask.place}, Nigeria".`
+            : "Tell me the city, like *weather in Lagos*, or save a home place and I will use it.",
+          { usedTools: ["Open-Meteo"] }
+        );
+      }
+      const w = await fetchOpenMeteoWeather(where.lat, where.lon).catch(() => null);
+      if (w) {
+        const { card, text } = buildWeatherCard(where.name === "home" ? "your home" : where.name, w, now.toISOString());
+        return finish(parsed.intent, "completed", text, { usedTools: ["Open-Meteo"], card });
+      }
+      // No data: fall through to the normal answer rather than claiming a reading.
+    }
+  }
+
   if (parsed.intent === "web_search") {
     const query = String(parsed.params.query || sanitised.clean).trim();
     const checkGmailFirst = Boolean(parsed.params.checkGmailFirst);
@@ -2856,7 +3124,8 @@ async function runD1Pipeline(
     const searchInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
     const saveTurnContextAndActions = async (replyText: string) => {
       const nextTurnCtx = extractTurnContext(searchInput, replyText, homeLocation, now);
-      if (!nextTurnCtx) return {};
+      // A #private message leaves no follow-up context behind either.
+      if (!nextTurnCtx || tags.private) return {};
       await db
         .prepare(
           `INSERT INTO turn_context (user_id, topic, location, entities_json, offered_action, updated_at, expires_at)
@@ -3154,33 +3423,6 @@ async function runD1Pipeline(
 
   const sanitizedClean = sanitised.clean;
   const slashMeta = parseSlashAndHash(sanitizedClean);
-  if (slashMeta.command === "quiet") {
-    const mode = slashMeta.args.toLowerCase();
-    const row = await db
-      .prepare("SELECT timezone, quiet_enabled FROM user_preferences WHERE user_id = ?")
-      .bind(userId)
-      .first<{ timezone: string; quiet_enabled: number }>()
-      .catch(() => null);
-    const nextEnabled = mode === "off" ? 0 : mode === "on" ? 1 : row?.quiet_enabled ? 0 : 1;
-    const tz = normalizeTimezone(row?.timezone || timeZone || "Africa/Lagos");
-    await db
-      .prepare(
-        `INSERT INTO user_preferences (user_id, timezone, quiet_enabled, quiet_start, quiet_end, updated_at)
-         VALUES (?, ?, ?, 22, 7, ?)
-         ON CONFLICT(user_id) DO UPDATE SET quiet_enabled = excluded.quiet_enabled, updated_at = excluded.updated_at`
-      )
-      .bind(userId, tz, nextEnabled, now.toISOString())
-      .run()
-      .catch(() => {});
-    return finish(
-      "manage_automation",
-      "completed",
-      nextEnabled
-        ? `**Quiet Hours enabled** (22:00–07:00 ${tz}). Non-critical alerts will batch into your 07:00 Morning Digest.`
-        : "**Quiet Hours disabled.** Proactive alerts will deliver immediately.",
-      { usedTools: ["Quiet Hours"] }
-    );
-  }
   if (slashMeta.command === "cat") {
     const sub = slashMeta.args.toLowerCase();
     const [autoCount, remCount] = await Promise.all([
@@ -3198,6 +3440,11 @@ async function runD1Pipeline(
 
   if (parsed.intent === "manage_automation") {
     const act = String(parsed.params.action || "create").toLowerCase();
+    if (act === "create" && tags.repeat) {
+      const words = tags.repeat === "daily" ? "every day" : tags.repeat === "weekdays" ? "every weekday" : "every week";
+      const raw = String(parsed.params.rawText || effectiveInput);
+      if (!/\bevery\b|\bdaily\b|\bweekly\b/i.test(raw)) parsed.params.rawText = `${words} ${raw}`;
+    }
 
     if (act === "list") {
       const { results: rows } = await db
@@ -3535,7 +3782,7 @@ async function runD1Pipeline(
 
     const slotHuman = formatHumanDate(mutual.start, now);
     const reply = `Spoke with **${matched.friend_name}'s Annie** (free/busy only) and found a mutual slot: **${slotHuman}**.\n\n- **Ticket Hold:** \`${holdId}\` (${ticketsCount} tickets)\n- **Status:** \`waiting_for_authorization\` (dual consent required)\n\nApprove in **Autopilot** (both you and ${matched.friend_name} must confirm before tickets finalize and both calendars update).`;
-    return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"] });
+    return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"], peerProposalId: proposalId });
   }
 
   if (parsed.intent === "watch_url") {
@@ -3645,6 +3892,7 @@ async function runD1Pipeline(
               label: target.label,
               lastHash: nextHash,
               status: "active",
+              ...buildWatcherFields({ previous: target.lastSnippet, current: nextSummary, changed, checkedAt: now.toISOString() }),
             },
           }
         );
@@ -3668,6 +3916,8 @@ async function runD1Pipeline(
               label: target.label,
               lastHash: target.lastHash || "",
               status: "active",
+              changed: false,
+              ...(target.lastCheckedAt ? { lastCheckedAt: target.lastCheckedAt } : {}),
             },
           }
         );
@@ -3757,8 +4007,40 @@ async function runD1Pipeline(
 
   if (parsed.intent === "book_venue") {
     const prompt = String(parsed.params.prompt || sanitised.clean);
-    const externalAgentUrl = typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined;
+    const paramAgentUrl = typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined;
     const origin = extra.origin || "https://anny-bre.pages.dev";
+
+    // Cinemas: one with an agent is booked through the agent; one without is booked through its own website.
+    const cinemaRoute = paramAgentUrl ? ({ route: "none" } as const) : routeCinemaBooking(prompt, parseCinemaRegistry(process.env.CINEMAS));
+    const externalAgentUrl = paramAgentUrl ?? (cinemaRoute.route === "agent" ? cinemaRoute.agentUrl : undefined);
+    if (cinemaRoute.route === "website") {
+      if (!extra.browserBinding && !process.env.BROWSER_CDP_URL) {
+        return finish(
+          parsed.intent,
+          "completed",
+          `I would book this through **${cinemaRoute.cinema.name}**'s website, but my website browser is not switched on here yet. Nothing was booked.`,
+          { usedTools: ["Web booking"] }
+        );
+      }
+      const viaNote = cinemaRoute.viaDefault ? ` You did not name a cinema, so I used ${cinemaRoute.cinema.name}.` : "";
+      const card = await runWebBooking({
+        cinema: cinemaRoute.cinema,
+        goal: prompt,
+        browse: runInteractiveBrowserTask,
+        browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL },
+        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10),
+        onUpdate: (c) => {
+          void notifyUserHub(extra.userHub, userId, { type: "web_booking_update", runId, card: c });
+        },
+      });
+      await d1AppendAudit(db, {
+        runId,
+        actor: "browser",
+        type: "web_booking",
+        summary: `Web booking on ${cinemaRoute.cinema.name}: ${card.state}${card.amount ? ` ${card.amount}` : ""}`,
+      });
+      return finish(parsed.intent, "completed", `${card.message}${viaNote}`, { usedTools: ["Web booking", cinemaRoute.cinema.name], card });
+    }
 
     // Gather user's busy hours today/tomorrow from reminders + Google Calendar so A2A negotiation avoids conflicts
     const dayStart = localDayStart(now, timeZone);
@@ -3806,8 +4088,37 @@ async function runD1Pipeline(
         runId,
         actor: "a2a",
         type: "negotiation_complete",
-        summary: `A2A ${neg.agentName}: held ${neg.seatsOrParty} at ${neg.slotLabel}`,
+        summary: neg.simulated
+          ? `A2A demo ${neg.agentName}: nothing held, nothing booked`
+          : `A2A ${neg.agentName}: held ${neg.seatsOrParty} at ${neg.slotLabel}`,
       });
+
+      // Built-in demo agents invent venues and seats. Never create a hold, an approval or a confirmation code for them.
+      if (neg.simulated) {
+        const what = neg.venueType === "cinema" ? "cinema" : "restaurant";
+        return finish(
+          parsed.intent,
+          "completed",
+          `I can't book that yet: no real ${what} is connected to Annie, so I held nothing and booked nothing. The details below are a demo and not real availability.`,
+          {
+            usedTools: ["A2A v1.0"],
+            card: {
+              type: "a2a",
+              simulated: true,
+              bookingId: neg.bookingId,
+              venueType: neg.venueType,
+              agentName: neg.agentName,
+              agentUrl: neg.agentUrl,
+              venueName: neg.venueName,
+              slotLabel: neg.slotLabel,
+              seatsOrParty: neg.seatsOrParty,
+              slots: neg.slots,
+              seatGrid: neg.seatGrid,
+              transcript: neg.transcript,
+            },
+          }
+        );
+      }
 
       if (neg.venueType === "external") {
         return finish(
@@ -4059,6 +4370,74 @@ async function dispatchBrowserPush(
   return sent;
 }
 
+/** Sends one thing to the places named by # tags, and says which of them could be reached. */
+async function sendToChannels(
+  db: D1Database,
+  userId: string,
+  channels: ReadonlyArray<string>,
+  title: string,
+  body: string,
+  url = "https://anny-bre.pages.dev",
+  buttons?: Array<{ label: string; action: string; url?: string }>
+): Promise<{ sent: SendTo[]; failed: SendTo[] }> {
+  const sent: SendTo[] = [];
+  const failed: SendTo[] = [];
+  for (const channel of new Set(channels)) {
+    let ok = false;
+    try {
+      if (channel === "push") {
+        ok = (await dispatchUserWebPush(db, userId, { title, body, url, tag: `tag-${userId}` })) > 0;
+      } else if (channel === "telegram") {
+        const chatId = await resolveTelegramChatId(db, userId);
+        if (chatId) ok = (await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons), true);
+      } else if (channel === "discord") {
+        const hook = await db
+          .prepare("SELECT target FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook' ORDER BY created_at DESC LIMIT 1")
+          .bind(userId)
+          .first<{ target: string }>();
+        if (hook?.target && isValidDiscordWebhookUrl(hook.target)) ok = (await dispatchDiscordWebhook(hook.target, `**${title}**\n${body}`)).ok;
+      } else if (channel === "email") {
+        const user = await db.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
+        if (user?.email) ok = (await sendGmailMessageD1(db, userId, user.email, title, body)).ok;
+      } else {
+        continue;
+      }
+    } catch {
+      ok = false;
+    }
+    (ok ? sent : failed).push(channel as SendTo);
+  }
+  return { sent, failed };
+}
+
+/** Walking time from home to one of the person's saved places, or null if it cannot be worked out. */
+async function travelFromHome(db: D1Database, userId: string, place: string): Promise<number | null> {
+  const at = (label: string) =>
+    db.prepare("SELECT lat, lon FROM saved_places WHERE user_id = ? AND label = ?").bind(userId, label).first<{ lat: number; lon: number }>().catch(() => null);
+  const [home, dest] = await Promise.all([at("home"), at(place)]);
+  const eta = home && dest ? await fetchOsrmRouteEta(home, dest).catch(() => null) : null;
+  return eta?.durationMinutes ?? null;
+}
+
+/** When the morning brief is next due for this person: the end of their quiet hours, 07:00 by default. */
+async function nextBriefAt(db: D1Database, userId: string, now: Date): Promise<string> {
+  const prefs = await db
+    .prepare("SELECT timezone, quiet_end FROM user_preferences WHERE user_id = ?")
+    .bind(userId)
+    .first<{ timezone: string; quiet_end: number }>()
+    .catch(() => null);
+  return computeQuietEndIso(now, prefs?.timezone || "Africa/Lagos", prefs?.quiet_end ?? 7);
+}
+
+/** Sends what was held overnight or tagged #later, as one message per person. */
+async function flushHeld(db: D1Database, now: Date, onlyUserId: string | null): Promise<void> {
+  for (const [userId, items] of await takeDueHeld(db, now, onlyUserId)) {
+    const digest = formatMorningDigest(items);
+    const channels = items.flatMap((i) => i.channels).filter((c) => ["push", "telegram", "email", "discord"].includes(c));
+    await sendToChannels(db, userId, channels.length ? channels : ["push"], digest.title, digest.body, items.length === 1 ? items[0].url ?? undefined : undefined);
+  }
+}
+
 /** Cron and alarms run everyone's; an HTTP caller passes `onlyUserId`. */
 async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: string | null = null) {
   const { results: due } = await db
@@ -4078,6 +4457,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       sender_id: string;
     }>();
 
+  await flushHeld(db, now, onlyUserId);
   const alerts: Array<{ body: string; buttons: Array<{ label: string; action: string; url?: string }> }> = [];
   for (const rem of due) {
     const claim = await db
@@ -4102,7 +4482,11 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       dest ? fetchOpenMeteoWeather(dest.lat, dest.lon) : Promise.resolve(null),
     ]);
 
-    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km).` : "Live ETA unavailable.";
+    const zone = await resolveTimeZone(db, rem.user_id, "Africa/Lagos");
+    const leaveBy = eta
+      ? new Date(Date.parse(rem.event_at) - eta.durationMinutes * 60_000).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" })
+      : "";
+    const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km). Leave by ${leaveBy}.` : "Live ETA unavailable.";
     const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
     const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now)}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
@@ -4117,8 +4501,16 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       prefs?.quiet_enabled && isWithinQuietHours(now, prefs.timezone, prefs.quiet_start, prefs.quiet_end)
     );
 
-    if (inQuiet && prefs) {
-      const deliverAfter = computeQuietEndIso(now, prefs.timezone, prefs.quiet_end);
+    const tags = await loadDelivery(db, rem.id);
+    const focus = tags.when === "now" ? null : await focusingUntil(db, rem.user_id, now);
+    const held = Boolean(focus) || tags.when === "later" || (inQuiet && tags.when !== "now");
+    if (held) {
+      const deliverAfter =
+        tags.when === "later" || (inQuiet && !prefs)
+          ? await nextBriefAt(db, rem.user_id, now)
+          : inQuiet && prefs
+            ? computeQuietEndIso(now, prefs.timezone, prefs.quiet_end)
+            : focus!;
       await db
         .prepare(
           "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -4129,12 +4521,14 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
           `Annie: ${rem.title}`,
           body,
           mapsUrl,
-          JSON.stringify(["push", rem.channel]),
+          JSON.stringify(tags.send.length ? tags.send : ["push", rem.channel]),
           deliverAfter,
           now.toISOString()
         )
         .run()
         .catch(() => {});
+    } else if (tags.send.length) {
+      await sendToChannels(db, rem.user_id, tags.send, `Annie: ${rem.title}`, body, undefined, buttons);
     } else {
       if (process.env.NTFY_TOPIC) {
         await sendNtfyAlert(process.env.NTFY_TOPIC, { title: `Annie: ${rem.title}`, body, buttons });
@@ -4162,12 +4556,20 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       }).catch(() => {});
     }
 
-    await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    if (tags.repeat) {
+      // Same reminder, next time round. Missed days are skipped rather than sent in a burst.
+      let eventAt = nextOccurrence(rem.event_at, tags.repeat, zone);
+      while (Date.parse(eventAt) - 30 * 60_000 <= now.getTime()) eventAt = nextOccurrence(eventAt, tags.repeat, zone);
+      const notifyAt = new Date(Date.parse(eventAt) - 30 * 60_000).toISOString();
+      await db.prepare("UPDATE reminders SET status = 'scheduled', event_at = ?, notify_at = ? WHERE id = ?").bind(eventAt, notifyAt, rem.id).run();
+    } else {
+      await db.prepare("UPDATE reminders SET status = 'notified' WHERE id = ?").bind(rem.id).run();
+    }
     await d1AppendAudit(db, {
       runId: rem.run_id,
       actor: "system",
-      type: inQuiet ? "proactive_heartbeat_quiet_queued" : "proactive_heartbeat_sent",
-      summary: inQuiet ? `Queued T-30m alert for ${rem.id} (Quiet Hours)` : `Dispatched T-30m alert for ${rem.id}`,
+      type: held ? "proactive_heartbeat_quiet_queued" : "proactive_heartbeat_sent",
+      summary: held ? `Held T-30m alert for ${rem.id} until the morning brief` : `Dispatched T-30m alert for ${rem.id}`,
     });
     alerts.push({ body, buttons });
   }
@@ -4325,8 +4727,16 @@ async function deliverAutomationNotification(
   buttonLabel?: string,
   critical = false,
   customButtons?: Array<{ label: string; action: string; url?: string }>,
-  pushActions?: Array<{ action: string; title: string }>
+  pushActions?: Array<{ action: string; title: string }>,
+  /** The routine this is about, whose # tags decide when and where it goes. */
+  ref?: string
 ): Promise<void> {
+  const tags = ref ? await loadDelivery(env.DB, ref) : { when: null, send: [] as SendTo[], place: null };
+  if (tags.when === "now") critical = true;
+  if (tags.place) {
+    const minutes = await travelFromHome(env.DB, userId, tags.place);
+    if (minutes !== null) body = `${body} It's about ${minutes} minutes to ${tags.place}.`;
+  }
   // Respect per-user Quiet Hours for non-critical background pings (still streams silent WS update)
   let suppressedByQuiet = false;
   if (!critical) {
@@ -4342,7 +4752,19 @@ async function deliverAutomationNotification(
   }
 
   const buttons = customButtons ?? (url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined);
-  if (!suppressedByQuiet && channels.includes("push")) {
+  const to: ReadonlyArray<string> = tags.send.length ? tags.send : channels;
+  if (tags.when === "later") suppressedByQuiet = true;
+  const focus = tags.when === "now" ? null : await focusingUntil(env.DB, userId, new Date());
+  const quietHeld = suppressedByQuiet;
+  if (focus) suppressedByQuiet = true;
+  if (suppressedByQuiet) {
+    // Kept for the brief, so a held alert is delayed and never lost.
+    const now = new Date();
+    await holdForBrief(env.DB, { id: `qd-${ref ?? userId}-${now.getTime()}`, userId, title, body, url, channels: to }, focus && !quietHeld ? focus : await nextBriefAt(env.DB, userId, now), now).catch(() => {});
+  } else if (tags.send.length) {
+    await sendToChannels(env.DB, userId, tags.send, title, body, url, buttons);
+  }
+  if (!suppressedByQuiet && !tags.send.length && channels.includes("push")) {
     await dispatchUserWebPush(env.DB, userId, {
       title,
       body,
@@ -4351,7 +4773,7 @@ async function deliverAutomationNotification(
       actions: pushActions,
     }).catch(() => {});
   }
-  if (!suppressedByQuiet && channels.includes("telegram")) {
+  if (!suppressedByQuiet && !tags.send.length && channels.includes("telegram")) {
     const chatId = await resolveTelegramChatId(env.DB, userId);
     if (chatId) {
       await telegramAdapter.sendReply(chatId, `${title}\n${body}`, buttons).catch(() => {});
@@ -4444,12 +4866,13 @@ async function executeAutomation(
       `Open Maps (${action.destination})`,
       true,
       undefined,
-      [{ action: "open_maps", title: "Open Maps" }]
+      [{ action: "open_maps", title: "Open Maps" }],
+      spec.id
     );
     summary = `Sent Maps deep-link for ${action.destination}`;
   } else if (action.type === "notify") {
     const body = condSummary ? `${action.message} (${condSummary})` : action.message;
-    await deliverAutomationNotification(env, spec.userId, `Annie: ${spec.title}`, body, action.channels, action.url);
+    await deliverAutomationNotification(env, spec.userId, `Annie: ${spec.title}`, body, action.channels, action.url, undefined, false, undefined, undefined, spec.id);
     summary = `Notified via ${action.channels.join(", ")}`;
   } else if (action.type === "send_message") {
     const msgBody = overrideHolidayName
@@ -4522,7 +4945,7 @@ async function executeAutomation(
       { browserBinding: env.MYBROWSER, aiBinding: env.AI, vectorizeBinding: env.VECTORIZE, userHub: env.USER_HUB }
     );
     const snippet = turn.reply.slice(0, 320);
-    await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia);
+    await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia, undefined, undefined, false, undefined, undefined, spec.id);
     summary = `Agent task ran (${snippet.slice(0, 80)})`;
   }
 
@@ -4558,7 +4981,11 @@ async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ pro
           duePre.message,
           duePre.channels,
           mapsUrl,
-          mapsUrl ? "Open Maps" : undefined
+          mapsUrl ? "Open Maps" : undefined,
+          false,
+          undefined,
+          undefined,
+          spec.id
         );
         await db
           .prepare("UPDATE automations SET pre_alert_sent_for = ? WHERE id = ?")
@@ -4641,6 +5068,16 @@ app.use("*", async (c, next) => {
   // An expired app token must never fall through to a guest account: the app would look like it worked.
   const appToken = appTokenFromHeader(c.req.header("authorization"));
   if (appToken && !verifyAccessToken(appToken)) return c.json({ error: "invalid_token" }, 401);
+  const session = currentSession(c);
+  if (session) {
+    // A database hiccup must not lock everyone out, so only a definite "signed out" refuses.
+    const alive = await see(c.env.DB, session).catch(() => true);
+    if (!alive) {
+      if (appToken) return c.json({ error: "invalid_token" }, 401);
+      c.header("Set-Cookie", buildClearSessionCookie(new URL(c.req.url).protocol === "https:"));
+      return c.json({ error: "signed_out" }, 401);
+    }
+  }
   await next();
 });
 
@@ -4665,9 +5102,11 @@ app.get("/api/me", async (c) => {
   return c.json({ userId, authenticated: false, name: "Guest", email: null });
 });
 
-app.post("/auth/logout", (c) => {
+app.post("/auth/logout", async (c) => {
   const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  const session = currentSession(c);
   c.header("Set-Cookie", buildClearSessionCookie(isHttps));
+  if (session) await signOut(c.env.DB, session.userId, session.id).catch(() => false);
   return c.json({ ok: true });
 });
 
@@ -4688,7 +5127,7 @@ app.post("/auth/token", async (c) => {
     .first<{ id: string; name: string | null; email: string }>();
   if (!user) return c.json({ error: "invalid_grant" }, 400);
   return c.json({
-    access_token: signAccessToken(user.id),
+    access_token: signAccessToken(user.id, Date.now(), refreshSessionId(grant.refreshToken) ?? undefined),
     token_type: "Bearer",
     expires_in: ACCESS_TTL_SECONDS,
     refresh_token: grant.refreshToken,
@@ -4698,7 +5137,12 @@ app.post("/auth/token", async (c) => {
 
 app.post("/auth/token/revoke", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
-  if (typeof body?.refresh_token === "string") await revokeAppSession(c.env.DB, body.refresh_token);
+  if (typeof body?.refresh_token === "string") {
+    const sid = refreshSessionId(body.refresh_token);
+    const row = sid ? await c.env.DB.prepare("SELECT user_id FROM app_sessions WHERE id = ?").bind(sid).first<{ user_id: string }>() : null;
+    await revokeAppSession(c.env.DB, body.refresh_token);
+    if (sid && row) await signOut(c.env.DB, row.user_id, sid).catch(() => false);
+  }
   return c.json({ ok: true });
 });
 
@@ -4966,13 +5410,83 @@ app.post("/api/upload-pdf", async (c) => {
   return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
 });
 
+const VISION_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+
+/** A message with up to four attached photos, PDFs or text files. The files are read first, then Annie answers as usual. */
+app.post("/api/attachments", async (c) => {
+  const contentLength = Number(c.req.header("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > (MAX_ATTACHMENTS * 5 + 1) * 1024 * 1024) {
+    return c.json({ error: "Attachments are too large" }, 413);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const message = typeof form?.get("message") === "string" ? String(form?.get("message")).trim().slice(0, 2000) : "";
+  const files = (form?.getAll("file") ?? []).filter((f): f is File => f instanceof File);
+  if (files.length === 0 && !message) return c.json({ error: "Send a message or at least one file" }, 400);
+
+  const ai = c.env.AI as { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined;
+  const signedIn = Boolean(sessionUserId(c));
+  const loaded = await Promise.all(files.slice(0, MAX_ATTACHMENTS + 1).map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+  // Photos cost an AI call each, so they need a signed-in account. Guests can still send PDFs and text files.
+  const guestPhotoErrors: string[] = [];
+  const readable = signedIn
+    ? loaded
+    : loaded.filter((f) => {
+        if (sniffKind(f.bytes, f.name)?.kind !== "image") return true;
+        guestPhotoErrors.push(`${f.name.replace(/[^\w.\- ]/g, "_").slice(0, 64)}: sign in to send photos.`);
+        return false;
+      });
+  const prepared = await prepareAttachments(
+    readable,
+    {
+      extractPdf: (bytes) => extractSafePdfText(bytes),
+      describeImage: async (bytes) => {
+        if (!ai || typeof ai.run !== "function") throw new Error("Workers AI binding unavailable");
+        const out = (await ai.run(VISION_MODEL, {
+          image: [...bytes],
+          prompt: "Describe this image in two sentences and copy any text you can read in it.",
+          max_tokens: 300,
+        })) as { description?: string };
+        if (!out?.description) throw new Error("No description");
+        return out.description;
+      },
+    }
+  );
+  prepared.errors.push(...guestPhotoErrors);
+  if (prepared.items.length === 0 && !message) {
+    return c.json({ error: prepared.errors[0] ?? "I could not read those files", errors: prepared.errors }, 400);
+  }
+
+  const sessionUid = sessionUserId(c);
+  const rawSender = form?.get("senderId");
+  const senderId =
+    sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
+  const forwardedHost = c.req.header("x-forwarded-host");
+  const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+  const text = [message, prepared.promptBlock].filter(Boolean).join("\n\n");
+  const result = await runD1Pipeline(
+    c.env.DB,
+    {
+      channel: "web",
+      senderId,
+      text,
+      messageId: `att-${Date.now()}-${randomBytes(3).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+    },
+    await resolveHttpUserId(c, senderId),
+    "UTC",
+    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin }
+  );
+  return c.json({ ...result, attachments: prepared.items.map((i) => ({ name: i.name, kind: i.kind, note: i.note })), attachmentErrors: prepared.errors });
+});
+
 app.get("/api/messages", async (c) => {
   const sessionUid = sessionUserId(c);
   if (!sessionUid) return c.json({ messages: [] });
   try {
     await ensureChatTable(c.env.DB);
     const res = await c.env.DB.prepare(
-      `SELECT id, role, text, channel, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts
+      `SELECT id, role, text, channel, run_id as runId, reminder_id as reminderId, ui_card_json as uiCardJson, used_tools_json as usedToolsJson, created_at as ts,
+              group_id as groupId, group_name as groupName, small_talk as smallTalk
        FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 80`
     )
       .bind(sessionUid)
@@ -4986,6 +5500,9 @@ app.get("/api/messages", async (c) => {
         uiCardJson: string | null;
         usedToolsJson: string | null;
         ts: string;
+        groupId: string | null;
+        groupName: string | null;
+        smallTalk: number | null;
       }>();
     const messages = res.results.reverse().map((r) => ({
       id: r.id,
@@ -4997,6 +5514,9 @@ app.get("/api/messages", async (c) => {
       reminderId: r.reminderId ?? undefined,
       uiCard: r.uiCardJson ? JSON.parse(r.uiCardJson) : undefined,
       usedTools: r.usedToolsJson ? JSON.parse(r.usedToolsJson) : undefined,
+      groupId: r.groupId ?? undefined,
+      groupName: r.groupName ?? undefined,
+      smallTalk: r.smallTalk === 1,
     }));
     return c.json({ messages });
   } catch {
@@ -5013,6 +5533,33 @@ app.delete("/api/messages", async (c) => {
   } catch {
     // ignore
   }
+  return c.json({ ok: true });
+});
+
+/** Everything Annie holds for the signed-in person, as a JSON download. No tokens or secrets. */
+app.get("/api/export", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  await ensureChatTable(c.env.DB);
+  const data = await exportUserData(c.env.DB as unknown as AccountDb, uid);
+  c.header("Cache-Control", "no-store");
+  c.header("Content-Disposition", `attachment; filename="annie-export-${new Date().toISOString().slice(0, 10)}.json"`);
+  return c.json(data);
+});
+
+/** Deletes the account and all its data. Needs the exact words so a stray call cannot do it. */
+app.delete("/api/account", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  if (uid === "usr-sandbox") return c.json({ error: "The shared demo account cannot be deleted" }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as { confirm?: string };
+  if (body.confirm !== "DELETE MY ACCOUNT") {
+    return c.json({ error: 'Send {"confirm":"DELETE MY ACCOUNT"} to delete the account' }, 400);
+  }
+  await ensureChatTable(c.env.DB);
+  await deleteUserAccount(c.env.DB as unknown as AccountDb, uid, c.env.VECTORIZE);
+  const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  c.header("Set-Cookie", buildClearSessionCookie(isHttps));
   return c.json({ ok: true });
 });
 
@@ -5108,12 +5655,50 @@ app.get("/api/devices", async (c) => {
     };
   });
 
-  return c.json({ userId, devices });
+  // Sessions only for a signed caller, and only when asked: older apps would offer to "unlink" them.
+  const me = currentSession(c);
+  if (!me || c.req.query("sessions") !== "1") return c.json({ userId, devices });
+
+  await ensureSeen(db);
+  const { results: seen } = await db
+    .prepare("SELECT id, last_active as lastActive, place FROM seen_sessions WHERE user_id = ? AND channel IN ('telegram', 'whatsapp', 'imessage', 'discord', 'extension')")
+    .bind(me.userId)
+    .all<{ id: string; lastActive: number; place: string | null }>();
+  const used = new Map(seen.map((s) => [s.id, s]));
+  const chats = devices.map((d) => ({
+    ...d,
+    name: d.channel.charAt(0).toUpperCase() + d.channel.slice(1),
+    kind: d.channel === "extension" ? "browser" : "chat",
+    lastActiveAt: used.has(d.id) ? new Date(used.get(d.id)!.lastActive).toISOString() : d.verifiedAt,
+    place: null as string | null,
+    current: false,
+  }));
+  const sessions = (await liveSessions(db, me.userId)).map((s) => ({
+    id: s.id,
+    channel: s.channel,
+    name: s.name,
+    kind: s.kind,
+    handle: "",
+    verifiedAt: new Date(s.created_at).toISOString(),
+    lastActiveAt: new Date(s.last_active).toISOString(),
+    place: s.place,
+    current: s.id === me.id,
+  }));
+  return c.json({ userId, devices: [...sessions, ...chats] });
+});
+
+app.post("/api/devices/sign-out-others", async (c) => {
+  const me = currentSession(c);
+  if (!me) return c.json({ error: "Sign in first" }, 401);
+  return c.json({ ok: true, signedOut: await signOutOthers(c.env.DB, me.userId, me.id) });
 });
 
 app.delete("/api/devices/:id", async (c) => {
   const db = c.env.DB;
   const id = c.req.param("id");
+  const me = currentSession(c);
+  if (me && id === me.id) return c.json({ error: "Use sign out for this device" }, 409);
+  if (me && (await signOut(db, me.userId, id))) return c.json({ ok: true, id });
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const existing = await db
     .prepare("SELECT id, channel FROM channel_identities WHERE id = ? AND user_id = ?")
@@ -5162,6 +5747,8 @@ app.post("/api/push/subscribe", async (c) => {
     )
     .bind(id, userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth, ua, new Date().toISOString())
     .run();
+  const me = currentSession(c);
+  if (me && sub.endpoint) await linkPush(c.env.DB, me.id, sub.endpoint);
   return c.json({ ok: true, id });
 });
 
@@ -5190,6 +5777,8 @@ app.post("/api/app/push-token", async (c) => {
     )
     .bind(`dt-${randomBytes(5).toString("hex")}`, userId, token, new Date().toISOString())
     .run();
+  const me = currentSession(c);
+  if (me) await linkPush(c.env.DB, me.id, token);
   return c.json({ ok: true });
 });
 
@@ -5311,6 +5900,14 @@ app.get("/api/autopilot", async (c) => {
       .catch(() => ({ results: [] })),
   ]);
 
+  // An #ask entry is shown as the words being held, not as "Ask first".
+  const asked = new Map<string, string>();
+  for (const a of approvals.results) {
+    if (a.action !== "ask_first") continue;
+    const text = await peekAsk(db, a.id, userId);
+    if (text) asked.set(a.id, `Go ahead with: ${text.slice(0, 160)}`);
+  }
+
   return c.json({
     userId,
     automations: autos.results.map(parseAutomationRow),
@@ -5319,7 +5916,7 @@ app.get("/api/autopilot", async (c) => {
     subscriptions: subs.results,
     pendingApprovals: approvals.results.map((a) => ({
       id: a.id,
-      summary: describeApproval(a),
+      summary: asked.get(a.id) ?? describeApproval(a),
       actionType: a.action,
       status: "pending",
       createdAt: a.createdAt,
@@ -5904,7 +6501,13 @@ app.post("/a2a/peer/:handle", async (c) => {
         : next.state === "declined"
           ? `${prop.counterparty_name} declined the proposal.`
           : `${prop.counterparty_name} approved — open Autopilot to give your final confirmation.`,
-      ["push", "telegram"]
+      ["push", "telegram"],
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      prop.id
     );
     return c.json({ jsonrpc: "2.0", id: rpc.id, result: { proposalId: prop.id, ...next, calendarCommitted: Boolean(calendarCommitted) } });
   }
@@ -6037,6 +6640,28 @@ app.get("/api/connections", async (c) => {
     mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
     discordConfigured: Boolean(discordRow),
   });
+});
+
+/** Starter prompts for the empty chat, following what is connected. */
+app.get("/api/suggestions", async (c) => {
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
+  const { results } = await c.env.DB.prepare("SELECT provider FROM oauth_connections WHERE user_id = ?")
+    .bind(userId)
+    .all<{ provider: string }>()
+    .catch(() => ({ results: [] as Array<{ provider: string }> }));
+  return c.json({ suggestions: suggestPrompts(results.map((r) => r.provider)) });
+});
+
+/** The shortcut and tag menu the apps show when someone types / or #, with this person's places and friends. */
+app.get("/api/commands", async (c) => {
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
+  const places = await c.env.DB.prepare("SELECT label FROM saved_places WHERE user_id = ? ORDER BY label LIMIT 20")
+    .bind(userId)
+    .all<{ label: string }>()
+    .then((r) => r.results.map((p) => p.label))
+    .catch(() => [] as string[]);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(buildCommandList(places));
 });
 
 app.post("/api/credentials", async (c) => {
@@ -6197,6 +6822,11 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
 
     // The web flow can carry on as the guest who started it. The app has no guest to fall back to.
     if (appChallenge && !identified) return c.json({ error: "Google did not confirm who signed in" }, 502);
+
+    // A guest who signs in keeps what they already had. Best effort: sign-in must not fail over it.
+    if (identified && row.user_id !== targetUserId) {
+      await mergeGuestData(c.env.DB as unknown as AccountDb, row.user_id, targetUserId).catch(() => {});
+    }
 
     const encAccess = encryptSecret(tok.access_token);
     const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
@@ -6979,9 +7609,22 @@ app.post("/mcp", async (c) => {
 
 async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
   const now = new Date().toISOString();
+  // #daily, #weekdays and #weekly space a watcher's checks out. Filtered in the query, so a
+  // watcher that is waiting does not take one of the five places.
+  await ensureTagTables(env.DB);
+  const ago = (hours: number) => new Date(Date.parse(now) - hours * 3600_000).toISOString();
+  const weekend = [0, 6].includes(new Date(now).getUTCDay());
   const q = singleTaskId
     ? env.DB.prepare("SELECT * FROM background_tasks WHERE id = ? AND status = 'active'").bind(singleTaskId)
-    : env.DB.prepare("SELECT * FROM background_tasks WHERE status = 'active' ORDER BY last_checked_at ASC LIMIT 5");
+    : env.DB.prepare(
+        `SELECT t.* FROM background_tasks t LEFT JOIN delivery_tags d ON d.ref_id = t.id
+         WHERE t.status = 'active' AND (
+           d.repeat_tag IS NULL OR t.last_checked_at IS NULL
+           OR (d.repeat_tag = 'daily' AND t.last_checked_at <= ?)
+           OR (d.repeat_tag = 'weekdays' AND t.last_checked_at <= ?)
+           OR (d.repeat_tag = 'weekly' AND t.last_checked_at <= ?))
+         ORDER BY t.last_checked_at ASC LIMIT 5`
+      ).bind(ago(24), weekend ? "" : ago(24), ago(168));
   const { results } = await q.all<{
     id: string;
     user_id: string;
@@ -7029,6 +7672,19 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
           .run()
           .catch(() => {});
 
+        const tags = await loadDelivery(env.DB, task.id);
+        const title = `Annie Watcher: ${res.domain}`;
+        const short = `${res.title} changed \u2014 ${res.summary.slice(0, 140)}`;
+        const focus = tags.when === "now" ? null : await focusingUntil(env.DB, task.user_id, new Date());
+        if (tags.when === "later" || focus) {
+          const at = new Date();
+          await holdForBrief(env.DB, { id: `qd-${task.id}-${at.getTime()}`, userId: task.user_id, title, body: short, url: task.url, channels: tags.send.length ? tags.send : ["push"] }, tags.when !== "later" && focus ? focus : await nextBriefAt(env.DB, task.user_id, at), at);
+          continue;
+        }
+        if (tags.send.length) {
+          await sendToChannels(env.DB, task.user_id, tags.send, title, short, task.url);
+          continue;
+        }
         if (task.channel === "telegram") {
           await telegramAdapter.sendReply(task.sender_id, alertText).catch(() => {});
         }

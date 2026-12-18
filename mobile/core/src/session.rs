@@ -262,9 +262,15 @@ impl Session {
         self.with_auth(|auth| self.raw(method, path, auth, json))
     }
 
+    /// Sends a body that is not JSON, such as files. Renews the access token once like any request.
+    pub(crate) fn upload(&self, path: &str, kind: &str, body: &[u8]) -> Result<Response, AnnieError> {
+        let url = format!("{}{path}", self.base_url);
+        self.with_auth(|auth| self.http.send(&Request { method: "POST", url: &url, auth, json: None, raw: Some((kind, body)) }))
+    }
+
     pub(crate) fn stream(&self, path: &str, json: &str, on_line: &mut dyn FnMut(&str)) -> Result<Response, AnnieError> {
         let url = format!("{}{path}", self.base_url);
-        self.with_auth(|auth| self.http.stream(&Request { method: "POST", url: &url, auth, json: Some(json) }, on_line))
+        self.with_auth(|auth| self.http.stream(&Request { method: "POST", url: &url, auth, json: Some(json), raw: None }, on_line))
     }
 
     /// Renews the access token once if the server no longer accepts it.
@@ -346,7 +352,7 @@ impl Session {
     }
 
     fn raw(&self, method: &str, path: &str, auth: &Auth, json: Option<&str>) -> Result<Response, AnnieError> {
-        self.http.send(&Request { method, url: &format!("{}{path}", self.base_url), auth, json })
+        self.http.send(&Request { method, url: &format!("{}{path}", self.base_url), auth, json, raw: None })
     }
 }
 

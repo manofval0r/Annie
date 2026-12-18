@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.IOException
@@ -12,6 +13,8 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,7 +29,9 @@ import uniffi.annie_core.Screen
 import uniffi.annie_core.ScreenData
 import uniffi.annie_core.Session
 import uniffi.annie_core.Update
+import uniffi.annie_core.DownloadProgress
 import uniffi.annie_core.downloadUpdate
+import uniffi.annie_core.Upload
 import uniffi.annie_core.findUpdate
 import uniffi.annie_core.isDecision
 
@@ -38,6 +43,8 @@ data class Working(val step: String = "Thinking", val text: String = "", val run
  * browser doesn't lose anything. The rules live in Rust; this only runs them off the main thread.
  */
 class Annie private constructor(private val context: Context) {
+    init { uniffi.annie_core.setDeviceName(android.os.Build.MODEL) }
+
     private val session = Session("https://anny-bre.pages.dev", KeystoreStore(context, "session"), KeystoreStore(context, "cache"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -50,6 +57,9 @@ class Annie private constructor(private val context: Context) {
     var online by mutableStateOf(true)
         private set
     val screens = mutableStateMapOf<Screen, ScreenData>()
+    var devices by mutableStateOf<uniffi.annie_core.DeviceList?>(null)
+        private set
+    private var pushRegistered: String? = null
     var loading by mutableStateOf<Screen?>(null)
         private set
 
@@ -58,6 +68,9 @@ class Annie private constructor(private val context: Context) {
     /** A page or app to open. The activity does it and clears this. */
     var toOpen by mutableStateOf<String?>(null)
     var draft by mutableStateOf("")
+    /** The `/` and `#` menus: the built-in list until the server's arrives. */
+    var commands by mutableStateOf(session.commands())
+        private set
     var signingIn by mutableStateOf(false)
         private set
     private var retryLink: String? = null
@@ -67,8 +80,15 @@ class Annie private constructor(private val context: Context) {
         private set
     var updating by mutableStateOf(false)
         private set
+    /** How much of an update has arrived, 0 to 1. -1 when the size is not known. Null when nothing is downloading. */
+    var downloading by mutableStateOf<Float?>(null)
+        private set
+    /** Asks once per version whether to restart now. */
+    var askRestart by mutableStateOf(false)
+    private var asked = -1L
 
     init {
+        runCatching { purgeCameraShots(java.io.File(context.cacheDir, "camera"), System.currentTimeMillis(), 0) }
         val network = context.getSystemService(ConnectivityManager::class.java)
         online = network.activeNetwork != null
         network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -129,11 +149,12 @@ class Annie private constructor(private val context: Context) {
         }
         Push.token { token ->
             Push.saveToken(context, token)
-            if (Push.registeredFor(context) == "$who|$token") return@token
+            // Once per launch, so the server can tie this address to the session and stop it on sign out.
+            if (pushRegistered == "$who|$token") return@token
             scope.launch {
                 try {
                     work { session.registerPush(token) }
-                    Push.setRegisteredFor(context, "$who|$token")
+                    pushRegistered = "$who|$token"
                 } catch (_: AnnieException) {
                     // Offline or a server hiccup: the next catch-up tries again.
                 }
@@ -143,7 +164,6 @@ class Annie private constructor(private val context: Context) {
 
     fun signOut() = run {
         Push.savedToken(context)?.let { token -> work { session.unregisterPush(token) } }
-        Push.setRegisteredFor(context, null)
         work { session.signOut() }
         forgetScreens()
         showAccount()
@@ -151,12 +171,14 @@ class Annie private constructor(private val context: Context) {
 
     private fun forgetScreens() {
         screens.clear()
+        devices = null
+        pushRegistered = null
         draft = ""
     }
 
     private fun showAccount() {
         account = session.account()
-        messages = session.messages()
+        messages = shown()
     }
 
     /** Sends what was waiting and fetches what happened elsewhere. Quiet when there's no connection. */
@@ -172,6 +194,8 @@ class Annie private constructor(private val context: Context) {
                 registerPush()
                 if (messages.any { it.waiting }) deliver()
                 work { session.refreshMessages() }
+                work { session.refreshCommands() }
+                commands = session.commands()
             } catch (_: AnnieException.Offline) {
                 // The waiting messages and the offline line already say so.
             } catch (e: AnnieException) {
@@ -188,9 +212,45 @@ class Annie private constructor(private val context: Context) {
         if (clean.isEmpty()) return
         if (isDecision(clean)) return decide(clean)
         run {
+            finishClear()
             work { session.write(clean, now(), zone()) }
-            messages = session.messages()
+            messages = shown()
             if (working == null) deliver()
+        }
+    }
+
+    /** Sends the message with its files right now. Files need a connection and are never queued. */
+    fun sendWithFiles(text: String, picks: List<Pick>, restore: () -> Unit) {
+        if (!online) { notice = "Connect to send files."; draft = text; restore(); return }
+        scope.launch {
+            working = Working("Reading your files")
+            try {
+                // The server takes at most 5 MB a file, so a bigger one is never read into memory.
+                val files = work {
+                    picks.mapNotNull { p ->
+                        runCatching {
+                            context.contentResolver.openInputStream(p.uri)?.use { s ->
+                                val bytes = s.readNBytes(MAX_FILE + 1)
+                                if (bytes.size > MAX_FILE) null else Upload(p.name, bytes)
+                            }
+                        }.getOrNull()
+                    }
+                }
+                if (files.isEmpty()) { notice = "Those files are too big or could not be read. The limit is 5 MB each."; draft = text; restore(); return@launch }
+                if (files.size < picks.size) notice = "Some files were too big or could not be read, and were left out."
+                finishClear()
+                val problems = work { session.sendFiles(text.trim().ifEmpty { "What is this?" }, files, now(), zone()) }
+                messages = shown()
+                if (problems.isNotEmpty()) notice = problems.first()
+            } catch (e: AnnieException) {
+                // Nothing was sent, so the person keeps what they wrote and picked.
+                notice = explain(e)
+                draft = text
+                restore()
+            } finally {
+                working = null
+                runCatching { purgeCameraShots(java.io.File(context.cacheDir, "camera"), System.currentTimeMillis(), 10 * 60_000L) }
+            }
         }
     }
 
@@ -216,7 +276,7 @@ class Annie private constructor(private val context: Context) {
             if (messages.none { it.waiting }) throw e
         } finally {
             working = null
-            messages = session.messages()
+            messages = shown()
         }
         // Written while that was sending, so the sender may already have looked.
         if (online && messages.any { it.waiting }) withProgress(block)
@@ -236,13 +296,76 @@ class Annie private constructor(private val context: Context) {
 
     fun takeBack(message: Message) = run {
         work { session.unwrite(message.id) }
-        messages = session.messages()
+        messages = shown()
         draft = message.text
     }
 
-    fun clearMessages() = run {
-        work { session.clearMessages() }
-        messages = session.messages()
+    /** True for the few seconds when the chat is hidden but the server has not been told yet. */
+    var clearing by mutableStateOf(false)
+        private set
+    /** When the held clear will be sent, in milliseconds since 1970. The undo bar draws its countdown from this. */
+    var clearingEndsAt by mutableLongStateOf(0L)
+        private set
+    private var clearJob: Job? = null
+
+    private var hidden: Set<String> = emptySet()
+
+    private fun shown(): List<Message> {
+        val all = session.messages()
+        if (!clearing) return all
+        // Annie replied while the chat was hidden. Clearing now would erase it unseen, so the clear is dropped.
+        if (arrivedWhileClearing(hidden, all.map { it.id })) {
+            clearJob?.cancel()
+            clearing = false
+            notice = "Annie replied, so the chat was not cleared. Clear it again when you're ready."
+            return all
+        }
+        return emptyList()
+    }
+
+    /** Hides the chat now and clears it for real after 5 seconds, unless the person taps Undo. */
+    fun clearMessages() {
+        clearJob?.cancel()
+        hidden = session.messages().map { it.id }.toSet()
+        clearing = true
+        clearingEndsAt = System.currentTimeMillis() + 5_000
+        messages = emptyList()
+        clearJob = scope.launch {
+            delay(5_000)
+            if (arrivedWhileClearing(hidden, session.messages().map { it.id })) {
+                clearing = false
+                messages = shown()
+                notice = "Annie replied, so the chat was not cleared. Clear it again when you're ready."
+                return@launch
+            }
+            try {
+                work { session.clearMessages() }
+            } catch (e: AnnieException) {
+                notice = explain(e)
+            }
+            clearing = false
+            messages = shown()
+        }
+    }
+
+    /** A new message must not be swept away by a clear that is still waiting, so the clear happens first. */
+    private suspend fun finishClear() {
+        if (!clearing) return
+        clearJob?.cancel()
+        try { work { session.clearMessages() } } catch (e: AnnieException) { notice = explain(e) }
+        clearing = false
+    }
+
+    fun undoClear() {
+        clearJob?.cancel()
+        clearing = false
+        messages = shown()
+    }
+
+    /** Removes the account and everything Annie holds for it, then goes back to the start screen. */
+    fun deleteAccount() = run {
+        work { session.call("DELETE", "/api/account", """{"confirm":"DELETE MY ACCOUNT"}""", "Your account was deleted.") }
+        signOut()
     }
 
     // ---- other screens ----
@@ -257,6 +380,8 @@ class Annie private constructor(private val context: Context) {
             }
             if (loading == screen) loading = null
         }
+        // The Devices list lives beside Integrations and is refreshed with it. Offline keeps the last one.
+        if (screen == Screen.INTEGRATIONS) scope.launch { try { devices = work { session.devices() } } catch (_: AnnieException) {} }
     }
 
     fun perform(action: Action.Call, screen: Screen) = change(screen) { session.call(action.method, action.path, action.body, action.done) }
@@ -274,15 +399,47 @@ class Annie private constructor(private val context: Context) {
 
     // ---- updates ----
 
-    /** Looks once per launch and downloads quietly. Problems wait for the next launch. */
+    /** Looks once per launch and downloads, showing how far it has got. Problems wait for the next launch. */
     private fun findUpdate() {
         scope.launch {
             try {
-                update = work {
-                    findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also { downloadUpdate(it, Updates.file(context).path) }
-                }
+                found(work { fetchUpdate() })
             } catch (_: AnnieException) {
+                downloading = null
             }
+        }
+    }
+
+    private fun fetchUpdate(): Update? = findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also {
+        onMain { downloading = 0f }
+        try {
+            downloadUpdate(it, Updates.file(context).path, object : DownloadProgress {
+                override fun bytes(done: ULong, total: ULong) = onMain { downloading = if (total > 0uL) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f }
+            })
+        } finally {
+            onMain { downloading = null }
+        }
+    }
+
+    private fun found(u: Update?) {
+        update = u
+        if (u != null && asked != u.versionCode) { asked = u.versionCode; askRestart = true }
+    }
+
+    var checking by mutableStateOf(false)
+        private set
+
+    /** The button in Settings: look now, and say what was found. */
+    fun checkNow() {
+        checking = true
+        scope.launch {
+            try {
+                found(work { fetchUpdate() })
+                if (update == null) notice = "You have the latest version."
+            } catch (_: AnnieException) {
+                notice = "Couldn't check. Try again in a moment."
+            }
+            checking = false
         }
     }
 
@@ -328,6 +485,7 @@ class Annie private constructor(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_FILE = 5 * 1024 * 1024
         @Volatile
         private var instance: Annie? = null
 

@@ -301,7 +301,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date(), tz =
 
   // 4e. Agent-to-Agent (A2A) Venue Booking, Cinema Seats/Tickets & External Agent Delegation
   if (
-    /\b(book\s+(?:a\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|prices?\s+of\s+(?:\w+\s+)?tickets?|tickets?\s+(?:to|for)\b|what\s+theat(?:re|er)\s+near\s+me|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
+    /\b(book\s+(?:(?:a|an|\d+|one|two|three|four|five|six)\s+)?(?:(?:cinema|movie)\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|prices?\s+of\s+(?:\w+\s+)?tickets?|tickets?\s+(?:to|for)\b|what\s+theat(?:re|er)\s+near\s+me|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
       lower
     )
   ) {
@@ -638,6 +638,8 @@ export interface ConversationContext {
   currentDate?: string;
   timeZone?: string;
   activeTurnContext?: TurnContextSnapshot;
+  /** From #short or #detail. */
+  lengthHint?: "short" | "detail";
 }
 
 function getWatcherTokens(w: ActiveWatcherContext): string[] {
@@ -1410,7 +1412,13 @@ export async function generateQuickReply(
       ? ` Upcoming scheduled reminders: ${ctx.upcomingReminders.slice(0, 5).map((r) => `${r.title} (${r.eventAt})`).join(", ")}.`
       : "";
   const turnNote = ctx?.activeTurnContext ? ` ${formatTurnContextForPrompt(ctx.activeTurnContext)}` : "";
-  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}`;
+  const lengthNote =
+    ctx?.lengthHint === "short"
+      ? " The person asked for a short answer: one or two sentences, no lists."
+      : ctx?.lengthHint === "detail"
+        ? " The person asked for full detail: include everything relevant you know."
+        : "";
+  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}${lengthNote}`;
   const recentHistory = (ctx?.history ?? []).slice(-6);
 
   const groqKey = process.env.GROQ_API_KEY;

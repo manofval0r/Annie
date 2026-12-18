@@ -48,26 +48,34 @@ fn newer(update: Update, current: i64) -> Option<Update> {
     (update.version_code > current && update.url.starts_with("https://")).then_some(update)
 }
 
+/// Told how much of an update has arrived, so the app can show it.
+#[uniffi::export(with_foreign)]
+pub trait DownloadProgress: Send + Sync {
+    /// `total` is 0 when the server did not say how big the file is.
+    fn bytes(&self, done: u64, total: u64);
+}
+
 /// Downloads `update` to `path`, or does nothing if a finished copy is already there.
 /// Call off the main thread.
 #[uniffi::export]
-pub fn download_update(update: Update, path: String) -> Result<(), AnnieError> {
+pub fn download_update(update: Update, path: String, progress: std::sync::Arc<dyn DownloadProgress>) -> Result<(), AnnieError> {
     let path = Path::new(&path);
-    if File::open(path).is_ok_and(|mut f| copy(&mut f, &mut std::io::sink()).is_ok_and(|sum| sum == update.sha256)) {
+    if File::open(path).is_ok_and(|mut f| copy(&mut f, &mut std::io::sink(), &mut |_| {}).is_ok_and(|sum| sum == update.sha256)) {
         return Ok(());
     }
     let res = agent().get(&update.url).call().map_err(offline)?;
     if res.status().as_u16() != 200 {
         return Err(AnnieError::Server { status: res.status().as_u16() });
     }
-    save(&mut res.into_body().into_reader(), &update.sha256, path)
+    let total = res.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
+    save(&mut res.into_body().into_reader(), &update.sha256, path, &mut |done| progress.bytes(done, total))
 }
 
 /// Writes beside the final name first, so an interrupted download never looks finished.
-fn save(from: &mut dyn Read, sha256: &str, path: &Path) -> Result<(), AnnieError> {
+fn save(from: &mut dyn Read, sha256: &str, path: &Path, on_bytes: &mut dyn FnMut(u64)) -> Result<(), AnnieError> {
     let partial = path.with_extension("part");
     let result = File::create(&partial).and_then(|mut file| {
-        let sum = copy(from, &mut file)?;
+        let sum = copy(from, &mut file, on_bytes)?;
         file.sync_all()?;
         Ok(sum)
     });
@@ -83,7 +91,7 @@ fn save(from: &mut dyn Read, sha256: &str, path: &Path) -> Result<(), AnnieError
 }
 
 /// Copies and returns the SHA-256 of what was copied.
-fn copy(from: &mut dyn Read, to: &mut dyn Write) -> std::io::Result<String> {
+fn copy(from: &mut dyn Read, to: &mut dyn Write, on_bytes: &mut dyn FnMut(u64)) -> std::io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0;
@@ -98,6 +106,7 @@ fn copy(from: &mut dyn Read, to: &mut dyn Write) -> std::io::Result<String> {
         }
         hash.update(&buffer[..n]);
         to.write_all(&buffer[..n])?;
+        on_bytes(total);
     }
 }
 
@@ -122,6 +131,11 @@ fn agent() -> ureq::Agent {
 mod tests {
     use super::*;
 
+    struct Quiet;
+    impl DownloadProgress for Quiet {
+        fn bytes(&self, _: u64, _: u64) {}
+    }
+
     fn update(version_code: i64, url: &str) -> Update {
         Update { version_code, version_name: "0.2.0".into(), notes: String::new(), url: url.into(), sha256: String::new() }
     }
@@ -141,14 +155,17 @@ mod tests {
         let path = dir.join("annie.apk");
         let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
-        assert!(matches!(save(&mut &b"hell"[..], hello, &path), Err(AnnieError::Refused { .. })));
+        assert!(matches!(save(&mut &b"hell"[..], hello, &path, &mut |_| {}), Err(AnnieError::Refused { .. })));
         assert!(!path.exists() && fs::read_dir(&dir).unwrap().next().is_none(), "nothing left behind");
 
-        save(&mut &b"hello"[..], hello, &path).unwrap();
+        let mut seen = vec![];
+        save(&mut &b"hello"[..], hello, &path, &mut |n| seen.push(n)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"hello");
+        assert_eq!(seen.last(), Some(&5), "progress ends at the full size");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "and never goes backwards");
         // Already there: this address doesn't exist, so a download would fail.
         let done = Update { sha256: hello.into(), ..update(2, "https://annie.invalid/a.apk") };
-        assert_eq!(download_update(done, path.to_string_lossy().into()), Ok(()));
+        assert_eq!(download_update(done, path.to_string_lossy().into(), std::sync::Arc::new(Quiet)), Ok(()));
         fs::remove_dir_all(dir).unwrap();
     }
 }

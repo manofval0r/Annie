@@ -1,0 +1,211 @@
+package dev.annie.app
+
+import android.provider.Settings
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.roundToInt
+
+/**
+ * The places roaming Annie can stand. Each key composable adds its own with [ledge]; the layout keeps
+ * them current as the page scrolls. Read on the main thread only.
+ */
+class LedgeBook {
+    val all = ArrayList<Ledge>()
+    private val byKey = HashMap<String, Ledge>()
+
+    fun put(key: String, left: Float, top: Float, right: Float) {
+        val l = byKey.getOrPut(key) { Ledge(key).also { all.add(it) } }
+        l.alive = true; l.pxLeft = left; l.pxTop = top; l.pxRight = right
+    }
+
+    fun remove(key: String) {
+        byKey.remove(key)?.let { it.alive = false; all.remove(it) }
+    }
+}
+
+val LocalLedges = staticCompositionLocalOf<LedgeBook?> { null }
+
+/** Marks the top edge of this composable as somewhere Annie can stand. A key starting "ok-" is a "Needs your OK" badge. */
+@Composable
+fun Modifier.ledge(key: String): Modifier {
+    val book = LocalLedges.current ?: return this
+    DisposableEffect(book, key) { onDispose { book.remove(key) } }
+    return this.onGloballyPositioned { c ->
+        if (c.isAttached) {
+            val r = c.boundsInRoot()
+            if (r.width > 0f && r.height > 0f) book.put(key, r.left, r.top, r.right) else book.remove(key)
+        }
+    }
+}
+
+/**
+ * Annie, climbing the screen. She is drawn over everything and only takes touches on her own body.
+ * Tap: she purrs. Hold or drag: she is picked up by the scruff. "Show the cat" off draws nothing; "Let her
+ * move" off, or the phone's "Remove animations" on, shows her sitting still. One clock drives her, and it
+ * stops when the app is in the background.
+ */
+@Composable
+fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var systemOff by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycle) {
+        val watch = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) systemOff = Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }
+        lifecycle.addObserver(watch)
+        onDispose { lifecycle.removeObserver(watch) }
+    }
+    val mode = Quiet.mode(Prefs.showCat, Prefs.animate, systemOff)
+    if (mode == Mode.HIDDEN) return
+
+    val density = LocalDensity.current
+    val sheet = ImageBitmap.imageResource(R.drawable.annie_roam)
+    // One art pixel is a whole number of device pixels, so the drawing stays crisp.
+    val art = (density.density * 1.1f).roundToInt().coerceAtLeast(2)
+    val s = art / 2f                    // device pixels per sprite pixel
+    val uPx = 18.6f * art               // her unit, in device pixels
+    val bodyW = (2.4f * uPx).roundToInt()
+    val bodyH = (2.6f * uPx).roundToInt()
+    val brain = remember { RoamBrain() }
+    val ceilingPx = WindowInsets.statusBars.getTop(density) + with(density) { 64.dp.toPx() }
+    brain.u = uPx.toDouble()
+    brain.ceiling = ceilingPx / uPx.toDouble()
+    brain.ledges = book.all
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val clock = remember { mutableLongStateOf(0L) }
+    val workingNow by rememberUpdatedState(working)
+    val haptics = LocalHapticFeedback.current
+    // Where her box was last put, in screen pixels, so a finger's place in the box maps to the screen.
+    val placed = remember { FloatArray(2) }
+
+    if (mode == Mode.STILL) brain.stillAt(2.5)
+
+    LaunchedEffect(mode, lifecycle) {
+        if (mode != Mode.ALIVE) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var last = 0L
+            while (true) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    val dt = if (last == 0L) 0.0 else (now - last) / 1e9
+                    last = now
+                    brain.working = workingNow
+                    brain.sync()
+                    brain.tick(dt)
+                    clock.longValue = now
+                }
+            }
+        }
+    }
+
+    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        Box(
+            Modifier
+                .offset {
+                    clock.longValue
+                    placed[0] = (brain.x * uPx - bodyW / 2).toFloat(); placed[1] = (brain.y * uPx - bodyH).toFloat()
+                    IntOffset((brain.x * uPx - origin.x - bodyW / 2).roundToInt(), (brain.y * uPx - origin.y - bodyH).roundToInt())
+                }
+                .size(with(density) { bodyW.toDp() }, with(density) { bodyH.toDp() })
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Annie"
+                    onClick("Pet Annie") { if (mode == Mode.ALIVE) brain.tap(); true }
+                }
+                .then(if (mode == Mode.ALIVE) Modifier.pointerInput(brain, uPx) { gestures(brain, uPx, placed) { if (Prefs.vibrate) haptics.performHapticFeedback(HapticFeedbackType.LongPress) } } else Modifier)
+                .drawBehind {
+                    clock.longValue
+                    val cx = size.width / 2f
+                    val foot = size.height
+                    val src = IntOffset(brain.frame * 168, brain.row * 124)
+                    val dstOff = IntOffset((cx - 84 * s).roundToInt(), (foot - 96 * s).roundToInt())
+                    val dstSize = IntSize((168 * s).roundToInt(), (124 * s).roundToInt())
+                    if (brain.flip) scale(-1f, 1f, Offset(cx, foot)) {
+                        drawImage(sheet, src, IntSize(168, 124), dstOff, dstSize, filterQuality = FilterQuality.None)
+                    } else drawImage(sheet, src, IntSize(168, 124), dstOff, dstSize, filterQuality = FilterQuality.None)
+                },
+        )
+    }
+}
+
+/** Tap, or hold for a third of a second (or drag past 9 dp) to pick her up. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gestures(brain: RoamBrain, uPx: Float, placed: FloatArray, buzz: () -> Unit) {
+    val slop = 9.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        // 1 = tap, 2 = dragged, 0 = cancelled, null = held long enough.
+        val first = withTimeoutOrNull(Pauses.HOLD_MS) {
+            var out = -1
+            while (out < 0) {
+                val e = awaitPointerEvent()
+                val c = e.changes.firstOrNull { it.id == down.id }
+                out = when {
+                    c == null -> 0
+                    c.changedToUp() -> 1
+                    (c.position - down.position).getDistance() > slop -> 2
+                    else -> -1
+                }
+            }
+            out
+        }
+        if (first == 1) { buzz(); brain.tap(); return@awaitEachGesture }
+        if (first == 0) return@awaitEachGesture
+        down.consume()
+        brain.grab(); buzz()
+        // Her place on screen is the finger's place plus where her box was drawn.
+        fun root(p: Offset) = Offset(placed[0] + p.x, placed[1] + p.y)
+        var last = root(down.position)
+        while (true) {
+            val e = awaitPointerEvent()
+            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if (c.changedToUpIgnoreConsumed()) { c.consume(); break }
+            val now = root(c.position)
+            brain.dragBy(((now.x - last.x) / uPx).toDouble(), ((now.y - last.y) / uPx).toDouble())
+            last = now
+            c.consume()
+        }
+        brain.release()
+    }
+}

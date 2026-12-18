@@ -20,6 +20,8 @@ pub(crate) struct Request<'a> {
     pub url: &'a str,
     pub auth: &'a Auth,
     pub json: Option<&'a str>,
+    /// Any other body, with its content type. Used for files.
+    pub raw: Option<(&'a str, &'a [u8])>,
 }
 
 #[derive(Default)]
@@ -42,6 +44,17 @@ pub(crate) fn use_tls() {
     #[cfg(target_os = "android")]
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+static DEVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// What this phone is called on the Devices screen, such as "Pixel 8". Sent with every request.
+#[uniffi::export]
+pub fn set_device_name(name: String) {
+    let clean: String = name.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(40).collect();
+    if !clean.trim().is_empty() {
+        let _ = DEVICE_NAME.set(clean.trim().to_string());
+    }
 }
 
 pub(crate) struct UreqHttp {
@@ -73,13 +86,21 @@ fn run(agent: &ureq::Agent, req: &Request) -> Result<http::Response<ureq::Body>,
         Auth::Bearer(token) => builder.header("Authorization", format!("Bearer {token}")),
         Auth::Cookie(cookie) => builder.header("Cookie", cookie),
     };
-    let result = match req.json {
-        Some(json) => builder
+    if let Some(name) = DEVICE_NAME.get() {
+        builder = builder.header("X-Annie-Device", name);
+    }
+    let result = match (req.json, req.raw) {
+        (Some(json), _) => builder
             .header("Content-Type", "application/json")
             .body(json.to_string())
             .map_err(ureq::Error::from)
             .and_then(|r| agent.run(r)),
-        None => builder.body(()).map_err(ureq::Error::from).and_then(|r| agent.run(r)),
+        (None, Some((kind, bytes))) => builder
+            .header("Content-Type", kind)
+            .body(bytes.to_vec())
+            .map_err(ureq::Error::from)
+            .and_then(|r| agent.run(r)),
+        (None, None) => builder.body(()).map_err(ureq::Error::from).and_then(|r| agent.run(r)),
     };
     result.map_err(|_| AnnieError::Offline)
 }
@@ -94,7 +115,8 @@ fn read(mut res: http::Response<ureq::Body>) -> Result<Response, AnnieError> {
 
 impl Http for UreqHttp {
     fn send(&self, req: &Request) -> Result<Response, AnnieError> {
-        read(run(&self.quick, req)?)
+        // Files take a while to upload and be read on the server, so they get the patient agent.
+        read(run(if req.raw.is_some() { &self.patient } else { &self.quick }, req)?)
     }
 
     fn stream(&self, req: &Request, on_line: &mut dyn FnMut(&str)) -> Result<Response, AnnieError> {

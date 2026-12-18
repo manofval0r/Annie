@@ -158,3 +158,117 @@ fn a_form_sends_numbers_and_switches_as_such_and_shows_refusals() {
     assert_eq!(refused, Err(AnnieError::Refused { reason: "Could not locate \"Nowhere\"".into() }));
     assert!(p.session.submit(form(FieldKind::Number), fill("lots")).is_err());
 }
+
+#[test]
+fn messages_carry_the_subject_group_the_server_gave_them() {
+    let history = r#"{"messages":[{"id":"a1","role":"user","text":"Explain godfatherism","ts":"t","groupId":"topic:godfatherism","groupName":"Godfatherism","smallTalk":false},{"id":"a2","role":"user","text":"thanks","ts":"t","groupId":"fixed:small-talk","groupName":"Small talk","smallTalk":true},{"id":"a3","role":"user","text":"old","ts":"t"}]}"#;
+    let p = signed_in(vec![Ok((200, history))]);
+    p.session.refresh_messages().unwrap();
+    let m = p.session.messages();
+    assert_eq!((m[0].group_id.as_str(), m[0].group_name.as_str(), m[0].small_talk), ("topic:godfatherism", "Godfatherism", false));
+    assert!(m[1].small_talk);
+    assert_eq!((m[2].group_id.as_str(), m[2].group_name.as_str()), ("", ""));
+}
+
+const FILE_REPLY: Reply = Ok((200, r#"{"runId":"r-7","reply":"That is a receipt.","followUps":["Thanks"],"attachments":[{"name":"r.png","kind":"image"}],"attachmentErrors":["big.txt: too large (the limit is 200 KB for text files)."]}"#));
+
+#[test]
+fn files_go_up_with_the_message_and_the_answer_joins_the_chat() {
+    let p = signed_in(vec![FILE_REPLY]);
+    let files = vec![Upload { name: "r.png".into(), data: vec![0x89, 0x50, 0x4e, 0x47] }];
+    let problems = p.session.send_files("What is this?".into(), files, AT.into(), "Africa/Lagos".into()).unwrap();
+    assert_eq!(problems, ["big.txt: too large (the limit is 200 KB for text files)."]);
+    assert_eq!(texts(&p), ["What is this?", "That is a receipt."]);
+    let sent = seen(&p).pop().unwrap();
+    assert!(sent.starts_with("POST /api/attachments"), "{sent}");
+    assert!(sent.contains("multipart/form-data; boundary="), "{sent}");
+    assert!(sent.contains("name=\"message\""), "{sent}");
+    assert!(sent.contains("What is this?"), "{sent}");
+    assert!(sent.contains("filename=\"r.png\""), "{sent}");
+}
+
+#[test]
+fn a_file_name_cannot_break_out_of_its_part() {
+    let p = signed_in(vec![FILE_REPLY]);
+    let files = vec![Upload { name: "a\"\r\nContent-Disposition: x.png".into(), data: vec![1] }];
+    p.session.send_files("hi".into(), files, AT.into(), "UTC".into()).unwrap();
+    let sent = seen(&p).pop().unwrap();
+    assert!(!sent.contains("\r\nContent-Disposition: x.png"), "{sent}");
+}
+
+#[test]
+fn at_most_four_files_go_and_nothing_goes_offline() {
+    let p = signed_in(vec![FILE_REPLY, Err(AnnieError::Offline)]);
+    let five: Vec<Upload> = (0..5).map(|i| Upload { name: format!("f{i}.txt"), data: vec![b'a'] }).collect();
+    p.session.send_files("hi".into(), five, AT.into(), "UTC".into()).unwrap();
+    let sent = seen(&p).pop().unwrap();
+    assert_eq!(sent.matches("filename=").count(), 4);
+    assert_eq!(p.session.send_files("again".into(), vec![], AT.into(), "UTC".into()), Err(AnnieError::Offline));
+    assert_eq!(texts(&p), ["hi", "That is a receipt."], "an offline attempt leaves nothing half-sent in the chat");
+}
+
+const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a glance","group":"Check","args":null,"pinned":true,"runsNow":true,"screenAction":false,"takes":[]},{"command":"BAD NAME","description":"x"},{"command":"brief","description":"again"}],"tags":[{"tag":"home","description":"Use my saved place: home","group":"Where","pinned":true,"live":false},{"tag":"Bad Tag"},{"tag":"tobi","description":"Ask Tobi's Annie","group":"Friends"}]}"#;
+
+#[test]
+fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
+    let p = signed_in(vec![]);
+    let list = p.session.commands();
+    assert_eq!(list.shortcuts.len(), 20);
+    let pinned: Vec<_> = list.shortcuts.iter().filter(|s| s.pinned).map(|s| s.command.as_str()).collect();
+    assert_eq!(pinned, ["brief", "cal", "mail", "remind", "watch"]);
+    assert!(list.shortcuts.iter().find(|s| s.command == "clean").unwrap().screen_action);
+    assert!(list.tags.iter().all(|t| t.tag != "lagos" && t.tag != "nutm"));
+    assert!(list.tags.iter().any(|t| t.tag == "telegram" && t.live));
+    let remind = list.shortcuts.iter().find(|s| s.command == "remind").unwrap();
+    assert_eq!(remind.takes, ["when", "send", "repeat", "place", "private"]);
+    assert_eq!(remind.will, "Set a reminder");
+    let now = list.tags.iter().find(|t| t.tag == "now").unwrap();
+    assert!(now.live && now.one_per_family && now.family == "when" && now.excludes.is_empty());
+    // The file is UTF-8: a wrong encoding would show as stray letters in the apostrophes.
+    let ask = list.shortcuts.iter().find(|s| s.command == "ask-friend").unwrap();
+    assert_eq!(ask.description, "Plan with a friend\u{2019}s Annie");
+}
+
+#[test]
+fn the_servers_list_replaces_it_keeps_through_a_restart_and_skips_bad_names() {
+    let p = signed_in(vec![Ok((200, LIST))]);
+    p.session.refresh_commands().unwrap();
+    let list = p.session.commands();
+    assert_eq!(list.shortcuts.len(), 1, "a bad name and a repeat are skipped");
+    assert_eq!(list.shortcuts[0].command, "brief");
+    assert!(list.shortcuts[0].runs_now);
+    let names: Vec<_> = list.tags.iter().map(|t| (t.tag.as_str(), t.group.as_str(), t.live)).collect();
+    assert_eq!(names, [("home", "Where", false), ("tobi", "Friends", true)]);
+
+    let after = open(p.store, p.cache, vec![]);
+    assert_eq!(after.session.commands().shortcuts.len(), 1);
+}
+
+#[test]
+fn an_empty_or_broken_reply_never_empties_the_menu() {
+    for body in [r#"{"commands":[],"tags":[]}"#, r#"{"oops":true}"#, r#"{"commands":[{"command":"!!"}]}"#] {
+        let p = signed_in(vec![Ok((200, LIST)), Ok((200, body))]);
+        p.session.refresh_commands().unwrap();
+        p.session.refresh_commands().unwrap();
+        assert_eq!(p.session.commands().shortcuts.len(), 1, "kept the last good list for {body}");
+    }
+    let p = signed_in(vec![Ok((200, r#"{"commands":[]}"#))]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.commands().shortcuts.len(), 20, "no good list yet, so the built-in one");
+}
+
+#[test]
+fn offline_the_last_list_still_opens() {
+    let p = signed_in(vec![Ok((200, LIST)), Err(AnnieError::Offline)]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.refresh_commands(), Err(AnnieError::Offline));
+    assert_eq!(p.session.commands().shortcuts.len(), 1);
+}
+
+#[test]
+fn an_older_servers_list_is_ignored() {
+    let old = r#"{"commands":[{"command":"brief","description":"x"}],"tags":[{"tag":"urgent"}]}"#;
+    let p = signed_in(vec![Ok((200, old))]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.commands().shortcuts.len(), 20);
+}

@@ -1,6 +1,7 @@
 package dev.annie.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -58,6 +60,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +89,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -90,6 +113,8 @@ private enum class Tab(val label: String, val icon: ImageVector, val parts: List
     Chat("Chat", Icons.Chat, emptyList()),
     Autopilot("Autopilot", Icons.Bolt, listOf("Running" to Screen.AUTOPILOT, "Spending" to Screen.SPENDING)),
     Integrations("Integrations", Icons.Grid, listOf("Connected" to Screen.INTEGRATIONS, "Activity" to Screen.ACTIVITY)),
+;
+    val bar: ImageVector get() = when (this) { Chat -> Line.Chat; Autopilot -> Line.Autopilot; Integrations -> Line.Grid }
 }
 
 @Composable
@@ -97,19 +122,32 @@ fun AnnieApp(annie: Annie) {
     if (annie.account is Account.Nobody) return Welcome(annie)
 
     var tab by rememberSaveable { mutableStateOf(Tab.Chat) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val drawer = remember { DrawerState() }
     val snackbar = remember { SnackbarHostState() }
+    val ready = annie.update
+    if (annie.askRestart && ready != null) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { annie.askRestart = false },
+        title = { Text("Version ${ready.versionName} is ready") },
+        text = { Text(if (ready.notes.isNotEmpty()) "${ready.notes}\n\nAnnie needs to restart to finish. Your chat is saved." else "Annie needs to restart to finish. Your chat is saved.") },
+        confirmButton = { Button({ annie.askRestart = false; annie.installUpdate() }) { Text("Restart now") } },
+        dismissButton = { TextButton({ annie.askRestart = false }) { Text("Later") } },
+    )
     LaunchedEffect(annie.notice) {
         annie.notice?.let {
             snackbar.showSnackbar(it)
             annie.notice = null
         }
     }
-    BackHandler(tab != Tab.Chat) { tab = Tab.Chat }
+    BackHandler(settings || drawer.open || tab != Tab.Chat) { if (settings) settings = false else if (drawer.open) drawer.open = false else tab = Tab.Chat }
     val toChat = { tab = Tab.Chat }
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    val ledges = remember { LedgeBook() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLedges provides ledges) {
     Surface(Modifier.fillMaxSize()) {
+      Box {
         Row {
             if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 Spacer(Modifier.weight(1f))
@@ -117,19 +155,45 @@ fun AnnieApp(annie: Annie) {
                 Spacer(Modifier.weight(1f))
             }
             Column(Modifier.weight(1f)) {
-                annie.update?.let { UpdateBar(it, annie.updating, annie::installUpdate) }
-                Box(Modifier.weight(1f).then(if (annie.update == null) Modifier.statusBarsPadding() else Modifier)) {
+                val bar = annie.downloading != null || annie.update != null
+                annie.downloading?.let { UpdateProgress(it) } ?: annie.update?.let { UpdateBar(it, annie.updating, annie::installUpdate) }
+                Box(Modifier.weight(1f).then(if (!bar) Modifier.statusBarsPadding() else Modifier)) {
                     when (tab) {
-                        Tab.Chat -> ChatScreen(annie, if (wide || typing) Modifier.imePadding() else Modifier)
+                        Tab.Chat -> ChatScreen(annie, drawer, if (wide || typing) Modifier.imePadding() else Modifier)
                         else -> ListScreen(annie, tab.parts, toChat)
                     }
-                    SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp))
                 }
                 // Out of the way while typing, where every line counts.
-                if (!wide && !typing) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                    Tab.entries.forEach { t -> NavigationBarItem(tab == t, { tab = t }, { Icon(t.icon, null) }, label = { Text(t.label) }) }
+                if (!wide && !typing) AnnieBar(tab.ordinal, Tab.entries.map { BarItem(it.label, it.bar) }) { tab = Tab.entries[it] }
+            }
+        }
+        UndoBar(annie.clearing, annie.clearingEndsAt, annie::undoClear, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 132.dp, start = 16.dp, end = 16.dp))
+        if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
+        else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
+        // Above Settings too, so what a tap there did is always said.
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().widthIn(max = 560.dp))
+        // Roaming Annie, over everything. Only when the chat shows a conversation.
+        if (tab == Tab.Chat && !settings && !drawer.open && !drawer.blank && (annie.messages.isNotEmpty() || annie.working != null)) RoamingAnnie(ledges, annie.working != null)
+      }
+    }
+    }
+}
+
+/** While a new version arrives: Annie keeps busy and the bar fills as bytes come in. */
+@Composable
+private fun UpdateProgress(progress: Float) {
+    val shown by androidx.compose.animation.core.animateFloatAsState(progress.coerceAtLeast(0f), androidx.compose.animation.core.tween(400), label = "update")
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cat(34.dp, busy = true)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("Getting the new version", style = MaterialTheme.typography.titleMedium)
+                    Text(if (progress >= 0f) "${(shown * 100).toInt()}%" else "Downloading…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (progress >= 0f) androidx.compose.material3.LinearProgressIndicator({ shown }, Modifier.fillMaxWidth().padding(top = 8.dp))
+            else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
         }
     }
 }
@@ -149,13 +213,24 @@ private fun UpdateBar(update: Update, updating: Boolean, install: () -> Unit) {
 
 @Composable
 private fun Welcome(annie: Annie) {
+    // Someone new meets Annie first. Once, then this screen.
+    val store = LocalContext.current.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
+    var seen by remember { mutableStateOf(store.getBoolean("seen", false)) }
+    if (!seen) {
+        Onboarding { google ->
+            store.edit().putBoolean("seen", true).apply()
+            seen = true
+            if (google) annie.startSignIn() else annie.startAsGuest()
+        }
+        return
+    }
     Surface(Modifier.fillMaxSize()) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Cat(130.dp)
+            StillAnnie(140.dp)
             Text("Annie", Modifier.padding(top = 20.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(
                 annie.notice ?: "Reminders, calendar, email and bills, all in one chat.",
@@ -177,7 +252,7 @@ private fun Welcome(annie: Annie) {
 // ---- chat ----
 
 @Composable
-private fun ChatScreen(annie: Annie, modifier: Modifier) {
+private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     val haptics = LocalHapticFeedback.current
     val onAction: (Action) -> Unit = { action ->
@@ -199,70 +274,76 @@ private fun ChatScreen(annie: Annie, modifier: Modifier) {
     val last = annie.messages.lastOrNull()
     val approval = last?.card?.takeIf { it.approval && annie.working == null }
 
-    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        ChatHeader(annie)
-        if (annie.messages.isEmpty() && annie.working == null) {
-            EmptyChat(annie.online, Modifier.weight(1f), annie::send)
-        } else {
-            Conversation(annie, approval != null, onAction, Modifier.weight(1f))
-        }
-        Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(bottom = 10.dp).animateContentSize()) {
-            annie.working?.let { w ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cat(44.dp, busy = true)
-                    Text(w.step, Modifier.weight(1f).padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
-                    TextButton(annie::stop, enabled = w.runId != null) { Text("Stop") }
-                }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val grouping = remember(annie.messages) { Grouping(annie.messages) }
+    var dialAt by remember { mutableIntStateOf(0) }
+    val picks = remember { mutableStateListOf<Pick>() }
+    var drawerH by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val push by animateDpAsState(if (drawer.open) with(density) { drawerH.toDp() } else 0.dp, spring(0.82f, Spring.StiffnessMediumLow), label = "push")
+    val send = { text: String -> drawer.blank = false; annie.send(text) }
+    LaunchedEffect(drawer.open) { if (drawer.open) { drawer.blank = false; dialAt = grouping.items.lastIndex.coerceAtLeast(0) } }
+    val rows = remember(annie.messages, drawer.fold) { chatRows(annie.messages, grouping, drawer.fold) }
+    val empty = (annie.messages.isEmpty() && annie.working == null) || drawer.blank
+
+    Box(modifier.fillMaxSize()) {
+        if (drawer.open || push > 0.dp) ChatDrawer(annie, drawer, grouping, dialAt, { q ->
+            dialAt = q
+            val end = rows.turnEnd.getOrNull(q) ?: return@ChatDrawer
+            val extra = if (annie.working?.text?.isNotEmpty() == true) 1 else 0
+            scope.launch { list.animateScrollToItem((rows.list.size - 1 - end + extra).coerceAtLeast(0)) }
+        }, Modifier.onSizeChanged { drawerH = it.height }.padding(top = 0.dp))
+        Column(
+            Modifier.fillMaxSize().offset(y = push).clip(RoundedCornerShape(topStart = if (push > 0.dp) 28.dp else 0.dp, topEnd = if (push > 0.dp) 28.dp else 0.dp)).background(MaterialTheme.colorScheme.background),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (empty) {
+                EmptyChat(annie.online, if (drawer.blank) annie.messages.size else 0, { drawer.blank = false }, Modifier.weight(1f), send)
+            } else {
+                Conversation(annie, approval != null, onAction, rows.list, list, Modifier.weight(1f))
             }
-            if (approval != null) {
-                // Long drafts scroll here, so the message box always stays in reach.
-                CardView(
-                    approval, { annie.online || it !is Action.Send }, onAction,
-                    Modifier.padding(bottom = 8.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(bottom = 10.dp).animateContentSize()) {
+                annie.working?.let { w ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cat(44.dp, busy = true)
+                        Text(w.step, Modifier.weight(1f).padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(annie::stop, enabled = w.runId != null) { Text("Stop") }
+                    }
+                }
+                if (approval != null) {
+                    // Long drafts scroll here, so the message box always stays in reach.
+                    CardView(
+                        approval, { annie.online || it !is Action.Send }, onAction,
+                        Modifier.ledge("ok-approval").padding(bottom = 8.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
+                if (!annie.online) Text(
+                    if (approval != null) "You're offline. Connect to answer this." else "You're offline. Messages will wait and send later.",
+                    Modifier.padding(bottom = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                PickedFiles(picks)
+                Composer(annie, focus, picks) { drawer.blank = false }
             }
-            if (!annie.online) Text(
-                if (approval != null) "You're offline. Connect to answer this." else "You're offline. Messages will wait and send later.",
-                Modifier.padding(bottom = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Composer(annie, focus)
         }
+        if (push > 0.dp) Box(Modifier.fillMaxSize().offset(y = push).pointerInput(Unit) { detectTapGestures { drawer.open = false } })
     }
 }
 
-@Composable
-private fun ChatHeader(annie: Annie) {
-    var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Annie", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        Box {
-            IconButton({ open = true }) { Icon(Icons.More, "More") }
-            DropdownMenu(open, { open = false }) {
-                val item = @Composable { label: String, go: () -> Unit -> DropdownMenuItem({ Text(label) }, { open = false; go() }) }
-                when (val a = annie.account) {
-                    is Account.SignedIn -> DropdownMenuItem({ Text(a.user.email, color = MaterialTheme.colorScheme.onSurfaceVariant) }, {}, enabled = false)
-                    else -> item("Sign in with Google", annie::startSignIn)
-                }
-                item("Clear conversation", annie::clearMessages)
-                item(if (annie.account is Account.SignedIn) "Sign out" else "Leave guest mode", annie::signOut)
-            }
-        }
-    }
-}
+/** What the chat shows, oldest first: messages, with a heading where the subject changes. */
+class ChatRows(val list: List<Any>, val turnEnd: List<Int>)
 
-@Composable
-private fun EmptyChat(online: Boolean, modifier: Modifier, send: (String) -> Unit) {
-    Column(
-        modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Cat(120.dp, asleep = !online)
-        Text("What should I handle?", Modifier.padding(top = 16.dp, bottom = 16.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        Chips(listOf("Brief me for today", "Plan my week", "Convert \$100 to NGN", "Find a pharmacy nearby"), true, send)
+private fun chatRows(messages: List<uniffi.annie_core.Message>, grouping: Grouping, fold: Boolean): ChatRows {
+    val out = mutableListOf<Any>(); val ends = MutableList(grouping.questions.size) { -1 }
+    var q = -1; var group = ""; var last = ""
+    messages.forEach { m ->
+        if (m.mine) { q++; group = grouping.name(q); if (group != last) { if (!(fold && group == "Just chatting")) out.add(group); last = group } }
+        if (fold && group == "Just chatting") return@forEach
+        out.add(m); if (q >= 0) ends[q] = out.size - 1
     }
+    return ChatRows(out, ends.map { if (it < 0) 0 else it })
 }
 
 @Composable
@@ -277,8 +358,7 @@ private fun Chips(texts: List<String>, enabled: Boolean, send: (String) -> Unit,
 }
 
 @Composable
-private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action) -> Unit, modifier: Modifier) {
-    val list = rememberLazyListState()
+private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action) -> Unit, rows: List<Any>, list: LazyListState, modifier: Modifier) {
     val messages = annie.messages
     val working = annie.working
     // The list is upside down, so its start is the newest message. New ones pull it down,
@@ -286,11 +366,13 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
     LaunchedEffect(messages.lastOrNull()?.id, working != null) {
         if (messages.lastOrNull()?.mine == true || list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0)
     }
-    LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(16.dp), reverseLayout = true, horizontalAlignment = Alignment.CenterHorizontally) {
+    LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 16.dp), reverseLayout = true, horizontalAlignment = Alignment.CenterHorizontally) {
         if (working != null && working.text.isNotEmpty()) item("working") {
             FormattedText(remember(working.text) { formatText(working.text) }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp))
         }
-        items(messages.asReversed(), { it.id }) { m ->
+        items(rows.asReversed(), { if (it is uniffi.annie_core.Message) it.id else "g-$it-${rows.indexOf(it)}" }) { row ->
+            if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@items }
+            val m = row as uniffi.annie_core.Message
             val newest = m === messages.lastOrNull()
             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) {
                 if (m.mine) Mine(m, annie::takeBack) else Theirs(m, newest, hideCard = newest && approvalShown, annie, onAction)
@@ -302,7 +384,7 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
 @Composable
 private fun Mine(m: Message, takeBack: (Message) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(Modifier.padding(start = 48.dp), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.secondaryContainer) {
+        Surface(Modifier.padding(start = 48.dp).ledge("m-${m.id}"), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.secondaryContainer) {
             Text(m.text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
         if (m.waiting) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -318,36 +400,113 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
         FormattedText(m.blocks)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
-            CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp))
+            CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
         }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))
     }
 }
 
 @Composable
-private fun Composer(annie: Annie, focus: FocusRequester) {
+private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pick>, sent: () -> Unit) {
+    // "/" and "#" open menus only when typed; a picked shortcut or tag becomes a chip above the text.
+    var cmd by remember { mutableStateOf<String?>(null) }
+    val tags = remember { mutableStateListOf<String>() }
+    var expanded by remember { mutableStateOf(false) }
+    val trig = InputMenu.trigger(annie.draft, cmd != null)
+    val shortcuts = annie.commands.shortcuts
+    val allTags = annie.commands.tags
+    val chosen = shortcuts.firstOrNull { it.command == cmd }
+    LaunchedEffect(trig?.slash, trig?.query) { expanded = false }
+    val menu = trig?.let { if (it.slash) InputMenu.slash(shortcuts, it.query, expanded) else InputMenu.hash(allTags, tags, it.query, chosen) }
+
     val send = {
-        val text = annie.draft
+        val text = InputMenu.compose(cmd, tags, annie.draft)
         annie.draft = ""
-        annie.send(text)
+        cmd = null
+        tags.clear()
+        sent()
+        // The look belongs to this phone, so it is changed here and nothing is sent.
+        val look = Regex("^/look (light|dark|system)$", RegexOption.IGNORE_CASE).find(text)
+        if (look != null && picks.isEmpty()) {
+            Prefs.theme = look.groupValues[1].lowercase()
+            Prefs.save()
+        } else if (text == "/clean" && picks.isEmpty()) annie.clearMessages()
+        else if (picks.isNotEmpty()) {
+            val kept = picks.toList()
+            picks.clear()
+            annie.sendWithFiles(text, kept) { picks.addAll(kept) }
+        } else annie.send(text)
     }
-    Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
-        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
-            BasicTextField(
-                annie.draft,
-                { annie.draft = it.take(4000) },
-                Modifier.weight(1f).focusRequester(focus).padding(vertical = 12.dp),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                maxLines = 6,
-                decorationBox = { field ->
-                    if (annie.draft.isEmpty()) Text("Ask Annie…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    field()
-                },
-            )
-            FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank()) { Icon(Icons.Send, "Send") }
+    val pick: (MenuRow) -> Unit = { row ->
+        when (row) {
+            is MenuRow.More -> expanded = true
+            is MenuRow.Cmd -> if (row.s.screenAction) {
+                annie.draft = ""
+                cmd = null
+                annie.clearMessages()
+            } else if (row.s.runsNow && picks.isEmpty()) {
+                // Nothing to fill in: it runs straight away.
+                val text = InputMenu.compose(row.s.command, tags, "")
+                annie.draft = ""
+                cmd = null
+                tags.clear()
+                sent()
+                annie.send(text)
+            } else {
+                cmd = row.s.command
+                val kept = InputMenu.keepTaken(tags.toList(), row.s, allTags)
+                tags.clear()
+                tags.addAll(kept)
+                annie.draft = ""
+            }
+            is MenuRow.Hash -> {
+                val next = InputMenu.addTag(tags.toList(), row.t, allTags)
+                tags.clear()
+                tags.addAll(next)
+                val before = annie.draft.substring(0, trig?.start ?: 0).trimEnd()
+                annie.draft = if (before.isEmpty()) "" else "$before "
+            }
         }
+    }
+    val chips = buildList {
+        cmd?.let { c -> add(Triple("/$c", null as String?, { cmd = null })) }
+        tags.forEach { t ->
+            val tone = allTags.firstOrNull { it.tag == t }?.let(InputMenu::tone) ?: "mute"
+            add(Triple("#$t", tone as String?, { tags.remove(t); Unit }))
+        }
+    }
+    val hint = chosen?.args?.takeIf { it.isNotEmpty() }
+    val will = InputMenu.willDo(chosen, tags.mapNotNull { t -> allTags.firstOrNull { it.tag == t } })
+    val noTags = chosen?.takeIf { it.takes.isEmpty() && trig?.slash == false }?.let { "/${it.command} takes no tags. It just does it." }
+
+    Column {
+        // Weighted, so the bar is measured first and the menu takes what the keyboard leaves.
+        if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick, Modifier.weight(1f, fill = false), none = noTags)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AttachButton(picks)
+            Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+                Column {
+                    if (chips.isNotEmpty()) BarChips(chips)
+                    Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+                        BasicTextField(
+                            annie.draft,
+                            { annie.draft = it.take(4000) },
+                            Modifier.weight(1f).focusRequester(focus).padding(vertical = 13.dp),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            maxLines = 6,
+                            decorationBox = { field ->
+                                if (annie.draft.isEmpty()) Text(hint?.replaceFirstChar { it.uppercase() } ?: "Ask Annie, or type /", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                field()
+                            },
+                        )
+                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null) { Icon(Icons.Send, "Send") }
+                    }
+                }
+            }
+        }
+        if (will.isNotEmpty()) Text(will, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -381,18 +540,32 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 8.dp)) {
             parts.forEachIndexed { i, (label, _) ->
                 SegmentedButton(part == i, { part = i }, SegmentedButtonDefaults.itemShape(i, parts.size), label = { Text(label) }, icon = {})
             }
         }
         val data = annie.screens[screen]
+        val jobs = screen == Screen.AUTOPILOT || screen == Screen.SPENDING
+        // The mockup's pills: narrow Autopilot to one group.
+        var only by rememberSaveable(screen) { mutableStateOf("") }
+        val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
+        if (only.isNotEmpty() && only !in groups) only = ""
+        if (groups.size > 1) Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf("") + groups).forEach { name ->
+                androidx.compose.material3.FilterChip(only == name, { only = name }, { Text(name.ifEmpty { "All" }) }, Modifier.heightIn(min = 48.dp))
+            }
+        }
         PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
-                items(data?.sections.orEmpty()) { SectionView(it, enabled, onAction) }
+                items(data?.sections.orEmpty().filter { only.isEmpty() || it.title == only }) {
+                    if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction)
+                    else if (screen == Screen.INTEGRATIONS && it.title == "Services") ServiceWall(it, enabled, onAction)
+                    else SectionView(it, enabled, onAction)
+                }
             }
         }
     }

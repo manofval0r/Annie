@@ -13,6 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -40,13 +45,18 @@ private val TAIL = intArrayOf(0, 1, 2, 1)
  */
 @Composable
 fun Cat(height: Dp, modifier: Modifier = Modifier, busy: Boolean = false, asleep: Boolean = false) {
+    if (!Prefs.showCat) {
+        androidx.compose.foundation.layout.Spacer(modifier.size(height))
+        return
+    }
     val frames = ImageBitmap.imageResource(R.drawable.annie_frames)
     val density = LocalDensity.current
     val scale = with(density) { (height.toPx() / HEIGHT).toInt().coerceAtLeast(1) }
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     // The phone's "remove animations" setting.
-    val still = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val system = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val still = system || !Prefs.animate
     var tail by remember { mutableIntStateOf(0) }
     var eyes by remember { mutableStateOf(Eyes.Open) }
     var petted by remember { mutableLongStateOf(0) }

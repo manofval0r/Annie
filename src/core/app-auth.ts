@@ -32,8 +32,8 @@ function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function signAccessToken(userId: string, nowMs = Date.now()): string {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, exp: nowMs + ACCESS_TTL_SECONDS * 1000 }), "utf8").toString("base64url");
+export function signAccessToken(userId: string, nowMs = Date.now(), sessionId?: string): string {
+  const payload = Buffer.from(JSON.stringify({ uid: userId, exp: nowMs + ACCESS_TTL_SECONDS * 1000, sid: sessionId }), "utf8").toString("base64url");
   return `${ACCESS_PREFIX}.${payload}.${hmacSign(`${ACCESS_PREFIX}.${payload}`)}`;
 }
 
@@ -87,6 +87,11 @@ export async function redeemLoginCode(db: AppAuthDb, code: string, verifier: str
 function refreshTokenFor(sessionId: string, generation: number): string {
   const body = `${REFRESH_PREFIX}.${sessionId}.${generation}`;
   return `${body}.${hmacSign(body)}`;
+}
+
+/** The app_sessions row a refresh token belongs to. */
+export function refreshSessionId(token: string): string | null {
+  return parseRefreshToken(token)?.id ?? null;
 }
 
 function parseRefreshToken(token: string): { id: string; generation: number } | null {

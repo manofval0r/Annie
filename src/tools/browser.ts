@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
+import { extractJsonLdFromHtml, formatStructured, parseJsonLdBlocks, type StructuredItem } from "./structured.js";
 
 const BLOCKED_SESSION_DOMAINS = [
   "accounts.google.com",
@@ -45,6 +46,36 @@ export interface BrowseResult {
   latencyMs: number;
   requiresAuth?: boolean;
   usedSavedSession?: boolean;
+  /** schema.org data the page publishes (showtimes, prices, events), read without scraping the layout */
+  structured?: StructuredItem[];
+}
+
+/** Puts the exact structured lines first, so the model sees times and prices before the messy page text. */
+function withStructured(pageText: string, items: StructuredItem[]): string {
+  const lines = formatStructured(items);
+  return lines ? `${lines}\n${pageText}` : pageText;
+}
+
+const MAX_FETCH_REDIRECTS = 4;
+
+/** Plain fetch that follows redirects by hand, so every hop passes the same URL rules as the first request. */
+async function fetchFollowingSafeRedirects(startUrl: string, signal?: AbortSignal): Promise<{ res: Response; finalUrl: string }> {
+  let current = startUrl;
+  for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
+    const res = await fetch(current, {
+      headers: { "User-Agent": "AnnieLifeAdmin/1.0 (+https://anny-bre.pages.dev)" },
+      signal: signal ?? AbortSignal.timeout(10_000),
+      redirect: "manual",
+    });
+    if (res.status < 300 || res.status >= 400) return { res, finalUrl: current };
+    const loc = res.headers.get("location");
+    const next = loc ? validateBrowseUrl(new URL(loc, current).toString()) : null;
+    if (!next || !next.ok) {
+      throw new Error(`Blocked redirect (${res.status}) to ${loc ?? "unknown"} for SSRF safety`);
+    }
+    current = next.url.toString();
+  }
+  throw new Error("Too many redirects");
 }
 
 export function parseCookieInput(raw: string, domain: string): BrowserCookieInput[] {
@@ -340,7 +371,10 @@ export async function browseUrl(
             }))
             .filter((l) => l.text.length >= 3 && l.href.startsWith("https://"))
             .slice(0, 5);
-          return { title, finalUrl, bodyText, hasPasswordInput, hasSignInButton, links };
+          const jsonLd = Array.from(document.querySelectorAll('script[type="application/ld+json"]'))
+            .slice(0, 10)
+            .map((s) => (s.textContent || "").slice(0, 200000));
+          return { title, finalUrl, bodyText, hasPasswordInput, hasSignInButton, links, jsonLd };
         })()`)) as {
           title: string;
           finalUrl: string;
@@ -348,6 +382,7 @@ export async function browseUrl(
           hasPasswordInput: boolean;
           hasSignInButton: boolean;
           links: Array<{ text: string; href: string }>;
+          jsonLd?: string[];
         };
 
         let screenshotDataUrl: string | undefined;
@@ -365,11 +400,13 @@ export async function browseUrl(
           extracted.hasPasswordInput ||
           (Boolean(options.wantsAuthContext) && extracted.hasSignInButton && !usedSavedSession);
 
+        const structured = parseJsonLdBlocks(extracted.jsonLd ?? []);
         return {
           url: targetUrl,
           domain,
           title: extracted.title || domain,
-          summary: san.clean.slice(0, 900),
+          summary: withStructured(san.clean, structured).slice(0, 900),
+          structured,
           links: extracted.links ?? [],
           screenshotDataUrl,
           mode: "headless-chromium",
@@ -395,27 +432,22 @@ export async function browseUrl(
   }
 
   // Fallback: safe HTTPS fetch (used on local Node, unit tests, or if Cloudflare free browser cap is reached)
-  const res = await fetch(targetUrl, {
-    headers: { "User-Agent": "AnnieLifeAdmin/1.0 (+https://anny-bre.pages.dev)" },
-    signal: options.signal ?? AbortSignal.timeout(10_000),
-    redirect: "manual",
-  });
-  if (res.status >= 300 && res.status < 400) {
-    const loc = res.headers.get("location");
-    throw new Error(`Blocked redirect (${res.status}) to ${loc ?? "unknown"} for SSRF safety`);
-  }
+  const { res, finalUrl } = await fetchFollowingSafeRedirects(targetUrl, options.signal);
   if (!res.ok) {
     throw new Error(`Website returned HTTP ${res.status}`);
   }
   const rawBody = (await res.text()).slice(0, 120_000);
   const parsed = stripHtmlToText(rawBody);
+  const structured = extractJsonLdFromHtml(rawBody);
   const san = sanitiseExternalData(parsed.text || parsed.title || targetUrl);
+  const finalHost = new URL(finalUrl).hostname.toLowerCase();
 
   return {
-    url: targetUrl,
-    domain,
-    title: parsed.title || domain,
-    summary: san.clean.slice(0, 900),
+    url: finalUrl,
+    domain: finalHost,
+    title: parsed.title || finalHost,
+    summary: withStructured(san.clean, structured).slice(0, 900),
+    structured,
     links: parsed.links,
     mode: "fetch-fallback",
     contentHash: hashText(san.clean),
@@ -487,7 +519,27 @@ const PAYMENT_GATE_RE =
   /\b(card\s+number|cvv|cvc|security\s+code|expiration\s+date|billing\s+address|pay\s+now|complete\s+purchase|place\s+order|confirm\s+payment|credit\s+card|debit\s+card)\b/i;
 
 const PAYMENT_ACTION_LABEL_RE =
-  /\b(pay\s+now|pay\s+\$|complete\s+purchase|place\s+order|submit\s+payment|buy\s+now|charge\s+card|confirm\s+and\s+pay)\b/i;
+  /\b(pay\s+now|pay\s+with|pay\s+[$₦€£]|make\s+payment|proceed\s+to\s+(?:pay|payment|checkout)|complete\s+(?:purchase|order|booking)|place\s+order|submit\s+payment|buy\s+now|charge\s+card|confirm\s+(?:and\s+pay|payment|order|booking|purchase))\b/i;
+
+/** Short labels that only mean "pay" when the page is a checkout (Nigerian checkouts often just say "Proceed"). */
+const WEAK_PAYMENT_LABEL_RE = /^\s*(?:proceed|continue|confirm|submit|next|book|book\s+now)\s*[!.»>→]*\s*$/i;
+
+/** True when clicking a button with this label could spend money. Weak labels count only on a checkout page. */
+export function isPaymentActionLabel(label: string, onCheckoutPage: boolean): boolean {
+  return PAYMENT_ACTION_LABEL_RE.test(label) || (onCheckoutPage && WEAK_PAYMENT_LABEL_RE.test(label));
+}
+
+const CHECKOUT_URL_RE = /\/(?:checkout|payment|billing|pay|cart|order)\b/i;
+
+const PERSONAL_FIELD_RE =
+  /\b(e-?mail|phone|mobile|tel(?:ephone)?|address|full\s*name|first\s*name|last\s*name|surname|passport|id\s*number|bvn|nin|date\s*of\s*birth|dob|password)\b/i;
+
+/** Input that asks for personal data (as opposed to a search box). */
+export function isPersonalDataField(el: { label: string; type?: string }): boolean {
+  return /^(?:email|tel|password)$/i.test(el.type || "") || PERSONAL_FIELD_RE.test(el.label);
+}
+
+const SUBMIT_LABEL_RE = /\b(submit|register|sign\s*up|create\s+account|send|apply|subscribe|join)\b/i;
 
 /** Detects CAPTCHA/anti-bot challenges or payment/checkout gates so Annie stops cleanly for human takeover. */
 export function detectChallengeOrPayment(
@@ -496,7 +548,7 @@ export function detectChallengeOrPayment(
   bodyText: string,
   elements: InteractiveElement[]
 ): { challengeDetected: boolean; paymentGateDetected: boolean } {
-  const combinedText = `${title} ${bodyText.slice(0, 1200)}`;
+  const combinedText = `${title} ${bodyText.slice(0, 3200)}`;
   const challengeDetected =
     CHALLENGE_WALL_RE.test(combinedText) ||
     elements.some((el) => /captcha|turnstile|verify.*human/i.test(`${el.label} ${el.href || ""}`));
@@ -510,11 +562,11 @@ export function detectChallengeOrPayment(
   })();
   const paymentHost =
     host.includes("checkout.stripe.com") || host.includes("paypal.com") || host.includes("paystack.com") || host.includes("flutterwave.com");
-  const paymentUrl = /\/(?:checkout|payment|billing|pay)\b/i.test(url);
+  const paymentUrl = CHECKOUT_URL_RE.test(url);
   const paymentInput = elements.some(
     (el) =>
       (el.tag === "input" && /card|cvv|cvc|expir|cc-number/i.test(`${el.label} ${el.type || ""}`)) ||
-      (el.role === "button" && PAYMENT_ACTION_LABEL_RE.test(el.label))
+      (el.role === "button" && isPaymentActionLabel(el.label, paymentUrl))
   );
   const paymentGateDetected =
     paymentHost || paymentInput || (paymentUrl && PAYMENT_GATE_RE.test(combinedText));
@@ -629,8 +681,12 @@ export interface InteractiveTaskOptions {
   /** Keep Chromium warm via disconnect() on handoff ONLY when the caller persists & reconnects sessionId. */
   keepWarmOnHandoff?: boolean;
   maxSteps?: number;
+  /** The user approved typing personal data and submitting forms for this task. Payments are never allowed. */
+  allowPersonalData?: boolean;
   signal?: AbortSignal;
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
+  /** Called before each step is planned, with the steps so far. For live progress cards. */
+  onStep?: (trace: BrowserStepTrace[]) => void;
 }
 
 const OBSERVE_PAGE_SCRIPT = `(() => {
@@ -678,7 +734,7 @@ export async function runInteractiveBrowserTask(
   const check = validateBrowseUrl(startUrl);
   if (!check.ok) throw new Error(check.reason);
 
-  const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 6));
+  const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 10));
   const usedSavedSession = Boolean(options.cookies && options.cookies.length > 0);
   const initialDomain = check.url.hostname.toLowerCase();
   const rawCdp = (options.cdpUrl ?? process.env.BROWSER_CDP_URL ?? "").trim();
@@ -787,10 +843,40 @@ export async function runInteractiveBrowserTask(
             return initialDomain;
           }
         })();
+        // Every page the browser ends up on must pass the same URL rules as the first one (redirects, clicks).
+        const landed = validateBrowseUrl(currentUrl);
+        if (!landed.ok) {
+          keepWarm = false;
+          trace.push({ step, action: "handoff:blocked_navigation", url: currentDomain, title: raw.title || currentDomain });
+          return {
+            status: "handoff",
+            url: currentUrl.slice(0, 200),
+            domain: currentDomain,
+            title: raw.title || currentDomain,
+            handoffReason: "blocked_navigation",
+            answer: `The page sent the browser to **${currentDomain}**, which I can't open safely, so I stopped.`,
+            steps: trace,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
         const san = sanitiseExternalData(raw.bodyText || raw.title || currentUrl);
         for (const s of san.suspicions) allSuspicions.add(s);
 
-        const gates = detectChallengeOrPayment(currentUrl, raw.title, san.clean, raw.elements ?? []);
+        // Button, link and field labels are page-controlled text too: clean them before the planner reads them.
+        const cleanElements = (raw.elements ?? []).map((el) => {
+          const lab = sanitiseExternalData(el.label || "");
+          if (lab.suspicions.some((s) => s.startsWith("injection_suspected") || s === "base64_injection_suspected")) {
+            allSuspicions.add("label_injection_suspected");
+            return { ...el, label: "[removed suspicious label]" };
+          }
+          return { ...el, label: lab.clean.replace(/\s+/g, " ").trim().slice(0, 80) || el.tag };
+        });
+
+        const gates = detectChallengeOrPayment(currentUrl, raw.title, san.clean, cleanElements);
         const requiresAuth =
           raw.hasPasswordInput || /\/(?:login|signin|sign-in|auth|sso)\b/i.test(currentUrl);
 
@@ -799,7 +885,7 @@ export async function runInteractiveBrowserTask(
           domain: currentDomain,
           title: raw.title || currentDomain,
           summary: san.clean.slice(0, 1400),
-          elements: raw.elements ?? [],
+          elements: cleanElements,
           challengeDetected: gates.challengeDetected,
           paymentGateDetected: gates.paymentGateDetected,
           requiresAuth,
@@ -851,6 +937,7 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        options.onStep?.([...trace]);
         const action = await options.planNextAction(obs, trace);
         if (!action || action.type === "done") {
           trace.push({ step, action: "done", url: obs.url, title: obs.title });
@@ -889,10 +976,45 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        // Typing personal data and submitting non-payment forms need the user's approval first.
+        const needsApproval = (() => {
+          if (options.allowPersonalData) return null;
+          if (action.type === "type" || action.type === "select") {
+            const el = obs.elements.find((e) => e.ref === action.ref);
+            if (el && isPersonalDataField(el)) return `Typing into **"${el.label}"**`;
+          }
+          if (action.type === "click") {
+            const el = obs.elements.find((e) => e.ref === action.ref);
+            if (el && (el.role === "button" || el.tag === "button") && SUBMIT_LABEL_RE.test(el.label)) {
+              return `Pressing **"${el.label}"**`;
+            }
+          }
+          return null;
+        })();
+        if (needsApproval) {
+          keepWarm = Boolean(options.keepWarmOnHandoff);
+          trace.push({ step, action: "handoff:approval_needed", url: obs.url, title: obs.title });
+          return {
+            status: "handoff",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason: "approval_needed",
+            answer: `${needsApproval} on **${obs.title}** would share your details or submit a form. I stopped to ask you first.`,
+            screenshotDataUrl: await captureShot(),
+            steps: trace,
+            sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
         // Guard against clicking payment buttons even if planner requested it
         if (action.type === "click") {
           const targetEl = obs.elements.find((e) => e.ref === action.ref);
-          if (targetEl && PAYMENT_ACTION_LABEL_RE.test(targetEl.label)) {
+          if (targetEl && isPaymentActionLabel(targetEl.label, CHECKOUT_URL_RE.test(obs.url))) {
             keepWarm = Boolean(options.keepWarmOnHandoff);
             trace.push({ step, action: "handoff:payment_button_blocked", url: obs.url, title: obs.title });
             return {
@@ -911,21 +1033,22 @@ export async function runInteractiveBrowserTask(
               usedSavedSession,
             };
           }
-          trace.push({ step, action: `click[${action.ref}]`, url: obs.url, title: obs.title });
-          await page.click(`[data-annie-ref="${action.ref}"]`).catch(() => {});
+          const clicked = await page.click(`[data-annie-ref="${action.ref}"]`).then(() => true, () => false);
+          trace.push({ step, action: `click[${action.ref}]${clicked ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "type") {
-          trace.push({ step, action: `type[${action.ref}]`, url: obs.url, title: obs.title });
           const sel = `[data-annie-ref="${action.ref}"]`;
           await page.click(sel).catch(() => {});
-          await page.type(sel, action.text).catch(() => {});
+          const typedOk = await page.type(sel, action.text).then(() => true, () => false);
+          trace.push({ step, action: `type[${action.ref}]${typedOk ? "" : ":failed"}`, url: obs.url, title: obs.title });
           if (action.submit && page.keyboard?.press) {
             await page.keyboard.press("Enter").catch(() => {});
           }
         } else if (action.type === "select") {
-          trace.push({ step, action: `select[${action.ref}]`, url: obs.url, title: obs.title });
-          if (typeof page.select === "function") {
-            await page.select(`[data-annie-ref="${action.ref}"]`, action.value).catch(() => {});
-          }
+          const selected =
+            typeof page.select === "function"
+              ? await page.select(`[data-annie-ref="${action.ref}"]`, action.value).then(() => true, () => false)
+              : false;
+          trace.push({ step, action: `select[${action.ref}]${selected ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "goto") {
           const nextCheck = validateBrowseUrl(action.url);
           if (!nextCheck.ok) continue;
@@ -946,7 +1069,7 @@ export async function runInteractiveBrowserTask(
         url: lastObs?.url || check.url.toString(),
         domain: lastObs?.domain || initialDomain,
         title: lastObs?.title || initialDomain,
-        answer: lastObs?.summary.slice(0, 700) || `Completed ${maxSteps} navigation steps.`,
+        answer: `I ran out of steps (${maxSteps}) before finishing, so this is only where I got to. ${lastObs?.summary.slice(0, 500) ?? ""}`.trim(),
         screenshotDataUrl: await captureShot(),
         steps: trace,
         suspicions: Array.from(allSuspicions),

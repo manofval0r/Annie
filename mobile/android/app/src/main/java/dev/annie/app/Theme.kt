@@ -6,6 +6,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +41,14 @@ private val Light = lightColorScheme(
     error = Color(0xFFB3261E), onError = Color(0xFFFFFFFF),
 )
 
+/** Nunito (SIL Open Font License), one variable file for every weight. */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Nunito = androidx.compose.ui.text.font.FontFamily(
+    listOf(100, 200, 300, 400, 500, 600, 700, 800, 900).map { w ->
+        androidx.compose.ui.text.font.Font(R.font.nunito, FontWeight(w), variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w)))
+    },
+)
+
 private val Type = Typography(
     headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
     titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold),
@@ -45,11 +57,30 @@ private val Type = Typography(
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
     labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-)
+).let { base ->
+    fun TextStyle.n() = copy(fontFamily = Nunito)
+    base.copy(
+        displayLarge = base.displayLarge.n(), displayMedium = base.displayMedium.n(), displaySmall = base.displaySmall.n(),
+        headlineLarge = base.headlineLarge.n(), headlineMedium = base.headlineMedium.n(), headlineSmall = base.headlineSmall.n(),
+        titleLarge = base.titleLarge.n(), titleMedium = base.titleMedium.n(), titleSmall = base.titleSmall.n(),
+        bodyLarge = base.bodyLarge.n(), bodyMedium = base.bodyMedium.n(), bodySmall = base.bodySmall.n(),
+        labelLarge = base.labelLarge.n(), labelMedium = base.labelMedium.n(), labelSmall = base.labelSmall.n(),
+    )
+}
 
 @Composable
-fun AnnieTheme(content: @Composable () -> Unit) =
-    MaterialTheme(if (isSystemInDarkTheme()) Dark else Light, typography = Type, content = content)
+fun AnnieTheme(content: @Composable () -> Unit) {
+    val dark = when (Prefs.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val d = LocalDensity.current
+    // One rule for corners: cards 18, what sits inside them 10, pills and bubbles round.
+    val shapes = androidx.compose.material3.Shapes(
+        extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(18.dp),
+        large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp),
+    )
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.text)) {
+        MaterialTheme(if (dark) Dark else Light, shapes = shapes, typography = Type, content = content)
+    }
+}
 
 /** Shapes from Google's Material Icons (Apache 2.0), without the 30 MB library. */
 object Icons {

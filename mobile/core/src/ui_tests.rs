@@ -13,7 +13,7 @@ fn every_card_the_server_sends_is_drawn() {
         ("connect", json!({})), ("calendar", json!({})), ("emails", json!({})), ("briefing", json!({})), ("news_prefs", json!({})),
         ("browser", json!({})), ("a2a", json!({})), ("watcher", json!({})), ("plan", json!({})), ("search", json!({})),
         ("currency", json!({ "amount": 1, "converted": 2 })), ("email_detail", json!({})), ("email_draft", json!({})),
-        ("subscriptions", json!({})), ("automation", json!({})),
+        ("subscriptions", json!({})), ("automation", json!({})), ("weather", json!({})), ("web_booking", json!({})),
     ] {
         let mut v = extra;
         v["type"] = kind.into();
@@ -149,4 +149,54 @@ fn outcomes_say_what_happened() {
     assert_eq!(outcome("/api/runs/r/verify", &json!({ "valid": false }), "").message, "This record has been altered");
     assert_eq!(outcome("/api/expenses/sync-gmail", &json!({ "added": 1 }), "").message, "Added 1 receipt");
     assert_eq!(outcome("/api/places", &json!({ "ok": true }), "Saved").message, "Saved");
+}
+
+#[test]
+fn weather_is_a_figure_with_the_rain_chance() {
+    let c = card(&json!({ "type": "weather", "place": "Lagos", "tempC": 31, "rainProbability": 60, "summary": "likely rain", "uvIndex": 8, "airNote": "Poor air" })).unwrap();
+    assert_eq!(c.title, "Lagos");
+    assert_eq!(c.figure, "31°C");
+    assert!(c.note.contains("60% chance of rain"));
+    assert!(c.rows.iter().any(|r| r.title == "UV index" && r.detail == "8"));
+    assert!(c.rows.iter().any(|r| r.title == "Air" && r.detail == "Poor air"));
+    let bare = card(&json!({ "type": "weather", "place": "Kano", "tempC": 22, "rainProbability": 0, "summary": "mostly dry" })).unwrap();
+    assert!(bare.rows.is_empty());
+}
+
+#[test]
+fn a_website_booking_shows_its_steps_and_only_offers_the_pay_page_to_the_person() {
+    let v = json!({ "type": "web_booking", "cinemaName": "Genesis Cinemas", "state": "paying", "amount": "₦7,000",
+        "message": "I got to the pay page and stopped.", "payUrl": "https://genesis.example/pay",
+        "steps": [{ "text": "Opened genesis.example", "done": true }, { "text": "Waiting for your OK to pay", "done": false }] });
+    let c = card(&v).unwrap();
+    assert_eq!(c.title, "Genesis Cinemas");
+    assert_eq!(c.figure, "₦7,000");
+    assert_eq!(c.rows.len(), 2);
+    assert_eq!(c.rows[0].detail, "Done");
+    assert_eq!(c.rows[1].detail, "Waiting");
+    assert!(c.buttons.iter().any(|b| matches!(&b.action, Action::Open { url } if url == "https://genesis.example/pay")));
+    assert!(!c.approval, "paying is the person's own act, never an approval Annie acts on");
+    let javascript = json!({ "type": "web_booking", "state": "paying", "payUrl": "javascript:alert(1)", "steps": [] });
+    assert!(card(&javascript).unwrap().buttons.is_empty());
+    let booked = card(&json!({ "type": "web_booking", "state": "booked", "confirmation": "GEN48213", "steps": [] })).unwrap();
+    assert_eq!(booked.figure, "GEN48213");
+}
+
+#[test]
+fn a_demo_booking_says_nothing_was_booked_and_offers_no_seats() {
+    let c = card(&json!({ "type": "a2a", "simulated": true, "venueName": "Grand Cinema", "slotLabel": "8pm",
+        "slots": ["8pm"], "seatGrid": [{ "id": "E2", "status": "available" }] })).unwrap();
+    assert!(c.note.contains("Nothing was held or booked"));
+    assert!(c.buttons.is_empty());
+    assert!(!c.approval);
+}
+
+#[test]
+fn a_watched_page_shows_was_and_now_and_when_it_was_checked() {
+    let c = card(&json!({ "type": "watcher", "domain": "shop.example", "label": "Shoes", "url": "https://shop.example/x",
+        "changed": true, "was": "Price: 12,000", "now": "Price: 10,500", "lastCheckedAt": "2026-12-17T10:00:00Z" })).unwrap();
+    assert!(c.rows.iter().any(|r| r.title == "Was" && r.detail == "Price: 12,000"));
+    assert!(c.rows.iter().any(|r| r.title == "Now" && r.detail == "Price: 10,500"));
+    let checked = c.rows.iter().find(|r| r.title == "Last checked").unwrap();
+    assert_eq!(checked.at.as_deref(), Some("2026-12-17T10:00:00Z"));
 }

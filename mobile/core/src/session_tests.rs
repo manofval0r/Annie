@@ -27,7 +27,8 @@ impl Http for FakeHttp {
             Auth::None => "-",
             Auth::Bearer(t) | Auth::Cookie(t) => t,
         };
-        let line = format!("{} {} {who} {}", req.method, req.url, req.json.unwrap_or_default());
+        let body = req.json.map(str::to_string).or_else(|| req.raw.map(|(kind, bytes)| format!("{kind} {}", String::from_utf8_lossy(bytes)))).unwrap_or_default();
+        let line = format!("{} {} {who} {body}", req.method, req.url);
         self.seen.lock().unwrap().push(line.replace("https://annie.test", "").trim_end().to_string());
         let (status, body) = self.replies.lock().unwrap().pop_front().expect("an unexpected request")?;
         // A guest's answer starts with the cookie the server set.

@@ -282,6 +282,10 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.buttons.extend(open("Open page", &url));
             c.buttons.push(send("Watch for changes", format!("Watch {url} for changes")));
         }
+        "a2a" if v["simulated"].as_bool().unwrap_or(false) => {
+            c.title = format!("{} (demo)", v.text("venueName"));
+            c.note = "Nothing was held or booked. This is a demo, not real availability.".into();
+        }
         "a2a" => {
             let venue = v.text("venueName");
             c.figure = v.text("slotLabel");
@@ -297,7 +301,30 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
         "watcher" => {
             c.title = format!("Watching {}", v.text("domain"));
             c.note = v.text("label");
+            c.rows.extend(v.filled("was").map(|t| row("Was", t)));
+            c.rows.extend(v.filled("now").map(|t| row("Now", t)));
+            c.rows.extend(v.filled("lastCheckedAt").map(|at| Row { at: Some(at), ..row("Last checked", "") }));
             c.buttons.extend(open("Open page", &v.text("url")));
+        }
+        "weather" => {
+            c.title = v.text("place");
+            c.figure = v["tempC"].as_f64().map(|t| format!("{}°C", t.round() as i64)).unwrap_or_default();
+            c.note = join(&[
+                v["rainProbability"].as_f64().map(|p| format!("{}% chance of rain", p.round() as i64)).unwrap_or_default(),
+                v.text("summary"),
+            ]);
+            c.rows.extend(v["uvIndex"].as_f64().map(|u| row("UV index", format!("{}", u.round() as i64))));
+            c.rows.extend(v.filled("airNote").map(|n| row("Air", n)));
+        }
+        "web_booking" => {
+            c.title = v.filled("cinemaName").unwrap_or_else(|| "Booking".into());
+            c.figure = v.filled("confirmation").or_else(|| v.filled("amount")).unwrap_or_default();
+            c.note = v.text("message");
+            c.rows = v.list("steps").iter().map(|s| row(s.text("text"), if s["done"].as_bool().unwrap_or(false) { "Done" } else { "Waiting" })).collect();
+            // The person pays on the cinema's own page. Annie never enters card details.
+            if v["state"] == "paying" {
+                c.buttons.extend(open("Open pay page", &v.text("payUrl")).map(Button::primary));
+            }
         }
         "plan" => {
             c.title = v.text("horizonLabel");
