@@ -397,8 +397,9 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
         annie.draft = ""
         sent()
         if (picks.isNotEmpty()) {
-            annie.sendWithFiles(text, picks.toList())
+            val kept = picks.toList()
             picks.clear()
+            annie.sendWithFiles(text, kept) { picks.addAll(kept) }
         } else annie.send(text)
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -206,19 +206,36 @@ class Annie private constructor(private val context: Context) {
     }
 
     /** Sends the message with its files right now. Files need a connection and are never queued. */
-    fun sendWithFiles(text: String, picks: List<Pick>) {
-        if (!online) { notice = "Connect to send files."; return }
-        run {
-            val files = work {
-                picks.mapNotNull { p ->
-                    runCatching { context.contentResolver.openInputStream(p.uri)?.use { Upload(p.name, it.readBytes()) } }.getOrNull()
+    fun sendWithFiles(text: String, picks: List<Pick>, restore: () -> Unit) {
+        if (!online) { notice = "Connect to send files."; draft = text; restore(); return }
+        scope.launch {
+            working = Working("Reading your files")
+            try {
+                // The server takes at most 5 MB a file, so a bigger one is never read into memory.
+                val files = work {
+                    picks.mapNotNull { p ->
+                        runCatching {
+                            context.contentResolver.openInputStream(p.uri)?.use { s ->
+                                val bytes = s.readNBytes(MAX_FILE + 1)
+                                if (bytes.size > MAX_FILE) null else Upload(p.name, bytes)
+                            }
+                        }.getOrNull()
+                    }
                 }
+                if (files.isEmpty()) { notice = "Those files are too big or could not be read. The limit is 5 MB each."; draft = text; restore(); return@launch }
+                if (files.size < picks.size) notice = "Some files were too big or could not be read, and were left out."
+                finishClear()
+                val problems = work { session.sendFiles(text.trim().ifEmpty { "What is this?" }, files, now(), zone()) }
+                messages = shown()
+                if (problems.isNotEmpty()) notice = problems.first()
+            } catch (e: AnnieException) {
+                // Nothing was sent, so the person keeps what they wrote and picked.
+                notice = explain(e)
+                draft = text
+                restore()
+            } finally {
+                working = null
             }
-            if (files.size < picks.size) notice = "Some files could not be read and were left out."
-            finishClear()
-            val problems = work { session.sendFiles(text.trim().ifEmpty { "What is this?" }, files, now(), zone()) }
-            messages = shown()
-            if (problems.isNotEmpty()) notice = problems.first()
         }
     }
 
@@ -427,6 +444,7 @@ class Annie private constructor(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_FILE = 5 * 1024 * 1024
         @Volatile
         private var instance: Annie? = null
 

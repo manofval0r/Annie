@@ -101,7 +101,8 @@ fn read(mut res: http::Response<ureq::Body>) -> Result<Response, AnnieError> {
 
 impl Http for UreqHttp {
     fn send(&self, req: &Request) -> Result<Response, AnnieError> {
-        read(run(&self.quick, req)?)
+        // Files take a while to upload and be read on the server, so they get the patient agent.
+        read(run(if req.raw.is_some() { &self.patient } else { &self.quick }, req)?)
     }
 
     fn stream(&self, req: &Request, on_line: &mut dyn FnMut(&str)) -> Result<Response, AnnieError> {

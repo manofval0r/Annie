@@ -436,13 +436,27 @@ export default function App() {
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
 
-  const refreshMessages = async () => {
+  const refreshMessages = async (groupsOnly = false) => {
     try {
       const res = await fetch("/api/messages");
       if (res.ok) {
         const data = (await res.json()) as { messages?: ChatMessage[] };
         if (data.messages && data.messages.length > 0) {
-          setMessages(data.messages);
+          if (!groupsOnly) setMessages(data.messages);
+          else {
+            // Only borrow the subject. Replacing the list could drop a message sent while this was loading.
+            const served = data.messages;
+            setMessages((prev) => {
+              const used = new Set<number>();
+              return prev.map((m) => {
+                if (m.groupName || m.smallTalk) return m;
+                const at = served.findIndex((s, i) => !used.has(i) && s.role === m.role && s.text === m.text);
+                if (at < 0) return m;
+                used.add(at);
+                return { ...m, groupId: served[at].groupId, groupName: served[at].groupName, smallTalk: served[at].smallTalk };
+              });
+            });
+          }
         }
       }
     } catch {
@@ -1056,7 +1070,7 @@ export default function App() {
     } finally {
       setBusy(false);
       // Pick up the subject the server gave this turn, so the group chips match across devices.
-      void refreshMessages();
+      void refreshMessages(true);
     }
   };
 
