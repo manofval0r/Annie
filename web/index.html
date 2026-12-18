@@ -25,6 +25,14 @@
     <meta name="twitter:description" content="Annie is a personal AI assistant for life admin. Ask once to set reminders, plan your Google Calendar, search Gmail, sort bills and check the weather." />
     <meta name="twitter:image" content="https://anny-bre.pages.dev/og-image.png" />
     <meta name="twitter:image:alt" content="Annie, a dark pixel-art cat, next to the words: Reminders, calendar, email and bills, all in one chat" />
+    <script>
+      // Dark or light before the first paint (see src/theme.ts).
+      try {
+        var look = localStorage.getItem("annie-look");
+        var light = look === "light" || (look === "system" && window.matchMedia && !window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+      } catch (e) {}
+    </script>
     <!-- Asks Google to label results "Annie" rather than the pages.dev address -->
     <script type="application/ld+json">
       { "@context": "https://schema.org", "@type": "WebSite", "name": "Annie", "url": "https://anny-bre.pages.dev/" }

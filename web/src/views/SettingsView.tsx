@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, KeyRound, LogOut, Trash2 } from "lucide-react";
 import { SettingsPrefs } from "./SettingsPrefs";
+import { getLook, setLook, type Look } from "../theme";
 
 /**
  * Settings, as far as the website has settings today: who is signed in, and what happens to your data.
@@ -73,6 +74,8 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
         </div>
       </section>
 
+      <LookSection />
+
       {signedIn && <SettingsPrefs />}
 
       {signedIn && (
@@ -143,5 +146,46 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
         </section>
       )}
     </div>
+  );
+}
+
+const LOOKS: Array<{ id: Look; label: string; note: string }> = [
+  { id: "dark", label: "Dark", note: "How Annie has always looked." },
+  { id: "light", label: "Light", note: "White pages, for bright rooms." },
+  { id: "system", label: "System", note: "Follows your phone or computer." },
+];
+
+/** Dark, light, or whatever the device is set to. Kept on this device only, and takes effect at once. */
+function LookSection() {
+  const [look, setLookState] = useState<Look>(getLook);
+  return (
+    <section aria-labelledby="set-look" className="mt-8">
+      <h2 id="set-look" className="px-2 pb-2.5 text-[19px] font-extrabold">Look</h2>
+      <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-3">
+        <div role="radiogroup" aria-labelledby="set-look" className="grid grid-cols-3 gap-1.5 rounded-full bg-[var(--a-bg)] p-1.5">
+          {LOOKS.map((l) => {
+            const on = look === l.id;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => {
+                  setLook(l.id);
+                  setLookState(l.id);
+                }}
+                className={`min-h-[44px] rounded-full px-3 text-[14.5px] font-extrabold transition-colors duration-[var(--a-t1)] ${
+                  on ? "bg-[var(--a-inv)] text-[var(--a-on)]" : "text-[var(--a-mute)] hover:text-[var(--a-ink)]"
+                }`}
+              >
+                {l.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="px-2 pt-2.5 text-[13.5px] font-semibold text-[var(--a-mute)]">{LOOKS.find((l) => l.id === look)?.note}</p>
+      </div>
+    </section>
   );
 }
