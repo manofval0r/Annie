@@ -26,7 +26,7 @@ function setup() {
   db.sql.exec("INSERT INTO users (id, email, name, created_at) VALUES ('usr-a', 'a@example.test', 'A', '2026-01-01')");
   const call = async (path: string, headers: Record<string, string>, method = "GET", body?: unknown) => {
     const req = new Request(`https://annie.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    Object.defineProperty(req, "cf", { value: { city: "Lagos", country: "NG", latitude: "6.5" } });
+    Object.defineProperty(req, "cf", { value: { city: "Lagos", country: "NG", latitude: "6.5244999" } });
     const res = await worker.fetch(req, env);
     return { status: res.status, body: (await res.json().catch(() => null)) as { devices?: Device[] } | null };
   };
@@ -47,7 +47,7 @@ describe("signed-in sessions", () => {
       ["web", "Chrome on Windows", "browser", false],
     ]);
     expect(devices[0].place).toBe("Lagos, Nigeria");
-    expect(JSON.stringify(devices)).not.toContain("6.5");
+    expect(JSON.stringify(devices)).not.toContain("6.5244999");
     expect(Date.parse(devices[0].lastActiveAt)).toBeGreaterThan(Date.now() - 60_000);
   });
 
