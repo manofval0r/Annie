@@ -42,6 +42,7 @@ import {
 } from "./core/semantic-memory.js";
 import { acts, deliveryReceipt, hasDeliveryTags, nextOccurrence, readPlace, readTags, scheduleReceipt, sendsDespiteDraft, shorten, withoutAsk, type SendTo } from "./core/tags.js";
 import { holdForBrief, loadDelivery, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
+import { CONTROL_COMMANDS, focusingUntil, rememberAction, runControl } from "./core/controls.js";
 import {
   ACCESS_TTL_SECONDS,
   appTokenFromHeader,
@@ -958,6 +959,13 @@ async function runD1Pipeline(
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
     let receipt = "";
+    const madeCard = uiCard as { type?: string; id?: string; title?: string; label?: string } | undefined;
+    const madeKind = typeof extra.reminderId === "string" ? "reminder" : madeCard?.type === "automation" || madeCard?.type === "watcher" ? madeCard.type : null;
+    const madeId = typeof extra.reminderId === "string" ? extra.reminderId : madeCard?.id;
+    if (status === "completed" && madeKind && madeId && (intent === "schedule_reminder" || intent === "manage_automation" || intent === "watch_url")) {
+      const label = madeCard?.title || madeCard?.label || untagged.slice(0, 80);
+      await rememberAction(db, userId, madeKind, madeId, label, now).catch(() => {});
+    }
     // A card carries its own list, so only plain answers are cut down.
     if (tags.length === "short" && !uiCard && status === "completed") reply = shorten(reply);
     const newReminder = typeof extra.reminderId === "string" ? extra.reminderId : null;
@@ -1053,6 +1061,13 @@ async function runD1Pipeline(
       "completed",
       `Blocked: entire message was quarantined as suspicious (${sanitised.suspicions.join(", ")}). No action taken.`
     );
+  }
+
+  // Commands about Annie herself are carried out here; no parser or model is involved.
+  const control = parseSlashAndHash(sanitised.clean);
+  if (control.command && CONTROL_COMMANDS.has(control.command)) {
+    const said = await runControl(db, userId, control.command, control.args, now, timeZone);
+    return finish("manage_automation", "completed", said, { usedTools: ["Autopilot"] });
   }
 
   // Warm, guided onboarding for /start (including one-tap deep-link /start LINK-123456) and /connect
@@ -3347,33 +3362,6 @@ async function runD1Pipeline(
 
   const sanitizedClean = sanitised.clean;
   const slashMeta = parseSlashAndHash(sanitizedClean);
-  if (slashMeta.command === "quiet") {
-    const mode = slashMeta.args.toLowerCase();
-    const row = await db
-      .prepare("SELECT timezone, quiet_enabled FROM user_preferences WHERE user_id = ?")
-      .bind(userId)
-      .first<{ timezone: string; quiet_enabled: number }>()
-      .catch(() => null);
-    const nextEnabled = mode === "off" ? 0 : mode === "on" ? 1 : row?.quiet_enabled ? 0 : 1;
-    const tz = normalizeTimezone(row?.timezone || timeZone || "Africa/Lagos");
-    await db
-      .prepare(
-        `INSERT INTO user_preferences (user_id, timezone, quiet_enabled, quiet_start, quiet_end, updated_at)
-         VALUES (?, ?, ?, 22, 7, ?)
-         ON CONFLICT(user_id) DO UPDATE SET quiet_enabled = excluded.quiet_enabled, updated_at = excluded.updated_at`
-      )
-      .bind(userId, tz, nextEnabled, now.toISOString())
-      .run()
-      .catch(() => {});
-    return finish(
-      "manage_automation",
-      "completed",
-      nextEnabled
-        ? `**Quiet Hours enabled** (22:00–07:00 ${tz}). Non-critical alerts will batch into your 07:00 Morning Digest.`
-        : "**Quiet Hours disabled.** Proactive alerts will deliver immediately.",
-      { usedTools: ["Quiet Hours"] }
-    );
-  }
   if (slashMeta.command === "cat") {
     const sub = slashMeta.args.toLowerCase();
     const [autoCount, remCount] = await Promise.all([
@@ -4444,9 +4432,15 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
     );
 
     const tags = await loadDelivery(db, rem.id);
-    const held = tags.when === "later" || (inQuiet && tags.when !== "now");
+    const focus = tags.when === "now" ? null : await focusingUntil(db, rem.user_id, now);
+    const held = Boolean(focus) || tags.when === "later" || (inQuiet && tags.when !== "now");
     if (held) {
-      const deliverAfter = tags.when === "later" || !prefs ? await nextBriefAt(db, rem.user_id, now) : computeQuietEndIso(now, prefs.timezone, prefs.quiet_end);
+      const deliverAfter =
+        tags.when === "later" || (inQuiet && !prefs)
+          ? await nextBriefAt(db, rem.user_id, now)
+          : inQuiet && prefs
+            ? computeQuietEndIso(now, prefs.timezone, prefs.quiet_end)
+            : focus!;
       await db
         .prepare(
           "INSERT INTO quiet_digest_queue (id, user_id, title, body, url, channels_json, deliver_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -4686,10 +4680,13 @@ async function deliverAutomationNotification(
   const buttons = customButtons ?? (url ? [{ label: buttonLabel || "Open", action: "open_link", url }] : undefined);
   const to: ReadonlyArray<string> = tags.send.length ? tags.send : channels;
   if (tags.when === "later") suppressedByQuiet = true;
+  const focus = tags.when === "now" ? null : await focusingUntil(env.DB, userId, new Date());
+  const quietHeld = suppressedByQuiet;
+  if (focus) suppressedByQuiet = true;
   if (suppressedByQuiet) {
     // Kept for the brief, so a held alert is delayed and never lost.
     const now = new Date();
-    await holdForBrief(env.DB, { id: `qd-${ref ?? userId}-${now.getTime()}`, userId, title, body, url, channels: to }, await nextBriefAt(env.DB, userId, now), now).catch(() => {});
+    await holdForBrief(env.DB, { id: `qd-${ref ?? userId}-${now.getTime()}`, userId, title, body, url, channels: to }, focus && !quietHeld ? focus : await nextBriefAt(env.DB, userId, now), now).catch(() => {});
   } else if (tags.send.length) {
     await sendToChannels(env.DB, userId, tags.send, title, body, url, buttons);
   }
@@ -7519,9 +7516,10 @@ async function runD1BackgroundWatchers(env: WorkerEnv, singleTaskId?: string) {
         const tags = await loadDelivery(env.DB, task.id);
         const title = `Annie Watcher: ${res.domain}`;
         const short = `${res.title} changed \u2014 ${res.summary.slice(0, 140)}`;
-        if (tags.when === "later") {
+        const focus = tags.when === "now" ? null : await focusingUntil(env.DB, task.user_id, new Date());
+        if (tags.when === "later" || focus) {
           const at = new Date();
-          await holdForBrief(env.DB, { id: `qd-${task.id}-${at.getTime()}`, userId: task.user_id, title, body: short, url: task.url, channels: tags.send.length ? tags.send : ["push"] }, await nextBriefAt(env.DB, task.user_id, at), at);
+          await holdForBrief(env.DB, { id: `qd-${task.id}-${at.getTime()}`, userId: task.user_id, title, body: short, url: task.url, channels: tags.send.length ? tags.send : ["push"] }, tags.when !== "later" && focus ? focus : await nextBriefAt(env.DB, task.user_id, at), at);
           continue;
         }
         if (tags.send.length) {
