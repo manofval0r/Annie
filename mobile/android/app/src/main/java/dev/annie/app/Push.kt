@@ -27,8 +27,6 @@ object Push {
     fun savedToken(context: Context): String? = prefs(context).getString("token", null)
     fun saveToken(context: Context, token: String) = prefs(context).edit().putString("token", token).apply()
 
-    /** Who the server was last told this phone belongs to, so it is told again only when that changes. */
-
     fun canShow(context: Context) =
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
