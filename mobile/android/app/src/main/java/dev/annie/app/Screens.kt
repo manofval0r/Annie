@@ -158,7 +158,7 @@ fun AnnieApp(annie: Annie) {
                 if (!wide && !typing) AnnieBar(tab.ordinal, Tab.entries.map { BarItem(it.label, it.bar) }) { tab = Tab.entries[it] }
             }
         }
-        if (settings) SettingsScreen(annie) { settings = false }
+        if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
       }
     }
@@ -283,6 +283,7 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                 Composer(annie, focus, picks) { drawer.blank = false }
             }
         }
+        if (!empty && !drawer.open) RoamingCat(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 70.dp))
         if (push > 0.dp) Box(Modifier.fillMaxSize().offset(y = push).pointerInput(Unit) { detectTapGestures { drawer.open = false } })
     }
 }

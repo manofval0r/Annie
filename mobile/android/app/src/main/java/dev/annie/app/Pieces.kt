@@ -311,7 +311,7 @@ private fun Row2(name: String, line: String, last: Boolean = false, right: @Comp
 }
 
 @Composable
-fun SettingsScreen(annie: Annie, onBack: () -> Unit) {
+fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit = {}) {
     var deleting by remember { mutableStateOf(false) }
     if (deleting) androidx.compose.material3.AlertDialog(
         onDismissRequest = { deleting = false },
@@ -346,6 +346,10 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit) {
                 Row2("Show the cat", "Turn off for a quieter Annie, with no cat anywhere") { Switch(Prefs.showCat, { Prefs.showCat = it; Prefs.save() }) }
                 Row2("Let her move", "She blinks, waves her tail and gets about") { Switch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
                 Row2("Vibrate", "When you pet her, or you answer her", last = true) { Switch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
+            }
+            Group("Alerts and brief") {
+                Row2("Quiet hours", "Alerts wait until they end", ) { TextButton(onPreferences) { Text("Change", fontWeight = FontWeight.ExtraBold) } }
+                Row2("Daily brief sections", "Choose weather, email, schedule, holidays and spending", last = true) { TextButton(onPreferences) { Text("Choose", fontWeight = FontWeight.ExtraBold) } }
             }
             Group("Account") {
                 Row2("Clear this chat", "Annie keeps what she has remembered") { TextButton({ annie.clearMessages(); onBack() }) { Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) } }

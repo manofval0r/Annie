@@ -41,6 +41,14 @@ private val Light = lightColorScheme(
     error = Color(0xFFB3261E), onError = Color(0xFFFFFFFF),
 )
 
+/** Nunito (SIL Open Font License), one variable file for every weight. */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Nunito = androidx.compose.ui.text.font.FontFamily(
+    listOf(100, 200, 300, 400, 500, 600, 700, 800, 900).map { w ->
+        androidx.compose.ui.text.font.Font(R.font.nunito, FontWeight(w), variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w)))
+    },
+)
+
 private val Type = Typography(
     headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
     titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold),
@@ -49,7 +57,16 @@ private val Type = Typography(
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
     labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-)
+).let { base ->
+    fun TextStyle.n() = copy(fontFamily = Nunito)
+    base.copy(
+        displayLarge = base.displayLarge.n(), displayMedium = base.displayMedium.n(), displaySmall = base.displaySmall.n(),
+        headlineLarge = base.headlineLarge.n(), headlineMedium = base.headlineMedium.n(), headlineSmall = base.headlineSmall.n(),
+        titleLarge = base.titleLarge.n(), titleMedium = base.titleMedium.n(), titleSmall = base.titleSmall.n(),
+        bodyLarge = base.bodyLarge.n(), bodyMedium = base.bodyMedium.n(), bodySmall = base.bodySmall.n(),
+        labelLarge = base.labelLarge.n(), labelMedium = base.labelMedium.n(), labelSmall = base.labelSmall.n(),
+    )
+}
 
 @Composable
 fun AnnieTheme(content: @Composable () -> Unit) {
