@@ -1,3 +1,4 @@
+import { BookingCard } from "./BookingCard";
 import { lazy, Suspense, useState } from "react";
 
 const LivingWeather = lazy(() => import("./LivingWeather"));
@@ -744,32 +745,17 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   }
 
   if (card.type === "web_booking") {
-    const link = card.payUrl && /^https:\/\//i.test(card.payUrl) ? card.payUrl : null;
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[#A8B0B8]/25 bg-[#121419]">
-        <div className="flex items-center justify-between gap-3 border-b border-[#A8B0B8]/15 px-4 py-3">
-          <div className="min-w-0 truncate text-[13.5px] font-extrabold text-[#F4F6F8]">{card.cinemaName}</div>
-          {(card.confirmation || card.amount) && (
-            <div className="shrink-0 text-[15px] font-black text-[#F4F6F8]">{card.confirmation ?? card.amount}</div>
-          )}
-        </div>
-        <ul className="space-y-1 px-4 py-3 text-[12.5px]">
-          {card.steps.map((st, i) => (
-            <li key={i} className="flex justify-between gap-3 text-[#D6DCE2]">
-              <span className="min-w-0">{st.text}</span>
-              <span className={st.done ? "text-emerald-300" : "text-[#A8B0B8]"}>{st.done ? "Done" : "Waiting"}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="border-t border-[#A8B0B8]/15 px-4 py-3 text-[12.5px] text-[#A8B0B8]">
-          {card.message}
-          {card.state === "paying" && link && (
-            <a href={link} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-[40px] items-center rounded-lg bg-[#F4F6F8] px-4 text-[13px] font-extrabold text-[#0D0E11]">
-              Open pay page
-            </a>
-          )}
-        </div>
-      </div>
+      <BookingCard
+        cinemaName={card.cinemaName}
+        siteUrl={card.siteUrl}
+        state={card.state}
+        steps={card.steps}
+        message={card.message}
+        amount={card.amount}
+        confirmation={card.confirmation}
+        payUrl={card.payUrl}
+      />
     );
   }
 
