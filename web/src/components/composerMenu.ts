@@ -1,4 +1,4 @@
-import builtin from "./commands.json";
+import builtin from "./commands.json" with { type: "json" };
 
 /** One shortcut ("/remind"). Same shape as GET /api/commands. */
 export interface Cmd {
