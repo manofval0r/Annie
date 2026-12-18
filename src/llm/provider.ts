@@ -301,7 +301,7 @@ export function parseIntentDeterministic(rawText: string, now = new Date(), tz =
 
   // 4e. Agent-to-Agent (A2A) Venue Booking, Cinema Seats/Tickets & External Agent Delegation
   if (
-    /\b(book\s+(?:a\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|prices?\s+of\s+(?:\w+\s+)?tickets?|tickets?\s+(?:to|for)\b|what\s+theat(?:re|er)\s+near\s+me|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
+    /\b(book\s+(?:(?:a|an|\d+|one|two|three|four|five|six)\s+)?(?:(?:cinema|movie)\s+)?(?:table|dinner|lunch|restaurant|tickets?|seats?|movie|cinema)|reserve\s+(?:a\s+)?(?:table|seats?)|available\s+seats?|check\s+(?:theater|theatre|cinema|movie)\s+seats?|prices?\s+of\s+(?:\w+\s+)?tickets?|tickets?\s+(?:to|for)\b|what\s+theat(?:re|er)\s+near\s+me|ask\s+agent|talk\s+to\s+agent|a2a\s+agent)\b/i.test(
       lower
     )
   ) {

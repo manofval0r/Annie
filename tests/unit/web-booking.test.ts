@@ -114,3 +114,40 @@ describe("runWebBooking", () => {
     expect(card.state).toBe("stopped");
   });
 });
+
+describe("book_venue routing in the worker", () => {
+  it("says plainly when the website browser is not available, and books nothing", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { DatabaseSync } = await import("node:sqlite");
+    const { signSessionToken } = await import("../../src/core/session.js");
+    const { default: worker } = await import("../../src/worker.js");
+    const sql = new DatabaseSync(":memory:");
+    for (const f of readdirSync("migrations").sort()) sql.exec(readFileSync(`migrations/${f}`, "utf8"));
+    const stmt = (query: string, args: unknown[] = []) => ({
+      bind: (...v: unknown[]) => stmt(query, v),
+      first: async () => (sql.prepare(query).get(...(args as never[])) as never) ?? null,
+      all: async () => ({ results: sql.prepare(query).all(...(args as never[])) as never[] }),
+      run: async () => ({ meta: { changes: Number(sql.prepare(query).run(...(args as never[])).changes) } }),
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+    const prev = process.env.CINEMAS;
+    process.env.CINEMAS = JSON.stringify([{ id: "genesis", name: "Genesis Cinemas", kind: "website", siteUrl: "https://genesisdeluxecinemas.com", aliases: ["genesis"], default: true }]);
+    try {
+      const res = await worker.fetch(
+        new Request("https://annie.test/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: `annie_session=${signSessionToken("usr-a")}` },
+          body: JSON.stringify({ text: "book 2 cinema tickets at Genesis for Friday 7pm", senderId: "x" }),
+        }),
+        { DB: { prepare: (q: string) => stmt(q) }, CINEMAS: process.env.CINEMAS } as never
+      );
+      const body = (await res.json()) as { reply?: string; intent?: string };
+      expect(body.reply ?? "").toMatch(/website browser is not switched on|Genesis/i);
+      expect((sql.prepare("SELECT COUNT(*) AS n FROM a2a_bookings").get() as { n: number }).n).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      if (prev === undefined) delete process.env.CINEMAS;
+      else process.env.CINEMAS = prev;
+    }
+  }, 30_000);
+});

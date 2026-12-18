@@ -147,10 +147,48 @@ async function searchBrave(query: string, apiKey: string, signal?: AbortSignal):
   }
 }
 
+/** Optional keyed search (Exa: meaning-based search, free monthly credit). Returns [] on any problem so the free tiers take over. */
+async function searchExa(query: string, apiKey: string, signal?: AbortSignal): Promise<WebSearchItem[]> {
+  const url = "https://api.exa.ai/search";
+  if (!apiKey || !isUrlAllowed(url).allowed) return [];
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify({ query, type: "auto", contents: { highlights: true } }),
+      signal: signal ?? AbortSignal.timeout(10_000),
+      redirect: "manual",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { results?: Array<{ title?: string; url?: string; highlights?: string[] }> };
+    const out: WebSearchItem[] = [];
+    for (const item of data.results ?? []) {
+      if (out.length >= 6) break;
+      if (!item?.url || !item.title || !/^https:\/\//i.test(item.url)) continue;
+      let domain = "";
+      try {
+        domain = new URL(item.url).hostname.replace(/^www\./, "");
+      } catch {
+        continue;
+      }
+      if (out.some((r) => r.url === item.url)) continue;
+      out.push({
+        title: sanitiseExternalData(decodeEntities(item.title)).clean.slice(0, 140),
+        url: item.url,
+        domain,
+        snippet: sanitiseExternalData(decodeEntities((item.highlights ?? []).join("\n"))).clean.slice(0, 260),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function searchWebOpen(
   query: string,
   signal?: AbortSignal,
-  options?: { searxngUrl?: string; tavilyKey?: string; braveKey?: string }
+  options?: { searxngUrl?: string; tavilyKey?: string; braveKey?: string; exaKey?: string }
 ): Promise<WebSearchResponse> {
   const cleanQuery = query.trim().slice(0, 200);
   if (!cleanQuery) return { query: "", results: [], source: "duckduckgo" };
@@ -165,6 +203,10 @@ export async function searchWebOpen(
   // -0.5 Brave (hosted, free plan, only when a key is configured)
   const brave = await searchBrave(cleanQuery, (options?.braveKey ?? process.env.BRAVE_API_KEY ?? "").trim(), signal);
   if (brave.length > 0) return { query: cleanQuery, results: brave, source: "Brave" };
+
+  // -0.25 Exa (hosted, free monthly credit, only when a key is configured)
+  const exa = await searchExa(cleanQuery, (options?.exaKey ?? process.env.EXA_API_KEY ?? "").trim(), signal);
+  if (exa.length > 0) return { query: cleanQuery, results: exa, source: "Exa" };
 
   // 0. Optional Self-Hosted SearXNG JSON API (unthrottled multi-engine metasearch when SEARXNG_URL is configured)
   const searxBase = (options?.searxngUrl || process.env.SEARXNG_URL || "").trim().replace(/\/+$/, "");

@@ -96,3 +96,26 @@ export function isDemoAgentUrl(url: string): boolean {
     return false;
   }
 }
+
+export type CinemaRoute =
+  | { route: "agent"; cinema: CinemaEntry; agentUrl: string; viaDefault: boolean }
+  | { route: "website"; cinema: CinemaEntry; siteUrl: string; viaDefault: boolean }
+  | { route: "none" };
+
+const CINEMA_WORDS = /\b(?:cinema|cinemas|movie|movies|film|films|imax|screening|showtime|showtimes|ticket|tickets)\b/i;
+const NOT_CINEMA = /\b(?:restaurant|table for|dinner|lunch|brunch|reservation)\b/i;
+
+/** Decides how a cinema request is booked: through the cinema's agent, or through its website. */
+export function routeCinemaBooking(prompt: string, registry: CinemaEntry[]): CinemaRoute {
+  const pick = pickCinema(prompt, registry);
+  const named = pick.cinema && !pick.viaDefault;
+  if (!pick.cinema) return { route: "none" };
+  if (!named && (!CINEMA_WORDS.test(prompt) || NOT_CINEMA.test(prompt))) return { route: "none" };
+  if (pick.cinema.kind === "agent" && pick.cinema.agentUrl && !isDemoAgentUrl(pick.cinema.agentUrl)) {
+    return { route: "agent", cinema: pick.cinema, agentUrl: pick.cinema.agentUrl, viaDefault: pick.viaDefault };
+  }
+  if (pick.cinema.kind === "website" && pick.cinema.siteUrl) {
+    return { route: "website", cinema: pick.cinema, siteUrl: pick.cinema.siteUrl, viaDefault: pick.viaDefault };
+  }
+  return { route: "none" };
+}

@@ -47,6 +47,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "html.duckduckgo.com",
   "api.tavily.com",
   "api.search.brave.com",
+  "api.exa.ai",
   "api.duckduckgo.com",
   "news.google.com",
   "ntfy.sh",

@@ -75,7 +75,8 @@ import {
   handleRestaurantA2ARpc,
   runA2ANegotiation,
 } from "./tools/a2a.js";
-import { isDemoAgentUrl } from "./tools/cinemas.js";
+import { isDemoAgentUrl, parseCinemaRegistry, routeCinemaBooking } from "./tools/cinemas.js";
+import { runWebBooking } from "./tools/web-booking.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments, sniffKind } from "./tools/attachments.js";
 import { suggestPrompts } from "./core/suggestions.js";
@@ -211,6 +212,8 @@ interface WorkerEnv {
   SEARXNG_URL?: string;
   TAVILY_API_KEY?: string;
   BRAVE_API_KEY?: string;
+  EXA_API_KEY?: string;
+  CINEMAS?: string;
   BROWSER_CDP_URL?: string;
 }
 
@@ -247,6 +250,8 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "SEARXNG_URL",
   "TAVILY_API_KEY",
   "BRAVE_API_KEY",
+  "EXA_API_KEY",
+  "CINEMAS",
   "AI_GATEWAY_URL",
   "BROWSER_CDP_URL",
 ];
@@ -3857,8 +3862,40 @@ async function runD1Pipeline(
 
   if (parsed.intent === "book_venue") {
     const prompt = String(parsed.params.prompt || sanitised.clean);
-    const externalAgentUrl = typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined;
+    const paramAgentUrl = typeof parsed.params.externalAgentUrl === "string" ? parsed.params.externalAgentUrl : undefined;
     const origin = extra.origin || "https://anny-bre.pages.dev";
+
+    // Cinemas: one with an agent is booked through the agent; one without is booked through its own website.
+    const cinemaRoute = paramAgentUrl ? ({ route: "none" } as const) : routeCinemaBooking(prompt, parseCinemaRegistry(process.env.CINEMAS));
+    const externalAgentUrl = paramAgentUrl ?? (cinemaRoute.route === "agent" ? cinemaRoute.agentUrl : undefined);
+    if (cinemaRoute.route === "website") {
+      if (!extra.browserBinding && !process.env.BROWSER_CDP_URL) {
+        return finish(
+          parsed.intent,
+          "completed",
+          `I would book this through **${cinemaRoute.cinema.name}**'s website, but my website browser is not switched on here yet. Nothing was booked.`,
+          { usedTools: ["Web booking"] }
+        );
+      }
+      const viaNote = cinemaRoute.viaDefault ? ` You did not name a cinema, so I used ${cinemaRoute.cinema.name}.` : "";
+      const card = await runWebBooking({
+        cinema: cinemaRoute.cinema,
+        goal: prompt,
+        browse: runInteractiveBrowserTask,
+        browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL },
+        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10),
+        onUpdate: (c) => {
+          void notifyUserHub(extra.userHub, userId, { type: "web_booking_update", runId, card: c });
+        },
+      });
+      await d1AppendAudit(db, {
+        runId,
+        actor: "browser",
+        type: "web_booking",
+        summary: `Web booking on ${cinemaRoute.cinema.name}: ${card.state}${card.amount ? ` ${card.amount}` : ""}`,
+      });
+      return finish(parsed.intent, "completed", `${card.message}${viaNote}`, { usedTools: ["Web booking", cinemaRoute.cinema.name], card });
+    }
 
     // Gather user's busy hours today/tomorrow from reminders + Google Calendar so A2A negotiation avoids conflicts
     const dayStart = localDayStart(now, timeZone);

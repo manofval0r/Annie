@@ -685,6 +685,8 @@ export interface InteractiveTaskOptions {
   allowPersonalData?: boolean;
   signal?: AbortSignal;
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
+  /** Called before each step is planned, with the steps so far. For live progress cards. */
+  onStep?: (trace: BrowserStepTrace[]) => void;
 }
 
 const OBSERVE_PAGE_SCRIPT = `(() => {
@@ -935,6 +937,7 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        options.onStep?.([...trace]);
         const action = await options.planNextAction(obs, trace);
         if (!action || action.type === "done") {
           trace.push({ step, action: "done", url: obs.url, title: obs.title });
