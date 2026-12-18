@@ -169,3 +169,40 @@ fn messages_carry_the_subject_group_the_server_gave_them() {
     assert!(m[1].small_talk);
     assert_eq!((m[2].group_id.as_str(), m[2].group_name.as_str()), ("", ""));
 }
+
+const FILE_REPLY: Reply = Ok((200, r#"{"runId":"r-7","reply":"That is a receipt.","followUps":["Thanks"],"attachments":[{"name":"r.png","kind":"image"}],"attachmentErrors":["big.txt: too large (the limit is 200 KB for text files)."]}"#));
+
+#[test]
+fn files_go_up_with_the_message_and_the_answer_joins_the_chat() {
+    let p = signed_in(vec![FILE_REPLY]);
+    let files = vec![Upload { name: "r.png".into(), data: vec![0x89, 0x50, 0x4e, 0x47] }];
+    let problems = p.session.send_files("What is this?".into(), files, AT.into(), "Africa/Lagos".into()).unwrap();
+    assert_eq!(problems, ["big.txt: too large (the limit is 200 KB for text files)."]);
+    assert_eq!(texts(&p), ["What is this?", "That is a receipt."]);
+    let sent = seen(&p).pop().unwrap();
+    assert!(sent.starts_with("POST /api/attachments"), "{sent}");
+    assert!(sent.contains("multipart/form-data; boundary="), "{sent}");
+    assert!(sent.contains("name=\"message\""), "{sent}");
+    assert!(sent.contains("What is this?"), "{sent}");
+    assert!(sent.contains("filename=\"r.png\""), "{sent}");
+}
+
+#[test]
+fn a_file_name_cannot_break_out_of_its_part() {
+    let p = signed_in(vec![FILE_REPLY]);
+    let files = vec![Upload { name: "a\"\r\nContent-Disposition: x.png".into(), data: vec![1] }];
+    p.session.send_files("hi".into(), files, AT.into(), "UTC".into()).unwrap();
+    let sent = seen(&p).pop().unwrap();
+    assert!(!sent.contains("\r\nContent-Disposition: x.png"), "{sent}");
+}
+
+#[test]
+fn at_most_four_files_go_and_nothing_goes_offline() {
+    let p = signed_in(vec![FILE_REPLY, Err(AnnieError::Offline)]);
+    let five: Vec<Upload> = (0..5).map(|i| Upload { name: format!("f{i}.txt"), data: vec![b'a'] }).collect();
+    p.session.send_files("hi".into(), five, AT.into(), "UTC".into()).unwrap();
+    let sent = seen(&p).pop().unwrap();
+    assert_eq!(sent.matches("filename=").count(), 4);
+    assert_eq!(p.session.send_files("again".into(), vec![], AT.into(), "UTC".into()), Err(AnnieError::Offline));
+    assert_eq!(texts(&p), ["hi", "That is a receipt."], "an offline attempt leaves nothing half-sent in the chat");
+}

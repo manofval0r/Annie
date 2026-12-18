@@ -367,9 +367,10 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
         val text = annie.draft
         annie.draft = ""
         sent()
-        // The server takes only PDFs so far, so photos and files wait for its next update.
-        if (picks.isNotEmpty()) { annie.notice = "Files can't be sent yet. Sending your message without them."; picks.clear() }
-        annie.send(text)
+        if (picks.isNotEmpty()) {
+            annie.sendWithFiles(text, picks.toList())
+            picks.clear()
+        } else annie.send(text)
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AttachButton(picks)

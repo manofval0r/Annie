@@ -32,6 +32,33 @@ pub struct Message {
     pub small_talk: bool,
 }
 
+/// A photo, PDF or text file to send with a message.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Upload {
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
+/// The server reads at most this many files in one message.
+const MAX_FILES: usize = 4;
+
+fn multipart(boundary: &str, text: &str, files: &[Upload]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut part = |headers: String, data: &[u8]| {
+        out.extend_from_slice(format!("--{boundary}\r\n{headers}\r\n\r\n").as_bytes());
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\r\n");
+    };
+    part("Content-Disposition: form-data; name=\"message\"".into(), text.as_bytes());
+    for f in files.iter().take(MAX_FILES) {
+        // A name is only a label. Quotes and line breaks in it would end the header early.
+        let name: String = f.name.chars().map(|c| if c.is_control() || c == '"' || c == '\\' { '_' } else { c }).take(120).collect();
+        part(format!("Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream"), &f.data);
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    out
+}
+
 /// What happens while Annie works on a reply. Called from a background thread.
 #[uniffi::export(with_foreign)]
 pub trait Progress: Send + Sync {
@@ -197,6 +224,19 @@ impl Session {
             drop(chat);
             result?;
         }
+    }
+
+    /// Sends a message with up to four files, right now. Needs a connection: files are never saved for later.
+    /// Returns anything the server could not read, in words to show. Call off the main thread.
+    pub fn send_files(&self, text: String, files: Vec<Upload>, at: String, time_zone: String) -> Result<Vec<String>, AnnieError> {
+        let _turn = lock(&self.sending);
+        let owner = self.owner();
+        let boundary = format!("annie{}", &new_id()[4..]);
+        let body = multipart(&boundary, &text, &files);
+        let reply: Value = parse(&self.upload("/api/attachments", &format!("multipart/form-data; boundary={boundary}"), &body)?)?;
+        let q = Queued { id: new_id(), text, at, time_zone };
+        self.remember(owner, &q, Some(&reply));
+        Ok(reply.list("attachmentErrors").iter().filter_map(|e| Some(e.as_str()?.to_string())).collect())
     }
 
     /// Sends a yes or no to an approval right now. It is never saved for later.

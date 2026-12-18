@@ -216,12 +216,24 @@ fun AttachButton(picks: MutableList<Pick>) {
         }
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
+    var shot by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        shot?.let { if (ok && picks.size < 4) picks.add(Pick("Photo.jpg", it)) }
+        shot = null
+    }
+    val takePhoto = {
+        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", java.io.File.createTempFile("shot", ".jpg", dir))
+        shot = uri
+        camera.launch(uri)
+    }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
     Box {
         Surface({ menu = true }, Modifier.size(52.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Box(contentAlignment = Alignment.Center) { Icon(Line.Clip, "Attach a file", Modifier.size(24.dp)) }
         }
         DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text("Camera", fontWeight = FontWeight.ExtraBold) }, { menu = false; takePhoto() }, leadingIcon = { Icon(Line.Photo, null) })
             DropdownMenuItem({ Text("Photo", fontWeight = FontWeight.ExtraBold) }, { menu = false; photo.launch("image/*") }, leadingIcon = { Icon(Line.Photo, null) })
             DropdownMenuItem({ Text("File", fontWeight = FontWeight.ExtraBold) }, { menu = false; file.launch("*/*") }, leadingIcon = { Icon(Line.File, null) })
         }

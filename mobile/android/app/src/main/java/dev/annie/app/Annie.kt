@@ -29,6 +29,7 @@ import uniffi.annie_core.ScreenData
 import uniffi.annie_core.Session
 import uniffi.annie_core.Update
 import uniffi.annie_core.downloadUpdate
+import uniffi.annie_core.Upload
 import uniffi.annie_core.findUpdate
 import uniffi.annie_core.isDecision
 
@@ -190,9 +191,27 @@ class Annie private constructor(private val context: Context) {
         if (clean.isEmpty()) return
         if (isDecision(clean)) return decide(clean)
         run {
+            finishClear()
             work { session.write(clean, now(), zone()) }
             messages = shown()
             if (working == null) deliver()
+        }
+    }
+
+    /** Sends the message with its files right now. Files need a connection and are never queued. */
+    fun sendWithFiles(text: String, picks: List<Pick>) {
+        if (!online) { notice = "Connect to send files."; return }
+        run {
+            val files = work {
+                picks.mapNotNull { p ->
+                    runCatching { context.contentResolver.openInputStream(p.uri)?.use { Upload(p.name, it.readBytes()) } }.getOrNull()
+                }
+            }
+            if (files.size < picks.size) notice = "Some files could not be read and were left out."
+            finishClear()
+            val problems = work { session.sendFiles(text.trim().ifEmpty { "What is this?" }, files, now(), zone()) }
+            messages = shown()
+            if (problems.isNotEmpty()) notice = problems.first()
         }
     }
 
@@ -264,6 +283,14 @@ class Annie private constructor(private val context: Context) {
             clearing = false
             messages = shown()
         }
+    }
+
+    /** A new message must not be swept away by a clear that is still waiting, so the clear happens first. */
+    private suspend fun finishClear() {
+        if (!clearing) return
+        clearJob?.cancel()
+        try { work { session.clearMessages() } } catch (e: AnnieException) { notice = explain(e) }
+        clearing = false
     }
 
     fun undoClear() {

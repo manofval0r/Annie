@@ -20,6 +20,8 @@ pub(crate) struct Request<'a> {
     pub url: &'a str,
     pub auth: &'a Auth,
     pub json: Option<&'a str>,
+    /// Any other body, with its content type. Used for files.
+    pub raw: Option<(&'a str, &'a [u8])>,
 }
 
 #[derive(Default)]
@@ -73,13 +75,18 @@ fn run(agent: &ureq::Agent, req: &Request) -> Result<http::Response<ureq::Body>,
         Auth::Bearer(token) => builder.header("Authorization", format!("Bearer {token}")),
         Auth::Cookie(cookie) => builder.header("Cookie", cookie),
     };
-    let result = match req.json {
-        Some(json) => builder
+    let result = match (req.json, req.raw) {
+        (Some(json), _) => builder
             .header("Content-Type", "application/json")
             .body(json.to_string())
             .map_err(ureq::Error::from)
             .and_then(|r| agent.run(r)),
-        None => builder.body(()).map_err(ureq::Error::from).and_then(|r| agent.run(r)),
+        (None, Some((kind, bytes))) => builder
+            .header("Content-Type", kind)
+            .body(bytes.to_vec())
+            .map_err(ureq::Error::from)
+            .and_then(|r| agent.run(r)),
+        (None, None) => builder.body(()).map_err(ureq::Error::from).and_then(|r| agent.run(r)),
     };
     result.map_err(|_| AnnieError::Offline)
 }
