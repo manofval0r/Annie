@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -136,10 +137,6 @@ fun AnnieApp(annie: Annie) {
             annie.notice = null
         }
     }
-    // Clearing waits 5 seconds on purpose, so there is time to take it back.
-    LaunchedEffect(annie.clearing) {
-        if (annie.clearing && snackbar.showSnackbar("Chat cleared", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short) == androidx.compose.material3.SnackbarResult.ActionPerformed) annie.undoClear()
-    }
     BackHandler(settings || drawer.open || tab != Tab.Chat) { if (settings) settings = false else if (drawer.open) drawer.open = false else tab = Tab.Chat }
     val toChat = { tab = Tab.Chat }
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
@@ -167,6 +164,7 @@ fun AnnieApp(annie: Annie) {
                 if (!wide && !typing) AnnieBar(tab.ordinal, Tab.entries.map { BarItem(it.label, it.bar) }) { tab = Tab.entries[it] }
             }
         }
+        UndoBar(annie.clearing, annie.clearingEndsAt, annie::undoClear, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 132.dp, start = 16.dp, end = 16.dp))
         if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
       }
