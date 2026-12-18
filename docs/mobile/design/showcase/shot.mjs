@@ -22,7 +22,7 @@ try {
     const key = `${s.w}x${s.h}x${s.dpr || 1}`;
     if (key !== size) { size = key; await send('Emulation.setDeviceMetricsOverride', { width: s.w, height: s.h, deviceScaleFactor: s.dpr || 1, mobile: false }); await send('Page.navigate', { url: pathToFileURL(join(here, process.env.PAGE || 'showcase.html')).href }); await sleep(3500); }
     const r = await send('Runtime.evaluate', { expression: `(async()=>{while(!window.annie)await new Promise(r=>setTimeout(r,200));${s.js || ''}})()`, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) console.log('EVAL', s.name, r.result.exceptionDetails.exception?.description);
-    if (r.result?.result?.value !== undefined) console.log(s.name || 'raw', JSON.stringify(r.result.result.value));
+    const val = r.result?.result?.value; if (s.save && typeof val === 'string' && val.startsWith('data:')) { writeFileSync(s.save, Buffer.from(val.split(',')[1], 'base64')); console.log('saved', s.save); } /* savePng */ else if (val !== undefined) console.log(s.name || 'raw', JSON.stringify(val).slice(0, 4000));
     await sleep(s.wait ?? 700);
     if (s.name) { const p = await send('Page.captureScreenshot', { format: 'png', ...(s.clip ? { clip: { ...s.clip, scale: 1 } } : {}) }); writeFileSync(join(out, s.name + '.png'), Buffer.from(p.result.data, 'base64')); }
   }
