@@ -549,7 +549,7 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
-                items(data?.sections.orEmpty()) { SectionView(it, enabled, onAction) }
+                items(data?.sections.orEmpty()) { if (screen == Screen.INTEGRATIONS && it.title == "Services") ServiceWall(it, enabled, onAction) else SectionView(it, enabled, onAction) }
             }
         }
     }

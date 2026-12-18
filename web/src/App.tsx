@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
 import { Onboarding } from "./components/Onboarding";
+import { ServiceWall } from "./components/ServiceWall";
 import { PixelAnnie } from "./components/PixelAnnie";
 import {
   CalendarIcon,
@@ -1445,6 +1446,13 @@ export default function App() {
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
   };
 
+  // For the friends block on Integrations.
+  const [peerContacts, setPeerContacts] = useState(0);
+  useEffect(() => {
+    if (tab !== "integrations") return;
+    fetch("/api/peers").then((r) => r.json() as Promise<{ contacts?: unknown[] }>).then((d) => setPeerContacts(d.contacts?.length ?? 0)).catch(() => {});
+  }, [tab]);
+
   const connectedKeys = useMemo(() => {
     const set = new Set(connections.map((c) => c.provider));
     if (mcpConfigured) set.add("mcp");
@@ -2239,69 +2247,20 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Welcome to the Integration Family Spotlight Carousel */}
-                <SpotlightCard className="mb-6 p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="max-w-3xl">
-                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].eyebrow}
-                      </div>
-                      <div className="mt-1 text-[17px] font-extrabold text-[var(--a-ink)]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].title}
-                      </div>
-                      <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--a-ink)]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].desc}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 self-end">
-                      {INTEGRATION_SPOTLIGHTS.map((s, i) => (
-                        <button
-                          key={s.title}
-                          type="button"
-                          onClick={() => setSpotlightIdx(i)}
-                          aria-label={`Spotlight ${i + 1}`}
-                          className={`h-2 rounded-full transition-all ${
-                            spotlightIdx === i ? "w-6 bg-[var(--a-inv)]" : "w-2 bg-[var(--a-mute)]/35 hover:bg-[var(--a-ink)]"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </SpotlightCard>
-
-                {/* Quick Setup Strip: 2x2 Balanced Grid */}
-                <div className="mb-6 grid gap-4 lg:grid-cols-2">
-                  <form
-                    onSubmit={(e) => void handleSaveHomePlace(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
-                  >
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                        Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
-                      </div>
-                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
-                        Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={homeAddress}
-                        onChange={(e) => setHomeAddress(e.target.value)}
-                        placeholder="City or address (e.g. Ikeja, Lagos)"
-                        aria-label="Home city or address"
-                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
-                      />
-                      <button
-                        type="submit"
-                        disabled={savingHome || !homeAddress.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
-                      >
-                        {savingHome ? "Saving..." : "Save Home"}
-                      </button>
-                    </div>
-                  </form>
-
+                {/* Services, as a wall of blocks. Each opens to what she may do and how to connect. */}
+                <ServiceWall
+                  services={[
+                    {
+                      id: "google", name: "Google", line: "Gmail, Calendar and Search Console", connected: googleConnected,
+                      can: "Read your email, calendar and site stats. She asks before sending.",
+                      body: (
+                        <button type="button" onClick={() => void handleGoogleConnect()} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">{googleConnected ? "Reconnect Google" : "Connect Google"}</button>
+                      ),
+                    },
+                    {
+                      id: "github", name: "GitHub", line: "Private repos, read only", connected: connectedKeys.has("github"),
+                      can: "Read your repositories, issues and pull requests.", onOpen: () => setCredProvider("github"),
+                      body: (
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2349,7 +2308,188 @@ export default function App() {
                       </button>
                     </div>
                   </form>
-
+                      ),
+                    },
+                    {
+                      id: "discord", name: "Discord", line: "Posts your alerts to a channel", connected: discordConfigured,
+                      can: "Post your alerts to one channel.", onOpen: () => setCredProvider("discord_webhook"),
+                      body: (
+                  <form
+                    onSubmit={(e) => void handleSaveCredential(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Vault Keys &amp; Webhooks
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
+                        </p>
+                      </div>
+                      {discordConfigured && (
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
+                          Discord Ready
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Credential provider"
+                        value={credProvider}
+                        onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
+                      >
+                        <option value="github">GitHub PAT</option>
+                        <option value="treg">Treg Token</option>
+                        <option value="discord_webhook">Discord Webhook</option>
+                      </select>
+                      <input
+                        type="password"
+                        value={credToken}
+                        onChange={(e) => setCredToken(e.target.value)}
+                        placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
+                        aria-label="Token or webhook URL"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCred || !credToken.trim()}
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+                      ),
+                    },
+                    {
+                      id: "calendar", name: "Apple Calendar", line: "iCloud, Fastmail, Nextcloud", connected: !!caldavAccount,
+                      can: "Read your events.",
+                      body: (
+                  <form
+                    onSubmit={(e) => void handleConnectCaldav(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Apple iCloud / CalDAV
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          {caldavAccount
+                            ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
+                            : "Sync Apple Calendar events using an App-Specific Password."}
+                        </p>
+                      </div>
+                      {caldavAccount && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectCaldav()}
+                          className="rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]/50"
+                        >
+                          Disconnect
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="url"
+                        value={caldavServer}
+                        onChange={(e) => setCaldavServer(e.target.value)}
+                        placeholder="https://caldav.icloud.com"
+                        aria-label="CalDAV server URL"
+                        className="min-h-[42px] w-44 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <input
+                        type="text"
+                        value={caldavUser}
+                        onChange={(e) => setCaldavUser(e.target.value)}
+                        placeholder="Apple ID email"
+                        aria-label="CalDAV username or Apple ID"
+                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <input
+                        type="password"
+                        value={caldavPass}
+                        onChange={(e) => setCaldavPass(e.target.value)}
+                        placeholder="App password"
+                        aria-label="CalDAV app-specific password"
+                        className="min-h-[42px] w-32 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCaldav ? "Syncing..." : "Connect"}
+                      </button>
+                    </div>
+                    {caldavError && (
+                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
+                        {caldavError}
+                      </div>
+                    )}
+                  </form>
+                      ),
+                    },
+                    {
+                      id: "treg", name: "Treg", line: "TikTok stats and SEO data", connected: connectedKeys.has("treg"),
+                      can: "Look up TikTok stats and SEO data when you ask.", onOpen: () => setCredProvider("treg"),
+                      body: (
+                  <form
+                    onSubmit={(e) => void handleSaveCredential(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Vault Keys &amp; Webhooks
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
+                        </p>
+                      </div>
+                      {discordConfigured && (
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
+                          Discord Ready
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Credential provider"
+                        value={credProvider}
+                        onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
+                      >
+                        <option value="github">GitHub PAT</option>
+                        <option value="treg">Treg Token</option>
+                        <option value="discord_webhook">Discord Webhook</option>
+                      </select>
+                      <input
+                        type="password"
+                        value={credToken}
+                        onChange={(e) => setCredToken(e.target.value)}
+                        placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
+                        aria-label="Token or webhook URL"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCred || !credToken.trim()}
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+                      ),
+                    },
+                    {
+                      id: "tools", name: "Tool servers", line: "Any tool a server offers", connected: mcpServers.length > 0,
+                      can: "Use any tool the server offers.",
+                      body: (
                   <form
                     onSubmit={(e) => void handleAddMcpClient(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2416,70 +2556,48 @@ export default function App() {
                       </div>
                     )}
                   </form>
+                      ),
+                    },
+                    {
+                      id: "friends", name: "Friends’ Annies", line: "Find a time together", connected: peerContacts > 0,
+                      can: "Compare free times with a friend’s Annie. Neither sees the other’s calendar.",
+                      body: (
+                        <button type="button" onClick={() => setTab("reminders")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">Add a friend in Autopilot</button>
+                      ),
+                    },
+                  ]}
+                />
 
+                <div className="my-6">
                   <form
-                    onSubmit={(e) => void handleConnectCaldav(e)}
+                    onSubmit={(e) => void handleSaveHomePlace(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
-                          Apple iCloud / CalDAV
-                        </div>
-                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
-                          {caldavAccount
-                            ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
-                            : "Sync Apple Calendar events using an App-Specific Password."}
-                        </p>
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                        Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
                       </div>
-                      {caldavAccount && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDisconnectCaldav()}
-                          className="rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]/50"
-                        >
-                          Disconnect
-                        </button>
-                      )}
+                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                        Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
+                      </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="url"
-                        value={caldavServer}
-                        onChange={(e) => setCaldavServer(e.target.value)}
-                        placeholder="https://caldav.icloud.com"
-                        aria-label="CalDAV server URL"
-                        className="min-h-[42px] w-44 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
-                      />
+                    <div className="flex gap-2">
                       <input
                         type="text"
-                        value={caldavUser}
-                        onChange={(e) => setCaldavUser(e.target.value)}
-                        placeholder="Apple ID email"
-                        aria-label="CalDAV username or Apple ID"
-                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
-                      />
-                      <input
-                        type="password"
-                        value={caldavPass}
-                        onChange={(e) => setCaldavPass(e.target.value)}
-                        placeholder="App password"
-                        aria-label="CalDAV app-specific password"
-                        className="min-h-[42px] w-32 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                        value={homeAddress}
+                        onChange={(e) => setHomeAddress(e.target.value)}
+                        placeholder="City or address (e.g. Ikeja, Lagos)"
+                        aria-label="Home city or address"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
-                        disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                        disabled={savingHome || !homeAddress.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
-                        {savingCaldav ? "Syncing..." : "Connect"}
+                        {savingHome ? "Saving..." : "Save Home"}
                       </button>
                     </div>
-                    {caldavError && (
-                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
-                        {caldavError}
-                      </div>
-                    )}
                   </form>
                 </div>
 
