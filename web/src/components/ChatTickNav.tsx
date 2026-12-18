@@ -8,6 +8,8 @@ export interface ChatTurnAnchor {
   group?: string;
   channel?: string;
   isMajor?: boolean;
+  /** Small talk: a short notch on the dial. */
+  minor?: boolean;
 }
 
 interface ChatTickNavProps {
