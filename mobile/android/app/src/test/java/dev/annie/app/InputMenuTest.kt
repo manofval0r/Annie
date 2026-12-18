@@ -17,7 +17,7 @@ class InputMenuTest {
 
     @Test fun hashOpensAtStartOrAfterSpaceNeverInAddress() {
         val t = InputMenu.trigger("call Tobi #u", true)
-        assertNotNull(t); assertEquals("u", t!!.query); assertEquals(11, t.start)
+        assertNotNull(t); assertEquals("u", t!!.query); assertEquals(10, t.start)
         assertEquals(0, InputMenu.trigger("#", false)!!.start)
         assertNull(InputMenu.trigger("https://x.com/page#top", false))
     }
@@ -31,7 +31,7 @@ class InputMenuTest {
     @Test fun expandedGroupsEveryShortcutOnce() {
         val m = InputMenu.slash(InputMenu.builtinShortcuts, "", true)
         assertEquals(16, m.rows.size)
-        assertEquals(setOf(0, 5, 9), m.heads.keys.size.let { m.heads.keys })
+        assertEquals(setOf(0, 5, 11), m.heads.keys)
     }
 
     @Test fun filterNamesBeforeDescriptions() {
@@ -42,9 +42,10 @@ class InputMenuTest {
         assertTrue(InputMenu.slash(InputMenu.builtinShortcuts, "inb", false).rows.any { (it as MenuRow.Cmd).s.command == "mail" })
     }
 
-    @Test fun takenTagsLeaveTheMenu() {
-        val m = InputMenu.hash(InputMenu.builtinTags, listOf("urgent"), "", false)
-        assertTrue(m.rows.filterIsInstance<MenuRow.Hash>().none { it.t.tag == "urgent" })
+    @Test fun onlyTagsThatDoSomethingAreOfferedAndTakenOnesLeave() {
+        val tags = { taken: List<String> -> InputMenu.hash(InputMenu.builtinTags, taken, "", false).rows.map { (it as MenuRow.Hash).t.tag } }
+        assertEquals(listOf("telegram", "email", "push", "discord"), tags(emptyList()))
+        assertEquals(listOf("email", "push", "discord"), tags(listOf("telegram")))
     }
 
     @Test fun composeBuildsThePlainText() {

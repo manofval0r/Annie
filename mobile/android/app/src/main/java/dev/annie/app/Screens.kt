@@ -408,7 +408,8 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
         cmd = null
         tags.clear()
         sent()
-        if (picks.isNotEmpty()) {
+        if (text == "/clean" && picks.isEmpty()) annie.clearMessages()
+        else if (picks.isNotEmpty()) {
             val kept = picks.toList()
             picks.clear()
             annie.sendWithFiles(text, kept) { picks.addAll(kept) }
@@ -417,7 +418,11 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     val pick: (MenuRow) -> Unit = { row ->
         when (row) {
             is MenuRow.More -> expanded = true
-            is MenuRow.Cmd -> if (row.s.runsNow && picks.isEmpty()) {
+            is MenuRow.Cmd -> if (row.s.screenAction) {
+                annie.draft = ""
+                cmd = null
+                annie.clearMessages()
+            } else if (row.s.runsNow && picks.isEmpty()) {
                 // Nothing to fill in: it runs straight away.
                 val text = InputMenu.compose(row.s.command, tags, "")
                 annie.draft = ""
@@ -466,7 +471,7 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
                                 field()
                             },
                         )
-                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank()) { Icon(Icons.Send, "Send") }
+                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null) { Icon(Icons.Send, "Send") }
                     }
                 }
             }

@@ -34,10 +34,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** A "/" shortcut. The same list as docs/mobile/commands.json and GET /api/commands. */
-data class Shortcut(val command: String, val description: String, val group: String, val args: String?, val pinned: Boolean, val runsNow: Boolean)
+data class Shortcut(val command: String, val description: String, val group: String, val args: String?, val pinned: Boolean, val runsNow: Boolean, val screenAction: Boolean = false)
 
 /** A "#" tag: it changes how or where Annie answers, or what she looks at. */
-data class Tag(val tag: String, val description: String, val group: String, val pinned: Boolean)
+data class Tag(val tag: String, val description: String, val group: String, val pinned: Boolean, val live: Boolean = true)
 
 /** One selectable line in the menu. */
 sealed interface MenuRow {
@@ -68,21 +68,21 @@ object InputMenu {
     Shortcut("remember", "Keep a note", "Annie", "the note", false, false),
     Shortcut("quiet", "Quiet hours on or off", "Annie", "on or off", false, false),
     Shortcut("cat", "Play with the cat", "Annie", "nap or zoomies", false, false),
-    Shortcut("clean", "Clear the screen", "Annie", null, false, false),
+    Shortcut("clean", "Clear the screen", "Annie", null, false, false, screenAction = true),
     Shortcut("stop", "Stop what I’m doing", "Annie", null, false, true),
     )
     val builtinTags = listOf(
-    Tag("urgent", "Tell me now, even in quiet hours", "How urgent", true),
-    Tag("quiet", "Save it for the morning brief", "How urgent", true),
+    Tag("urgent", "Tell me now, even in quiet hours", "How urgent", true, live = false),
+    Tag("quiet", "Save it for the morning brief", "How urgent", true, live = false),
     Tag("telegram", "Answer me on Telegram", "Send it by", true),
     Tag("email", "Write it as an email", "Send it by", true),
     Tag("push", "Answer as a notification", "Send it by", false),
     Tag("discord", "Answer on Discord", "Send it by", false),
-    Tag("calendar", "Only look in my calendar", "Only look in", false),
-    Tag("gmail", "Only look in my mail", "Only look in", false),
-    Tag("autopilot", "Only look at what I’m watching", "Only look in", false),
-    Tag("home", "Your saved place: Home", "Where", true),
-    Tag("school", "Your saved place: School", "Where", false),
+    Tag("calendar", "Only look in my calendar", "Only look in", false, live = false),
+    Tag("gmail", "Only look in my mail", "Only look in", false, live = false),
+    Tag("autopilot", "Only look at what I’m watching", "Only look in", false, live = false),
+    Tag("home", "Your saved place: Home", "Where", true, live = false),
+    Tag("school", "Your saved place: School", "Where", false, live = false),
     )
     private val cmdGroups = listOf("Plan", "Check", "Annie")
     private val tagGroups = listOf("How urgent", "Where", "Send it by", "Only look in", "Friends")
@@ -122,8 +122,8 @@ object InputMenu {
     }
 
     fun hash(all: List<Tag>, taken: List<String>, q: String, expanded: Boolean): Menu {
-        val free = all.filter { it.tag !in taken }
-        val title = "Tags: how and where I answer"
+        val free = all.filter { it.live && it.tag !in taken }
+        val title = "Send it by"
         if (q.isNotEmpty()) return Menu(rank(free, q, { it.tag }, { it.description }).map { MenuRow.Hash(it) }, emptyMap(), title, false)
         if (expanded) {
             val rows = ArrayList<MenuRow>(); val heads = HashMap<Int, String>()
@@ -135,7 +135,7 @@ object InputMenu {
             }
             return Menu(rows, heads, "All tags", false)
         }
-        val pins = free.filter { it.pinned }.take(5)
+        val pins = if (free.size <= 5) free else free.filter { it.pinned }.take(5)
         val rest = free.size - pins.size
         return Menu(pins.map { MenuRow.Hash(it) } + (if (rest > 0) listOf(MenuRow.More(rest)) else emptyList()), emptyMap(), title, false)
     }
