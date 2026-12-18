@@ -15,11 +15,11 @@ export const ticket = `<article class="card tkt" data-s="held"><div class="tmain
   <div class="perf" aria-hidden="true"></div><div class="stub"><div class="bars">${code('dune')}</div><div><b class="cc">Not booked yet</b><span class="cs">Grand Cinema IMAX</span></div></div></article>`;
 
 // Cinemas with no agent: Annie books through their website, in the background, and says where she is.
-const STEPS = ['Opened palmscinema.ng', 'Picked Dune, 8:30 PM', 'Chose seats F4 and F5', 'Paying ₦9,000'];
+const STEPS = ['Opened palmscinema.ng', 'Picked Dune, 8:30 PM', 'Chose seats F4 and F5', 'Reached the payment page'];
 export const noTicket = `<article class="card tkt bg" data-s="run" data-n="0"><div class="tmain"><div class="film"><span>Palms Cinema · through their website</span><h3>Dune</h3></div><div class="tfacts"><div><small>Tonight</small><b>8:30<small>PM</small></b></div><div><small>Seats</small><b>F4, F5</b></div></div></div>
   <div class="tbody"><div class="bgs">${badge('busy', 'Booking in the background')}<ol class="steps">${STEPS.map((t, i) => `<li data-i="${i}"><i></i><span>${t}</span></li>`).join('')}</ol></div>
     <div class="shotbox"><div class="wbar"><i></i><i></i><i></i><span>palmscinema.ng</span></div><div class="wpg"><u></u><u></u><u></u><b class="mini"></b></div></div>
-    <p class="tnote2">You can leave. She tells you when the ticket is in your email.</p><div class="acts"><button class="b p" data-pay hidden>Pay ₦9,000</button><button class="b" data-stopbook>Stop</button></div></div>
+    <p class="tnote2">You can leave. She tells you when she needs you.</p><div class="acts"><button class="b p" data-pay hidden>Open the pay page</button><button class="b" data-stopbook>Stop</button></div></div>
   <div class="perf" aria-hidden="true"></div><div class="stub"><div class="bars">${code('palms')}</div><div><b class="cc">Not booked yet</b><span class="cs">Palms Cinema</span></div></div></article>`;
 
 // ---- a page she read ----
@@ -44,9 +44,9 @@ export function mount(chat, { toast, pageArt, go }) {
   $('[data-nob]', t).onclick = () => { t.dataset.s = 'gone'; $('.cc', t).textContent = 'Seats released'; seats = []; paint(); };
   // Background booking: each step lights in turn. Paying waits for a yes, and she says so.
   const bg = $('.tkt.bg'), steps = [...bg.querySelectorAll('.steps li')]; let run = 0;
-  const play = async () => { const r = ++run; bg.dataset.s = 'run'; steps.forEach((x) => x.removeAttribute('data-d')); $('[data-pay]', bg).hidden = true; $('.bgs .tag', bg).outerHTML = badge('busy', 'Booking in the background'); for (let i = 0; i < 3; i++) { await wait(1500); if (r !== run) return; steps[i].dataset.d = 1; bg.dataset.n = i + 1; } await wait(1200); if (r !== run) return; bg.dataset.s = 'ask'; $('.bgs .tag', bg).outerHTML = badge('wait', 'Needs your OK to pay'); $('[data-pay]', bg).hidden = false; };
+  const play = async () => { const r = ++run; bg.dataset.s = 'run'; steps.forEach((x) => x.removeAttribute('data-d')); $('[data-pay]', bg).hidden = true; $('.bgs .tag', bg).outerHTML = badge('busy', 'Booking in the background'); for (let i = 0; i < 3; i++) { await wait(1500); if (r !== run) return; steps[i].dataset.d = 1; bg.dataset.n = i + 1; } await wait(1200); if (r !== run) return; bg.dataset.s = 'ask'; $('.bgs .tag', bg).outerHTML = badge('wait', 'Your turn to pay'); $('.tnote2', bg).innerHTML = '<b>Annie never pays. You do, on the cinema’s own page.</b> She chose the show and the seats and stopped before the payment.'; $('[data-pay]', bg).hidden = false; };
   new IntersectionObserver((es) => { if (es[0].isIntersecting && !bg.dataset.seen) { bg.dataset.seen = 1; play(); } }, { threshold: .5 }).observe(bg);
-  $('[data-pay]', bg).onclick = async () => { $('[data-pay]', bg).hidden = true; bg.dataset.s = 'paying'; $('.bgs .tag', bg).outerHTML = badge('busy', 'Paying'); await wait(1600); steps[3].dataset.d = 1; bg.dataset.s = 'booked'; $('.bgs .tag', bg).outerHTML = badge('ok', 'Booked'); $('.cc', bg).textContent = 'PAL-7Q2K9X'; $('.cs', bg).textContent = 'Sent to your email too'; };
+  $('[data-pay]', bg).onclick = async (e) => { const b = e.currentTarget; if (b.dataset.paid) { b.hidden = true; bg.dataset.s = 'booked'; steps[3].dataset.d = 1; $('.bgs .tag', bg).outerHTML = badge('ok', 'Booked'); $('.cc', bg).textContent = 'PAL-7Q2K9X'; $('.cs', bg).textContent = 'Sent to your email too'; return; } b.dataset.paid = 1; b.textContent = 'I have paid'; $('.bgs .tag', bg).outerHTML = badge('wait', 'Waiting for you to pay'); $('.tnote2', bg).textContent = 'The cinema’s page is open in another tab. Come back here when you have paid.'; };
   $('[data-stopbook]', bg).onclick = () => { run++; bg.dataset.s = 'stopped'; $('.bgs .tag', bg).outerHTML = badge('off', 'Stopped. Nothing paid'); $('[data-pay]', bg).hidden = true; };
   // Watching: in this mockup the first check finds nothing and the second finds a new price.
   const w = $('[data-w]'); let n = 0, busy = false;
