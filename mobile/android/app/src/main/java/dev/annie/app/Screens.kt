@@ -216,7 +216,7 @@ private fun Welcome(annie: Annie) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Cat(130.dp)
+            StillAnnie(140.dp)
             Text("Annie", Modifier.padding(top = 20.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(
                 annie.notice ?: "Reminders, calendar, email and bills, all in one chat.",
@@ -526,7 +526,7 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 8.dp)) {
             parts.forEachIndexed { i, (label, _) ->
                 SegmentedButton(part == i, { part = i }, SegmentedButtonDefaults.itemShape(i, parts.size), label = { Text(label) }, icon = {})
             }

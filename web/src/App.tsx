@@ -25,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
+import { PixelAnnie } from "./components/PixelAnnie";
 import {
   CalendarIcon,
   GitHubIcon,
@@ -1959,7 +1960,7 @@ export default function App() {
                       </button>
                     )}
                     <motion.div layoutId="annie-mascot-hero" className="mb-4">
-                      <AnnieMascot size={84} state={busy ? "thinking" : "idle"} moodOverride={mascotMood} />
+                      <PixelAnnie scale={2} />
                     </motion.div>
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--a-ink)]">
                       What should I handle?
