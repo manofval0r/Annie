@@ -31,6 +31,24 @@ export async function ensureTagTables(db: TagDb): Promise<void> {
     .run();
 }
 
+/** Messages tagged #ask, kept until the person says yes. */
+async function ensureAsks(db: TagDb): Promise<void> {
+  await db.prepare("CREATE TABLE IF NOT EXISTS pending_asks (approval_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)").run();
+}
+
+export async function saveAsk(db: TagDb, approvalId: string, userId: string, text: string, now: Date): Promise<void> {
+  await ensureAsks(db);
+  await db.prepare("INSERT INTO pending_asks (approval_id, user_id, text, created_at) VALUES (?, ?, ?, ?)").bind(approvalId, userId, text, now.toISOString()).run();
+}
+
+/** Takes the held message out, so it can only be run once. */
+export async function takeAsk(db: TagDb, approvalId: string, userId: string): Promise<string | null> {
+  await ensureAsks(db);
+  const row = await db.prepare("SELECT text FROM pending_asks WHERE approval_id = ? AND user_id = ?").bind(approvalId, userId).first<{ text: string }>();
+  await db.prepare("DELETE FROM pending_asks WHERE approval_id = ? AND user_id = ?").bind(approvalId, userId).run();
+  return row?.text ?? null;
+}
+
 export async function saveDelivery(db: TagDb, refId: string, userId: string, tags: Delivery): Promise<void> {
   await ensureTagTables(db);
   await db

@@ -46,6 +46,26 @@ export function readTags(message: string): { tags: Tags; text: string } {
   return { tags, text };
 }
 
+/** Whether carrying out this intent would change or send something, as opposed to only looking. */
+const ACTS: ReadonlySet<string> = new Set([
+  "schedule_reminder", "delete_reminder", "manage_automation", "watch_url", "gmail_action",
+  "book_venue", "peer_coordinate", "remember_note", "link_channel", "triage_renewal",
+]);
+
+export function acts(intent: string, params: Record<string, unknown>): boolean {
+  const action = String(params.action ?? "").toLowerCase();
+  if ((intent === "watch_url" || intent === "manage_automation") && (action === "list" || action === "check")) return false;
+  return ACTS.has(intent);
+}
+
+/** With #draft nothing may leave: these would, so they are refused rather than run. */
+export function sendsDespiteDraft(intent: string, params: Record<string, unknown>): boolean {
+  if (intent === "peer_coordinate" || intent === "book_venue") return true;
+  return intent === "gmail_action" && !/draft|reply|send|compose/i.test(String(params.action ?? "draft"));
+}
+
+export const withoutAsk = (message: string): string => message.replace(/(^|\s)#ask(?![a-z0-9_-])/gi, "$1").trim();
+
 export const hasDeliveryTags = (t: Tags): boolean => t.when !== null || t.send.length > 0;
 
 const SEND_NAME: Record<SendTo, string> = { push: "your phone", telegram: "Telegram", email: "your email", discord: "Discord" };

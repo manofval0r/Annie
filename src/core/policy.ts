@@ -28,6 +28,8 @@ export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "recall_memory",
   "link_channel",
   "approve_action",
+  // Saying no must always work.
+  "decline_action",
   "cancel_run",
   "help",
 ]);

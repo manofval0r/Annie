@@ -40,8 +40,8 @@ import {
   type SemanticMemoryCandidate,
   type VectorizeIndexLike,
 } from "./core/semantic-memory.js";
-import { deliveryReceipt, hasDeliveryTags, readTags, scheduleReceipt, type SendTo } from "./core/tags.js";
-import { holdForBrief, loadDelivery, saveDelivery, takeDueHeld } from "./core/delivery-store.js";
+import { acts, deliveryReceipt, hasDeliveryTags, readTags, scheduleReceipt, sendsDespiteDraft, withoutAsk, type SendTo } from "./core/tags.js";
+import { holdForBrief, loadDelivery, saveAsk, saveDelivery, takeAsk, takeDueHeld } from "./core/delivery-store.js";
 import {
   ACCESS_TTL_SECONDS,
   appTokenFromHeader,
@@ -940,12 +940,23 @@ async function runD1Pipeline(
   }> => {
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
-    const followUps = Array.isArray(extra.followUps)
+    const followUps = tags.draft
+      ? []
+      : Array.isArray(extra.followUps)
       ? (extra.followUps as string[]).slice(0, 3)
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
     let receipt = "";
-    if (hasDeliveryTags(tags) && status === "completed") {
+    if (tags.draft) {
+      // Whatever was prepared stays a draft: its approval is closed so no later tap can send it.
+      await db.prepare("UPDATE approvals SET used = 1 WHERE run_id = ?").bind(runId).run().catch(() => {});
+      const made = uiCard as { type?: string; id?: string } | undefined;
+      // A routine that sends must go on asking, even if the words said "without asking".
+      if (made?.type === "automation" && made.id) await db.prepare("UPDATE automations SET approval_required = 1 WHERE id = ?").bind(made.id).run().catch(() => {});
+      if (status === "awaiting_approval") status = "completed";
+      receipt = "Draft only: nothing was sent.";
+      reply = `${reply}\n\n_${receipt}_`;
+    } else if (hasDeliveryTags(tags) && status === "completed") {
       const card = uiCard as { type?: string; id?: string } | undefined;
       const later = typeof extra.reminderId === "string" ? extra.reminderId : card?.type === "automation" || card?.type === "watcher" ? card.id : undefined;
       try {
@@ -961,8 +972,13 @@ async function runD1Pipeline(
       }
       if (receipt) reply = `${reply}\n\n_${receipt}_`;
     }
+    if (tags.private) {
+      const note = "Not saved to your history or memory.";
+      receipt = receipt ? `${receipt} ${note}` : note;
+      reply = `${reply}\n\n_${note}_`;
+    }
 
-    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: reply });
+    await d1AppendAudit(db, { runId, actor: "system", type: "reply", summary: tags.private ? "(private)" : reply });
     await db
       .prepare("UPDATE runs SET intent = ?, status = ?, finished_at = ? WHERE id = ?")
       .bind(intent, status, doneAt, runId)
@@ -978,7 +994,7 @@ async function runD1Pipeline(
       ...buildAgUiEvent("RUN_FINISHED", runId, { intent, status, channel: msg.channel }),
     }).catch(() => {});
     // Persist continuous timeline in D1 (best-effort so chat never fails on DB hiccup)
-    try {
+    if (!tags.private) try {
       await ensureChatTable(db);
       const subject = await subjectFor(db, userId, msg.text, intent);
       await db
@@ -1272,7 +1288,7 @@ async function runD1Pipeline(
         ? ` · ${parsed.meta.provider}/${parsed.meta.model} ${parsed.meta.latencyMs}ms${parsed.meta.failover ? " failover" : ""}`
         : ""
     })`,
-    payload: parsed,
+    payload: tags.private ? { intent: parsed.intent } : parsed,
   });
 
   const decision = evaluatePolicy({
@@ -1297,6 +1313,29 @@ async function runD1Pipeline(
 
   if (!decision.allowed) {
     return finish(parsed.intent, decision.requiresApproval ? "awaiting_approval" : "failed", `Blocked by policy: ${decision.reason}`);
+  }
+
+  // # tags that stop an action are decided here, before anything is done.
+  if (tags.private && parsed.intent === "remember_note") {
+    return finish(parsed.intent, "completed", "I haven't kept that note, because you marked it #private.");
+  }
+  if (tags.draft && sendsDespiteDraft(parsed.intent, parsed.params)) {
+    return finish(parsed.intent, "completed", "I haven't done this: it would contact someone, and you asked for a draft only.");
+  }
+  if (tags.ask && (acts(parsed.intent, parsed.params) || tags.send.length > 0)) {
+    const approvalId = `apr-${randomBytes(4).toString("hex")}`;
+    await db
+      .prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, 'ask_first', 0, 0, ?)")
+      .bind(approvalId, runId, userId, now.toISOString())
+      .run();
+    await saveAsk(db, approvalId, userId, withoutAsk(msg.text), now);
+    const plan = parsed.intent.replace(/_/g, " ");
+    return finish(
+      parsed.intent,
+      "awaiting_approval",
+      `Here's what I would do (**${plan}**): "${untagged.slice(0, 300)}"\n\nNothing has been done yet. Reply \`YES ${approvalId}\` to go ahead, or \`NO ${approvalId}\` to drop it.`,
+      { followUps: [`YES ${approvalId}`, `NO ${approvalId}`], approvalId }
+    );
   }
 
   if (parsed.intent === "link_channel") {
@@ -1905,6 +1944,13 @@ async function runD1Pipeline(
       .first<{ id: string; run_id: string; user_id: string; action: string; used: number }>();
     if (!apr || !(await claimApproval(db, apr.id))) {
       return finish(parsed.intent, "completed", `Approval ${approvalId} is invalid or already used.`);
+    }
+
+    // A message held by #ask: now that they said yes, run it as they wrote it.
+    if (apr.action === "ask_first") {
+      const held = await takeAsk(db, apr.id, userId);
+      if (!held) return finish(parsed.intent, "completed", "I no longer have that request. Please send it again.");
+      return runD1Pipeline(db, { ...msg, text: held, messageId: `ask-${apr.id}` }, userId, callerTimeZone, { ...extra, forcedIntent: undefined });
     }
 
     // If this approval corresponds to a held A2A booking, confirm it in D1 & return confirmation code

@@ -5,3 +5,11 @@ CREATE TABLE IF NOT EXISTS delivery_tags (
   when_tag TEXT,
   send_json TEXT NOT NULL DEFAULT '[]'
 );
+
+-- Messages tagged #ask, held until the person says yes
+CREATE TABLE IF NOT EXISTS pending_asks (
+  approval_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
