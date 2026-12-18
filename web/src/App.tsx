@@ -80,6 +80,8 @@ interface ChatMessage {
   reminderId?: string;
   mapsUrl?: string;
   uiCard?: UiCard;
+  /** What the person attached to this message. Kept on this device only (the previews are local). */
+  attachments?: Array<{ name: string; url?: string }>;
   usedTools?: string[];
   followUps?: string[];
   groupId?: string;
@@ -1134,6 +1136,39 @@ export default function App() {
     await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
   };
 
+  /** A message with photos or files. Up to four go in one go, with the person's words if they wrote any. */
+  const handleSendFiles = async (text: string, files: File[]) => {
+    const photos = files.filter((f) => f.type.startsWith("image/"));
+    if (!me?.authenticated) {
+      // Signed out, only the old single-PDF and text routes work.
+      if (photos.length) pushMsg({ role: "annie", text: "Sign in to send photos." });
+      for (const f of files.filter((x) => !x.type.startsWith("image/"))) await handleAttach(f);
+      if (text) await handleSend(text);
+      return;
+    }
+    setHistoryRevealed(true);
+    const said = text || (photos.length === files.length ? `Sent ${files.length === 1 ? "a photo" : `${files.length} photos`}` : `Sent ${files.length} file${files.length === 1 ? "" : "s"}`);
+    pushMsg({ role: "user", text: said, attachments: files.map((f) => ({ name: f.name, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined })) });
+    setBusy(true);
+    setWorkingStatus(photos.length ? (photos.length === 1 ? "Reading your photo..." : "Reading your photos...") : "Reading your file...");
+    try {
+      const form = new FormData();
+      form.append("message", text || (photos.length ? (photos.length === 1 ? "What is in this photo?" : "What is in these photos?") : "What is in this file?"));
+      for (const f of files) form.append("file", f);
+      const res = await fetch("/api/attachments", { method: "POST", body: form });
+      const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[] };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.runId) setLastRunId(data.runId);
+      const failed = data.attachmentErrors?.length ? `\n\n${data.attachmentErrors.join("\n")}` : "";
+      pushMsg({ role: "annie", text: `${data.reply || "I could not read that."}${failed}` });
+      void refreshEvents();
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Couldn’t send that: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Everything Annie holds for this account, as one file. */
   const handleDownloadData = async () => {
     try {
@@ -2004,6 +2039,19 @@ export default function App() {
                           {/* User prompt pill */}
                           {turn.user.text && (
                             <div className="ml-auto flex max-w-[82%] flex-col items-end gap-1">
+                              {turn.user.attachments && turn.user.attachments.length > 0 && (
+                                <ul className="flex flex-wrap justify-end gap-1.5" aria-label="Attached">
+                                  {turn.user.attachments.map((a, i) => (
+                                    <li key={i} className={`relative overflow-hidden rounded-xl bg-[var(--a-card)] ring-1 ring-[var(--a-line)] ${busy && turn.id === activeTurnId ? "animate-pulse" : ""}`}>
+                                      {a.url ? (
+                                        <img src={a.url} alt={a.name} className="h-24 w-24 object-cover sm:h-28 sm:w-28" />
+                                      ) : (
+                                        <span className="flex h-12 max-w-[180px] items-center px-3 text-[12.5px] font-extrabold text-[var(--a-ink)]"><span className="truncate">{a.name}</span></span>
+                                      )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
                               <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11] selection:bg-[#0D0E11] selection:text-[#F4F6F8]">
                                 {turn.user.text}
                               </div>
@@ -2992,7 +3040,7 @@ export default function App() {
             )}
             <FloatingComposer
               onSend={handleSend}
-              onAttachFile={handleAttach}
+              onSendFiles={handleSendFiles}
               disabled={busy}
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}

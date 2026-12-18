@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { AnnieMascot } from "./AnnieMascot";
+import { AttachButton, Chips, accept, type Pick } from "./AttachTray";
 
 type SpeechRecCtor = new () => {
   continuous: boolean;
@@ -89,7 +90,8 @@ const BASE_HASH_ITEMS: HashItem[] = [
 
 interface FloatingComposerProps {
   onSend: (text: string) => Promise<void>;
-  onAttachFile: (file: File) => Promise<void>;
+  /** Send a message with up to four photos or files. The text may be empty when there are files. */
+  onSendFiles: (text: string, files: File[]) => Promise<void>;
   disabled?: boolean;
   draft?: string;
   onDraftConsumed?: () => void;
@@ -102,7 +104,7 @@ interface FloatingComposerProps {
 
 export function FloatingComposer({
   onSend,
-  onAttachFile,
+  onSendFiles,
   disabled,
   draft,
   onDraftConsumed,
@@ -120,7 +122,9 @@ export function FloatingComposer({
   const [listening, setListening] = useState(false);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [picks, setPicks] = useState<Pick[]>([]);
+  const [pickNote, setPickNote] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const recRef = useRef<InstanceType<SpeechRecCtor> | null>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
@@ -307,7 +311,15 @@ export function FloatingComposer({
       return;
     }
     const clean = composeFinalText();
-    if (!clean || disabled) return;
+    if ((!clean && picks.length === 0) || disabled) return;
+    if (picks.length > 0) {
+      const files = picks.map((p) => p.file);
+      setPicks([]);
+      setPickNote(null);
+      setText("");
+      await onSendFiles(clean, files);
+      return;
+    }
     setText("");
     setActiveCmd(null);
     setActiveTags([]);
@@ -377,7 +389,21 @@ export function FloatingComposer({
     }
   };
 
-  const canSend = Boolean(composeFinalText()) && !disabled;
+  const canSend = (Boolean(composeFinalText()) || picks.length > 0) && !disabled;
+  const addFiles = (list: File[]) => {
+    const { ok, note } = accept(list, picks.length);
+    setPicks((p) => [...p, ...ok]);
+    setPickNote(note);
+    inputRef.current?.focus();
+  };
+  const removePick = (id: string) => {
+    setPicks((p) => {
+      const gone = p.find((x) => x.id === id);
+      if (gone?.url) URL.revokeObjectURL(gone.url);
+      return p.filter((x) => x.id !== id);
+    });
+    setPickNote(null);
+  };
   const activeOptionId = trigger && filteredItems[selectedIdx] ? `composer-opt-${selectedIdx}` : undefined;
 
   return (
@@ -479,31 +505,23 @@ export function FloatingComposer({
           )}
         </AnimatePresence>
 
-        <div className="flex w-full min-w-0 items-center gap-1.5 sm:gap-2.5">
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept=".pdf,.txt,.eml,.json,.ics,image/*"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                e.target.value = "";
-                void onAttachFile(f);
-              }
-            }}
-          />
-
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={disabled}
-            aria-label="Attach file or notice"
-            title="Attach notice or file"
-            className="pointer-events-auto grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] text-[#D6DCE2] shadow-xl transition-transform duration-150 hover:-translate-y-0.5 hover:border-[#F4F6F8] hover:text-[#F4F6F8] active:scale-95 disabled:opacity-50 sm:h-12 sm:w-12"
-          >
-            <Paperclip className="h-[17px] w-[17px] sm:h-[19px] sm:w-[19px]" />
-          </button>
+        <Chips picks={picks} onRemove={removePick} note={pickNote} />
+        <div
+          className={`flex w-full min-w-0 items-center gap-1.5 rounded-[32px] transition-shadow sm:gap-2.5 ${dragging ? "ring-2 ring-[#6EE7B7]" : ""}`}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setDragging(true);
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            addFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
+          <AttachButton disabled={disabled} onFiles={addFiles} count={picks.length} />
 
           <form
             onSubmit={handleSubmit}
@@ -550,6 +568,13 @@ export function FloatingComposer({
 
               <input
                 ref={inputRef}
+                onPaste={(e) => {
+                  const f = Array.from(e.clipboardData.files);
+                  if (f.length) {
+                    e.preventDefault();
+                    addFiles(f);
+                  }
+                }}
                 type="text"
                 role="combobox"
                 aria-haspopup="listbox"
