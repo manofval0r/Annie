@@ -420,9 +420,12 @@ export function FloatingComposer({
             id="composer-menu"
             role="listbox"
             aria-label={trigger.mode === "slash" ? "Shortcuts" : "Tags"}
-            className="annie-scroll pointer-events-auto mb-2.5 max-h-[min(420px,56vh)] overflow-y-auto rounded-[18px] border border-[var(--a-line)] bg-[var(--a-bar)] p-1.5 shadow-2xl"
+            className={`annie-scroll pointer-events-auto mb-2.5 ${trigger.mode === "hash" ? "max-h-[min(540px,66vh)] md:max-h-[min(620px,74vh)]" : "max-h-[min(420px,56vh)]"} overflow-y-auto rounded-[18px] border border-[var(--a-line)] bg-[var(--a-bar)] p-1.5 shadow-2xl`}
           >
-            <div className="px-3 pb-1 pt-2 text-[13px] font-bold text-[var(--a-mute)]">{menu.title}</div>
+            <div className="px-3 pb-1 pt-2 text-[13px] font-bold text-[var(--a-mute)]">
+              <b className="mr-1.5 text-[var(--a-ink)]">{trigger.mode === "slash" ? "/" : "#"}</b>
+              {menu.title}
+            </div>
             {rows.length === 0 ? (
               <div className="px-3 pb-3 pt-1 text-[14px] text-[var(--a-mute)]">
                 {trigger.mode === "hash" && chosen && !chosen.takes.length
@@ -450,7 +453,6 @@ export function FloatingComposer({
                           onClick={() => pickRow(row)}
                           className="min-h-[40px] rounded-full px-3.5 text-[14.5px] font-extrabold"
                           style={{
-                            background: `color-mix(in srgb, ${col} 16%, transparent)`,
                             color: col,
                             boxShadow: idx === selectedIdx ? `inset 0 0 0 2px ${col}` : undefined,
                           }}
@@ -512,8 +514,8 @@ export function FloatingComposer({
                       className={`flex min-h-[56px] w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left ${isSel ? "bg-[var(--a-mod)] ring-1 ring-[var(--a-edge)]" : ""}`}
                     >
                       <span
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px]"
-                        style={{ background: `color-mix(in srgb, ${TONE_VAR[tone]} 18%, transparent)`, color: TONE_VAR[tone] }}
+                        className="grid h-10 w-10 shrink-0 place-items-center"
+                        style={{ color: TONE_VAR[tone] }}
                       >
                         <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
                       </span>
