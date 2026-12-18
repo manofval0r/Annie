@@ -59,6 +59,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets["main"].assets.srcDir(rootProject.file("../../web/public/onboarding"))
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rust/jniLibs"))
     sourceSets["main"].java.srcDir(layout.buildDirectory.dir("rust/kotlin"))
 }
