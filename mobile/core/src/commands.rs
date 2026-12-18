@@ -69,6 +69,10 @@ fn is_name(s: &str) -> bool {
 /// shortcuts at all is refused, so a bad reply can never empty the menu.
 pub(crate) fn from_server(v: &Value) -> Option<CommandList> {
     let flag = |x: &Value, k: &str| x[k].as_bool().unwrap_or(false);
+    // A server from before tags were enforced sends no `takes`; its list would offer tags that do nothing.
+    if !v.list("commands").iter().any(|c| c["takes"].is_array()) {
+        return None;
+    }
     let mut seen = std::collections::HashSet::new();
     let shortcuts: Vec<Shortcut> = v
         .list("commands")

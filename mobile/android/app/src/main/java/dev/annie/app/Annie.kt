@@ -63,6 +63,9 @@ class Annie private constructor(private val context: Context) {
     /** A page or app to open. The activity does it and clears this. */
     var toOpen by mutableStateOf<String?>(null)
     var draft by mutableStateOf("")
+    /** The `/` and `#` menus: the built-in list until the server's arrives. */
+    var commands by mutableStateOf(session.commands())
+        private set
     var signingIn by mutableStateOf(false)
         private set
     private var retryLink: String? = null
@@ -184,6 +187,8 @@ class Annie private constructor(private val context: Context) {
                 registerPush()
                 if (messages.any { it.waiting }) deliver()
                 work { session.refreshMessages() }
+                work { session.refreshCommands() }
+                commands = session.commands()
             } catch (_: AnnieException.Offline) {
                 // The waiting messages and the offline line already say so.
             } catch (e: AnnieException) {

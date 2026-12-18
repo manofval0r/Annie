@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,12 +34,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-/** A "/" shortcut. The same list as docs/mobile/commands.json and GET /api/commands. */
-data class Shortcut(val command: String, val description: String, val group: String, val args: String?, val pinned: Boolean, val runsNow: Boolean, val screenAction: Boolean = false)
-
-/** A "#" tag: it changes how or where Annie answers, or what she looks at. */
-data class Tag(val tag: String, val description: String, val group: String, val pinned: Boolean, val live: Boolean = true)
+import uniffi.annie_core.Shortcut
+import uniffi.annie_core.Tag
 
 /** One selectable line in the menu. */
 sealed interface MenuRow {
@@ -53,39 +51,8 @@ data class Menu(val rows: List<MenuRow>, val heads: Map<Int, String>, val title:
 data class Trigger(val slash: Boolean, val query: String, val start: Int)
 
 object InputMenu {
-    val builtinShortcuts = listOf(
-    Shortcut("brief", "Today at a glance", "Check", null, true, true),
-    Shortcut("remind", "Set a reminder", "Plan", "what and when", true, false),
-    Shortcut("cal", "Your calendar", "Check", "today, week or month", true, false),
-    Shortcut("mail", "Your inbox, or search it", "Check", "what to find", true, false),
-    Shortcut("watch", "Tell me when a page changes", "Plan", "a web address", true, false),
-    Shortcut("automate", "Do something on repeat", "Plan", "what, and how often", false, false),
-    Shortcut("ask-friend", "Plan with a friend’s Annie", "Plan", "friend and plan", false, false),
-    Shortcut("browse", "Read a web page", "Plan", "a web address", false, false),
-    Shortcut("autopilot", "What I’m watching for you", "Check", null, false, true),
-    Shortcut("subs", "Subscriptions and costs", "Check", null, false, true),
-    Shortcut("recall", "Find a saved note", "Check", "what to find", false, false),
-    Shortcut("remember", "Keep a note", "Annie", "the note", false, false),
-    Shortcut("quiet", "Quiet hours on or off", "Annie", "on or off", false, false),
-    Shortcut("cat", "Play with the cat", "Annie", "nap or zoomies", false, false),
-    Shortcut("clean", "Clear the screen", "Annie", null, false, false, screenAction = true),
-    Shortcut("stop", "Stop what I’m doing", "Annie", null, false, true),
-    )
-    val builtinTags = listOf(
-    Tag("urgent", "Tell me now, even in quiet hours", "How urgent", true, live = false),
-    Tag("quiet", "Save it for the morning brief", "How urgent", true, live = false),
-    Tag("telegram", "Answer me on Telegram", "Send it by", true),
-    Tag("email", "Write it as an email", "Send it by", true),
-    Tag("push", "Answer as a notification", "Send it by", false),
-    Tag("discord", "Answer on Discord", "Send it by", false),
-    Tag("calendar", "Only look in my calendar", "Only look in", false, live = false),
-    Tag("gmail", "Only look in my mail", "Only look in", false, live = false),
-    Tag("autopilot", "Only look at what I’m watching", "Only look in", false, live = false),
-    Tag("home", "Your saved place: Home", "Where", true, live = false),
-    Tag("school", "Your saved place: School", "Where", false, live = false),
-    )
-    private val cmdGroups = listOf("Plan", "Check", "Annie")
-    private val tagGroups = listOf("How urgent", "Where", "Send it by", "Only look in", "Friends")
+    private val cmdGroups = listOf("Today", "Get done", "Memory", "Control Annie")
+    private val families = listOf("when", "send", "answer", "repeat", "place", "private")
 
     private val slashRe = Regex("^/([a-z0-9_-]*)$", RegexOption.IGNORE_CASE)
     private val hashRe = Regex("(^|\\s)#([a-z0-9_-]*)$", RegexOption.IGNORE_CASE)
@@ -106,7 +73,7 @@ object InputMenu {
     }
 
     fun slash(all: List<Shortcut>, q: String, expanded: Boolean): Menu {
-        if (q.isNotEmpty()) return Menu(rank(all, q, { it.command }, { it.description }).map { MenuRow.Cmd(it) }, emptyMap(), "Shortcuts", true)
+        if (q.isNotEmpty()) return Menu(rank(all, q, { it.command }, { it.description }).map { MenuRow.Cmd(it) }, emptyMap(), "Do something", true)
         if (expanded) {
             val rows = ArrayList<MenuRow>(); val heads = HashMap<Int, String>()
             for (g in cmdGroups) {
@@ -115,44 +82,58 @@ object InputMenu {
                 heads[rows.size] = g
                 inG.forEach { rows += MenuRow.Cmd(it) }
             }
-            return Menu(rows, heads, "All shortcuts", true)
+            return Menu(rows, heads, "Do something", true)
         }
         val pins = all.filter { it.pinned }
-        return Menu(pins.map { MenuRow.Cmd(it) } + MenuRow.More(all.size - pins.size), emptyMap(), "Shortcuts", true)
+        return Menu(pins.map { MenuRow.Cmd(it) } + MenuRow.More(all.size - pins.size), emptyMap(), "Do something", true)
     }
 
-    fun hash(all: List<Tag>, taken: List<String>, q: String, expanded: Boolean): Menu {
-        val free = all.filter { it.live && it.tag !in taken }
-        val title = "Send it by"
+    /** The tag board: every tag that does something here, grouped by the question it answers. */
+    fun hash(all: List<Tag>, taken: List<String>, q: String, cmd: Shortcut?): Menu {
+        val free = all.filter { it.live && it.tag !in taken && (cmd == null || it.family in cmd.takes) }
+        val title = "Change how this goes"
         if (q.isNotEmpty()) return Menu(rank(free, q, { it.tag }, { it.description }).map { MenuRow.Hash(it) }, emptyMap(), title, false)
-        if (expanded) {
-            val rows = ArrayList<MenuRow>(); val heads = HashMap<Int, String>()
-            for (g in tagGroups) {
-                val inG = free.filter { it.group == g }
-                if (inG.isEmpty()) continue
-                heads[rows.size] = g
-                inG.forEach { rows += MenuRow.Hash(it) }
-            }
-            return Menu(rows, heads, "All tags", false)
+        val rows = ArrayList<MenuRow>(); val heads = HashMap<Int, String>()
+        for (f in families) {
+            val inF = free.filter { it.family == f }
+            if (inF.isEmpty()) continue
+            heads[rows.size] = inF.first().group
+            inF.forEach { rows += MenuRow.Hash(it) }
         }
-        val pins = if (free.size <= 5) free else free.filter { it.pinned }.take(5)
-        val rest = free.size - pins.size
-        return Menu(pins.map { MenuRow.Hash(it) } + (if (rest > 0) listOf(MenuRow.More(rest)) else emptyList()), emptyMap(), title, false)
+        return Menu(rows, heads, title, false)
+    }
+
+    /** Adds a tag, replacing whatever it cannot sit beside. */
+    fun addTag(taken: List<String>, tag: Tag, all: List<Tag>): List<String> = taken.filter { name ->
+        val other = all.firstOrNull { it.tag == name }
+        name != tag.tag && (other == null || !((tag.onePerFamily && other.family == tag.family) || (tag.excludes.isNotEmpty() && other.excludes == tag.excludes)))
+    } + tag.tag
+
+    /** The tags that still mean something once this command is chosen. */
+    fun keepTaken(taken: List<String>, cmd: Shortcut, all: List<Tag>): List<String> =
+        taken.filter { name -> all.firstOrNull { it.tag == name }?.let { it.family in cmd.takes } ?: true }
+
+    /** The sentence under the bar: what will happen if this is sent. */
+    fun willDo(cmd: Shortcut?, tags: List<Tag>): String {
+        if (cmd == null && tags.isEmpty()) return ""
+        val head = cmd?.will ?: "Answer you"
+        val all = listOf(head.replaceFirstChar { it.lowercase() }) + tags.map { it.will }
+        return "I\u2019ll " + (if (all.size > 1) all.dropLast(1).joinToString(", ") + " and " + all.last() else all[0]) + "."
     }
 
     /** What Annie receives: `/remind #urgent call Tobi at 5`. */
     fun compose(cmd: String?, tags: List<String>, body: String): String =
         listOfNotNull(cmd?.let { "/$it" }, tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" }, body.trim().takeIf { it.isNotEmpty() }).joinToString(" ")
 
-    /** Red urgent, blue send-by, orange places, purple friends, grey the rest. */
+    /** Red for now, blue send-to, purple answers, orange repeat and places, grey the rest. */
     fun tone(t: Tag): String = when {
-        t.tag == "urgent" -> "err"
-        t.group == "Send it by" -> "work"
-        t.group == "Where" -> "home"
-        t.group == "Friends" -> "fam"
+        t.tag == "now" -> "err"
+        t.family == "send" -> "work"
+        t.family == "answer" -> "fam"
+        t.family == "repeat" || t.family == "place" -> "home"
         else -> "mute"
     }
-    fun groupTone(g: String): String = when (g) { "Plan" -> "work"; "Check" -> "home"; else -> "fam" }
+    fun groupTone(g: String): String = when (g) { "Get done" -> "work"; "Today" -> "home"; "Memory" -> "fam"; else -> "mute" }
 }
 
 @Composable
@@ -169,24 +150,45 @@ private fun toneColor(tone: String): Color {
 
 /** The menu card above the bar. Rows are 56 dp; tapping one never takes focus from the text field. */
 @Composable
-fun MenuCard(menu: Menu, query: String, onPick: (MenuRow) -> Unit, modifier: Modifier = Modifier) {
+fun MenuCard(menu: Menu, query: String, onPick: (MenuRow) -> Unit, modifier: Modifier = Modifier, none: String? = null) {
     Surface(modifier.fillMaxWidth().padding(bottom = 8.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
         Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(6.dp)) {
             Text(menu.title, Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (menu.rows.isEmpty()) Text(
-                "Nothing called \"$query\". Keep typing and I will send it as you wrote it.",
+                none ?: "No ${if (menu.slash) "command" else "tag"} called \"$query\". Keep typing to ask Annie directly.",
                 Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            menu.rows.forEachIndexed { i, row ->
+            if (!menu.slash) TagBoard(menu, onPick)
+            else menu.rows.forEachIndexed { i, row ->
                 menu.heads[i]?.let { Text(it, Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 when (row) {
                     is MenuRow.More -> Box(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onPick(row) },
                         contentAlignment = Alignment.Center,
-                    ) { Text("${row.count} more " + if (menu.slash) "shortcuts" else "tags", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    ) { Text("${row.count} more commands", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     is MenuRow.Cmd -> MenuLine("/", "/" + row.s.command, row.s.description, InputMenu.groupTone(row.s.group), if (row.s.runsNow) "runs now" else null) { onPick(row) }
-                    is MenuRow.Hash -> MenuLine("#", row.t.tag, row.t.description, InputMenu.tone(row.t), null) { onPick(row) }
+                    is MenuRow.Hash -> Unit // tags are drawn as a board
                 }
+            }
+        }
+    }
+}
+
+/** Tags as pills under the question each group answers. A long press is not needed: the words are plain. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagBoard(menu: Menu, onPick: (MenuRow) -> Unit) {
+    val starts = menu.heads.keys.sorted().ifEmpty { listOf(0) }
+    starts.forEachIndexed { n, from ->
+        menu.heads[from]?.let { Text(it, Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            menu.rows.subList(from, starts.getOrElse(n + 1) { menu.rows.size }).filterIsInstance<MenuRow.Hash>().forEach { row ->
+                val c = toneColor(InputMenu.tone(row.t))
+                Box(
+                    Modifier.heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) { onPick(row) }
+                        .semantics { contentDescription = "#${row.t.tag}: ${row.t.description}" }.background(c.copy(alpha = 0.16f)).padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("#${row.t.tag}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = c) }
             }
         }
     }

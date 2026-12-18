@@ -207,7 +207,7 @@ fn at_most_four_files_go_and_nothing_goes_offline() {
     assert_eq!(texts(&p), ["hi", "That is a receipt."], "an offline attempt leaves nothing half-sent in the chat");
 }
 
-const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a glance","group":"Check","args":null,"pinned":true,"runsNow":true,"screenAction":false},{"command":"BAD NAME","description":"x"},{"command":"brief","description":"again"}],"tags":[{"tag":"home","description":"Use my saved place: home","group":"Where","pinned":true,"live":false},{"tag":"Bad Tag"},{"tag":"tobi","description":"Ask Tobi's Annie","group":"Friends"}]}"#;
+const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a glance","group":"Check","args":null,"pinned":true,"runsNow":true,"screenAction":false,"takes":[]},{"command":"BAD NAME","description":"x"},{"command":"brief","description":"again"}],"tags":[{"tag":"home","description":"Use my saved place: home","group":"Where","pinned":true,"live":false},{"tag":"Bad Tag"},{"tag":"tobi","description":"Ask Tobi's Annie","group":"Friends"}]}"#;
 
 #[test]
 fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
@@ -263,4 +263,12 @@ fn offline_the_last_list_still_opens() {
     p.session.refresh_commands().unwrap();
     assert_eq!(p.session.refresh_commands(), Err(AnnieError::Offline));
     assert_eq!(p.session.commands().shortcuts.len(), 1);
+}
+
+#[test]
+fn an_older_servers_list_is_ignored() {
+    let old = r#"{"commands":[{"command":"brief","description":"x"}],"tags":[{"tag":"urgent"}]}"#;
+    let p = signed_in(vec![Ok((200, old))]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.commands().shortcuts.len(), 20);
 }
