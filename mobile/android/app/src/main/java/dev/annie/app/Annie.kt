@@ -57,6 +57,8 @@ class Annie private constructor(private val context: Context) {
     var online by mutableStateOf(true)
         private set
     val screens = mutableStateMapOf<Screen, ScreenData>()
+    var devices by mutableStateOf<uniffi.annie_core.DeviceList?>(null)
+        private set
     var loading by mutableStateOf<Screen?>(null)
         private set
 
@@ -168,6 +170,7 @@ class Annie private constructor(private val context: Context) {
 
     private fun forgetScreens() {
         screens.clear()
+        devices = null
         draft = ""
     }
 
@@ -375,6 +378,8 @@ class Annie private constructor(private val context: Context) {
             }
             if (loading == screen) loading = null
         }
+        // The Devices list lives beside Integrations and is refreshed with it. Offline keeps the last one.
+        if (screen == Screen.INTEGRATIONS) scope.launch { try { devices = work { session.devices() } } catch (_: AnnieException) {} }
     }
 
     fun perform(action: Action.Call, screen: Screen) = change(screen) { session.call(action.method, action.path, action.body, action.done) }
