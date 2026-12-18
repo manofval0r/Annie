@@ -153,7 +153,7 @@ fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int,
 fun GroupHeading(name: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.5.dp).background(MaterialTheme.colorScheme.outlineVariant))
-        Surface(Modifier.padding(horizontal = 12.dp), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.background, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Surface(Modifier.padding(horizontal = 12.dp).ledge("g-$name"), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.background, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
             Text(name, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(Modifier.weight(1f).height(1.5.dp).background(MaterialTheme.colorScheme.outlineVariant))

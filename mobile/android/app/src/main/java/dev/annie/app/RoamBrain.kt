@@ -1,0 +1,360 @@
+package dev.annie.app
+
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+/**
+ * What roaming Annie decides, one small time step at a time. It knows nothing about Compose: the screen hands
+ * it the ledges and time, it hands back where to draw her and which frame. Spec: docs/mobile/roaming-spec.md.
+ *
+ * She likes the highest place. She climbs there over the ledges, stays, changes what she is doing every 13
+ * seconds, goes to the input bar to think while Annie works, and can be tapped or picked up.
+ */
+class RoamBrain(private val rng: Random = Random.Default) {
+    /** Everything she can stand on. The screen keeps this up to date. */
+    var ledges: List<Ledge> = emptyList()
+    /** Nothing above this line (in units) counts: it is under the top pill. */
+    var ceiling = 0.0
+    /** True while Annie is working on an answer. */
+    var working = false
+    /** Screen pixels in one unit. Only used by [sync]. */
+    var u = 1.0
+
+    // What to draw: the row and frame in the sheet, her feet in units, and which way she faces.
+    var row = Anim.SIT; private set
+    var frame = 0; private set
+    var x = 0.0; private set
+    var y = 0.0; private set
+    var flip = false; private set
+    /** The ledge she is standing on, if any. */
+    var on: Ledge? = null; private set
+    val held get() = s == S.HELD
+
+    private enum class S { START, WAIT, WALK, GATHER, FLY, TOP, THINK, AT_INPUT, PLEASED, HELD, FALL }
+    private var s = S.START
+    private var animT = 0.0
+    private var timer = 0.0
+    private var landing = 0.0
+    private var route: List<Hop> = emptyList()
+    private var hopAt = 0
+    private var onRoute = false
+    private var toInput = false
+    private var thinkFor = 0.0
+    private var atInput = 0.0
+    private var walkPhase = 0.0
+    private var purr = 0.0
+    private var stable = 0.0
+    private var sig = 0.0
+    private var wasWorking = false
+    private var thinkLater = false
+    private var pleaseLater = false
+    private var act = Act.SIT
+    private var shifts = Shifts(rng)
+    private var shiftIn = 0.0
+    private var replanIn = 0.0
+    private var actT = 0.0
+    private var retry = 0.0
+    private var planSig = Double.NaN
+    private var jump: Jump? = null
+    private var flyT = 0.0
+    private var jumpX = 0.0
+    private var jumpY = 0.0
+    private var vy = 0.0
+    private var fallTo: Ledge? = null
+    private val tmp = DoubleArray(2)
+
+    /** Turns the screen's pixels into units. Call before [tick] when the layout changed. */
+    fun sync() {
+        for (l in ledges) {
+            l.left = l.pxLeft / u; l.right = l.pxRight / u; l.top = l.pxTop / u
+        }
+    }
+
+    /** Where she sits when she is not allowed to move: up by the top pill, as the first cat did. */
+    fun stillAt(xUnits: Double) {
+        s = S.START; on = null; route = emptyList()
+        x = xUnits; y = ceiling + 2.2; flip = false; row = Anim.SIT; frame = 0
+    }
+
+    fun tap() {
+        if (s == S.WAIT || s == S.TOP || s == S.THINK || s == S.AT_INPUT || s == S.PLEASED) purr = Pauses.PURR_MS / 1000.0
+    }
+
+    fun grab() {
+        if (s == S.HELD) return
+        route = emptyList(); onRoute = false; jump = null; purr = 0.0; on = null
+        s = S.HELD; show(Anim.DANGLE)
+    }
+
+    /** Moves her with the finger. The swing follows which way it goes. */
+    fun dragBy(dx: Double, dy: Double) {
+        if (s != S.HELD) return
+        x += dx; y += dy
+        if (abs(dx) > 0.01) flip = dx < 0
+    }
+
+    fun release() {
+        if (s != S.HELD) return
+        startFall(Pauses.AFTER_DROP_MS / 1000.0)
+    }
+
+    fun tick(dtIn: Double) {
+        val dt = dtIn.coerceIn(0.0, 0.1)
+        animT += dt
+        // How long the page has held still. She does not chase a moving page.
+        var g = 0.0
+        for (l in ledges) if (l.alive) g += l.top + l.left * 0.37
+        if (abs(g - sig) > 1e-4) { sig = g; stable = 0.0 } else stable += dt
+
+        if (working != wasWorking) {
+            wasWorking = working
+            if (working) beginThink() else answered()
+        }
+
+        if (s == S.START) { settleIn(); return finish() }
+
+        // She rides her ledge as the page moves, and falls if it is gone or has scrolled under the pill.
+        val here = on
+        if (here != null && s != S.FLY && s != S.HELD && s != S.FALL) {
+            if (!here.alive || here.top < ceiling) { startFall(Pauses.AFTER_DROP_MS / 1000.0); return finish() }
+            y = here.top
+            if (here.width > 0) x = x.coerceIn(here.left, here.right)
+        }
+
+        if (purr > 0 && s != S.FLY && s != S.WALK && s != S.FALL && s != S.HELD) {
+            purr -= dt; show(Anim.PLEASED); return finish()
+        } else purr = 0.0
+
+        when (s) {
+            S.WAIT -> {
+                if (landing > 0) { landing -= dt; show(Anim.LAND) } else show(Anim.SIT)
+                timer -= dt
+                if (timer <= 0) afterWait()
+            }
+            S.WALK -> walk(dt)
+            S.GATHER -> {
+                show(Anim.CROUCH)
+                timer -= dt
+                if (timer <= 0) startFly()
+            }
+            S.FLY -> fly(dt)
+            S.TOP -> top(dt)
+            S.THINK -> {
+                show(Anim.THINK); thinkFor += dt
+                if (thinkFor >= Pauses.THINK_MIN_MS / 1000.0) { retry -= dt; if (retry <= 0) { retry = 0.5; goToInput() } }
+            }
+            S.AT_INPUT -> { atInput += dt; show(if (atInput < 1.6) Anim.THINK else Anim.TYPE) }
+            S.PLEASED -> {
+                show(Anim.PLEASED); timer -= dt
+                if (timer <= 0) { s = S.WAIT; timer = Pauses.AFTER_ANSWER_MS / 1000.0; toInput = false }
+            }
+            S.FALL -> fall(dt)
+            S.HELD, S.START -> {}
+        }
+        finish()
+    }
+
+    // ---- starting out and coming down
+
+    private fun settleIn() {
+        val low = lowest() ?: return
+        on = low; x = (low.left + low.right) / 2; y = low.top
+        s = S.WAIT; timer = 0.8; show(Anim.SIT)
+    }
+
+    private fun lowest(): Ledge? {
+        var best: Ledge? = null
+        for (l in ledges) if (Router.usable(l, ceiling) && (best == null || l.top > best.top)) best = l
+        return best
+    }
+
+    private fun startFall(wait: Double) {
+        on = null; route = emptyList(); onRoute = false; jump = null
+        s = S.FALL; vy = 0.0; timer = wait; fallTo = below(); show(Anim.DANGLE)
+    }
+
+    /** What she lands on: the ledge right under her, else the nearest one, else the lowest. */
+    private fun below(): Ledge? {
+        var best: Ledge? = null
+        for (l in ledges) if (Router.usable(l, ceiling) && l.top >= y - 0.01 && x >= l.left - 0.3 && x <= l.right + 0.3 && (best == null || l.top < best.top)) best = l
+        if (best != null) return best
+        var d = Double.MAX_VALUE
+        for (l in ledges) if (Router.usable(l, ceiling) && l.top >= y - 0.01) {
+            val gap = if (x < l.left) l.left - x else if (x > l.right) x - l.right else 0.0
+            if (gap < d) { d = gap; best = l }
+        }
+        return best ?: lowest()
+    }
+
+    private fun fall(dt: Double) {
+        var to = fallTo
+        if (to == null || !to.alive) { to = below(); fallTo = to }
+        if (to == null) { s = S.START; return }
+        vy += 25.0 * dt; y += vy * dt
+        show(Anim.DANGLE)
+        if (y >= to.top) {
+            on = to; y = to.top; x = x.coerceIn(to.left, max(to.left, to.right))
+            landing = 0.3; s = S.WAIT; fallTo = null
+            // The wait after a drop is the long one; she is working, she will go to the bar after it.
+            toInput = working
+            show(Anim.LAND)
+        }
+    }
+
+    // ---- thinking and answering
+
+    private fun beginThink() {
+        if (s == S.HELD || s == S.FALL || s == S.FLY) { thinkLater = true; return }
+        route = emptyList(); onRoute = false; toInput = true
+        s = S.THINK; thinkFor = 0.0; show(Anim.THINK)
+    }
+
+    private fun answered() {
+        thinkLater = false
+        if (!(toInput || s == S.AT_INPUT || s == S.THINK)) return
+        if (s == S.FLY || s == S.HELD || s == S.FALL) { pleaseLater = true; return }
+        pleased()
+    }
+
+    private fun pleased() {
+        pleaseLater = false; route = emptyList(); onRoute = false; toInput = false
+        s = S.PLEASED; timer = Pauses.PLEASED_MS / 1000.0; show(Anim.PLEASED)
+    }
+
+    private fun input(): Ledge? = ledges.firstOrNull { it.key == "input" && Router.usable(it, ceiling) }
+
+    private fun goToInput() {
+        val target = input()
+        val from = on
+        if (target == null || from == null) return // she keeps thinking where she is
+        if (from === target) { arrive(); return }
+        val tree = Router.search(ledges, from, x, ceiling, Router.taste(ledges, rng), Router.MAX_RISE, Router.DROP_FREE)
+        val hops = Router.path(tree, target)
+        if (hops.isEmpty()) return
+        startRoute(hops)
+    }
+
+    // ---- climbing
+
+    private fun afterWait() {
+        if (onRoute && hopAt < route.size) { startHop(); return }
+        onRoute = false
+        if (toInput) { goToInput(); if (s == S.WAIT) { s = S.THINK; show(Anim.THINK) }; return }
+        if (stable < 1.0) { timer = 0.3; return }
+        val from = on ?: return
+        val tree = Router.search(ledges, from, x, ceiling, Router.taste(ledges, rng))
+        val goal = Router.highest(tree, ceiling)
+        if (goal == null) arriveTop() else startRoute(Router.path(tree, goal))
+    }
+
+    private fun startRoute(hops: List<Hop>) {
+        if (hops.isEmpty()) { arriveTop(); return }
+        route = hops; hopAt = 0; onRoute = true
+        startHop()
+    }
+
+    private fun startHop() {
+        val h = route[hopAt]
+        if (!h.from.alive || !h.to.alive || h.to.top < ceiling || on !== h.from) { onRoute = false; s = S.WAIT; timer = 0.3; return }
+        if (abs(x - h.takeX) > 0.02) { s = S.WALK; show(Anim.WALK) } else gather()
+    }
+
+    private fun walk(dt: Double) {
+        val h = route[hopAt]
+        val diff = h.takeX - x
+        flip = diff < 0
+        val step = WALK * dt
+        if (abs(diff) <= step) { walkPhase += abs(diff) / STRIDE; x = h.takeX; gather() }
+        else { x += if (diff < 0) -step else step; walkPhase += step / STRIDE; show(Anim.WALK) }
+    }
+
+    private fun gather() {
+        val h = route[hopAt]
+        if (h.d > 0.01) flip = h.landX < h.takeX
+        s = S.GATHER; timer = Pauses.crouch(toInput) / 1000.0; show(Anim.CROUCH)
+    }
+
+    private fun startFly() {
+        val h = route[hopAt]
+        val j = Jump(h.d, h.rise)
+        jump = j; flyT = 0.0; jumpX = x; jumpY = y
+        s = S.FLY; show(if (h.rise > 1.5) Anim.JUMP_UP else Anim.JUMP_FLAT)
+    }
+
+    private fun fly(dt: Double) {
+        val j = jump ?: return
+        val h = route[hopAt]
+        flyT += dt
+        j.at(flyT, tmp)
+        val k = (flyT / j.end).coerceIn(0.0, 1.0)
+        // If the page moved while she was in the air, she aims at where the landing is now.
+        val moved = h.to.top - (jumpY - j.h)
+        x = jumpX + (if (flip) -tmp[0] else tmp[0])
+        y = jumpY - tmp[1] + moved * k
+        frame = min(15, (flyT / j.end * 16).toInt())
+        if (flyT >= j.end) land(h)
+    }
+
+    private fun land(h: Hop) {
+        on = h.to; x = h.landX.coerceIn(h.to.left, max(h.to.left, h.to.right)); y = h.to.top
+        jump = null; hopAt++
+        landing = 0.3
+        s = S.WAIT
+        timer = Pauses.afterLanding(rng, h.to.key.startsWith("ok-")) / 1000.0
+        if (pleaseLater) { pleased(); return }
+        if (thinkLater) { thinkLater = false; beginThink(); return }
+    }
+
+    private fun arrive() { onRoute = false; s = S.AT_INPUT; atInput = 0.0; show(Anim.THINK) }
+
+    private fun arriveTop() {
+        s = S.TOP; shifts = Shifts(rng); act = Act.SIT; shiftIn = Shifts.EVERY_MS / 1000.0; replanIn = 1.5; actT = 0.0; planSig = sig
+        show(Anim.SIT)
+    }
+
+    /** At the top she stays. Every 13 seconds she changes what she is doing, not where she is. */
+    private fun top(dt: Double) {
+        shiftIn -= dt; actT += dt
+        if (shiftIn <= 0) { act = shifts.next(); actT = 0.0; shiftIn += Shifts.EVERY_MS / 1000.0 }
+        when (act) {
+            Act.SIT -> show(Anim.SIT)
+            Act.LOAF -> show(Anim.LOAF)
+            Act.SLEEP -> show(Anim.SLEEP)
+            Act.GROOM -> show(if (actT < Shifts.GROOM_S) Anim.GROOM else Anim.SIT)
+            Act.YAWN -> show(if (actT < Anim.frames[Anim.YAWN].toDouble() / Anim.fps[Anim.YAWN]) Anim.YAWN else Anim.SIT)
+            Act.STRETCH -> show(if (actT < Anim.frames[Anim.STRETCH].toDouble() / Anim.fps[Anim.STRETCH]) Anim.STRETCH else Anim.SIT)
+        }
+        // A higher place may have appeared, once the page has stopped moving.
+        replanIn -= dt
+        if (replanIn <= 0) {
+            replanIn = 1.0
+            val from = on
+            if (from != null && stable >= 1.0 && sig != planSig) {
+                planSig = sig
+                val tree = Router.search(ledges, from, x, ceiling, Router.taste(ledges, rng))
+                val goal = Router.highest(tree, ceiling)
+                if (goal != null) startRoute(Router.path(tree, goal))
+            }
+        }
+    }
+
+    // ---- showing
+
+    private fun show(r: Int) {
+        if (row != r) { row = r; animT = 0.0 }
+    }
+
+    private fun finish() {
+        if (s == S.FLY) return
+        frame = if (row == Anim.WALK) ((walkPhase - floor(walkPhase)) * 12).toInt().coerceIn(0, 11) else Anim.frameAt(row, animT)
+    }
+
+    companion object {
+        /** 27 art pixels a second, and her unit is 18.6 art pixels. */
+        const val WALK = 27.0 / 18.6
+        const val STRIDE = 0.90
+    }
+}

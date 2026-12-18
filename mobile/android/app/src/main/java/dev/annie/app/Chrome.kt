@@ -104,7 +104,7 @@ class BarItem(val label: String, val icon: ImageVector)
 fun AnnieBar(selected: Int, items: List<BarItem>, onSelect: (Int) -> Unit) {
     val at by animateFloatAsState(selected.toFloat(), spring(0.55f, Spring.StiffnessMedium), label = "ears")
     val ink = MaterialTheme.colorScheme.onSurface
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(Modifier.ledge("bar"), color = MaterialTheme.colorScheme.surfaceContainer) {
         Box(Modifier.navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp)) {
                 items.forEachIndexed { i, it ->
