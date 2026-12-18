@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
+
+const LivingWeather = lazy(() => import("./LivingWeather"));
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, KeyRound, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
@@ -720,7 +722,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   }
 
   if (card.type === "weather") {
-    return (
+    const plain = (
       <div className="mt-3 flex items-center gap-4 rounded-xl border border-[#A8B0B8]/25 bg-[#121419] p-4">
         <div className="text-[44px] font-black leading-none tracking-tight text-[#F4F6F8]">{Math.round(card.tempC)}°</div>
         <div className="min-w-0 text-[13px] text-[#A8B0B8]">
@@ -733,6 +735,11 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
           </div>
         </div>
       </div>
+    );
+    return (
+      <Suspense fallback={plain}>
+        <LivingWeather place={card.place} tempC={card.tempC} summary={card.summary} rainProbability={card.rainProbability} uvIndex={card.uvIndex} airNote={card.airNote} />
+      </Suspense>
     );
   }
 
