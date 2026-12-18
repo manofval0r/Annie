@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
@@ -83,6 +84,32 @@ private fun Job(row: RowData, section: String, enabled: (Action) -> Boolean, onA
                 row.at?.let { Text(shortWhen(it), fontWeight = FontWeight.Black, fontSize = 15.sp) }
             }
             if (open && row.buttons.isNotEmpty()) Buttons(row.buttons, enabled, onAction, Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** The mockup's filter pill: filled when it is the one showing. */
+@Composable
+fun Pill(label: String, on: Boolean, pick: () -> Unit) {
+    Surface(pick, Modifier.padding(vertical = 4.dp).heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp) }
+    }
+}
+
+/** How much is running and what comes next, over an evening field with a low sun. */
+@Composable
+fun RunningHero(sections: List<Section>) {
+    val rows = sections.flatMap { it.rows }
+    val next = rows.filter { r -> r.at?.let { runCatching { Instant.parse(it).isAfter(Instant.now()) }.getOrDefault(false) } == true }.minByOrNull { it.at.orEmpty() }
+    Box(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 20.dp).clip(RoundedCornerShape(Corner.card))
+            .background(Brush.verticalGradient(listOf(Color(0xFF3B2A63), Color(0xFFC0604F), Color(0xFFE9A24A), Color(0xFF5A4A22), Color(0xFF2A2714)))),
+    ) {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 70.dp).size(34.dp).background(Color(0xFFFFE3A3), RoundedCornerShape(17.dp)))
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)) { StillAnnie(96.dp) }
+        Column(Modifier.heightIn(min = 160.dp).padding(16.dp)) {
+            Text(if (rows.size == 1) "1 thing running" else "${rows.size} things running", Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
+            next?.let { Text("Next, ${it.title}", Modifier.widthIn(max = 220.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
         }
     }
 }

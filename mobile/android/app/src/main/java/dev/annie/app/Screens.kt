@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.animateContentSize
@@ -45,9 +46,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -111,8 +109,8 @@ import uniffi.annie_core.formatText
 
 private enum class Tab(val label: String, val icon: ImageVector, val parts: List<Pair<String, Screen>>) {
     Chat("Chat", Icons.Chat, emptyList()),
-    Autopilot("Autopilot", Icons.Bolt, listOf("Running" to Screen.AUTOPILOT, "Spending" to Screen.SPENDING)),
-    Integrations("Integrations", Icons.Grid, listOf("Connected" to Screen.INTEGRATIONS, "Activity" to Screen.ACTIVITY)),
+    Autopilot("Autopilot", Icons.Bolt, listOf("Running" to Screen.AUTOPILOT, "Money" to Screen.SPENDING)),
+    Integrations("Integrations", Icons.Grid, listOf("Services" to Screen.INTEGRATIONS, "Activity" to Screen.ACTIVITY)),
 ;
     val bar: ImageVector get() = when (this) { Chat -> Line.Chat; Autopilot -> Line.Autopilot; Integrations -> Line.Grid }
 }
@@ -540,10 +538,8 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
         }
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 8.dp)) {
-            parts.forEachIndexed { i, (label, _) ->
-                SegmentedButton(part == i, { part = i }, SegmentedButtonDefaults.itemShape(i, parts.size), label = { Text(label) }, icon = {})
-            }
+        Box(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 8.dp)) {
+            Choice(parts.mapIndexed { i, p -> i.toString() to p.first }, part.toString()) { part = it.toInt() }
         }
         val data = annie.screens[screen]
         val jobs = screen == Screen.AUTOPILOT || screen == Screen.SPENDING
@@ -551,19 +547,19 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
         var only by rememberSaveable(screen) { mutableStateOf("") }
         val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
         if (only.isNotEmpty() && only !in groups) only = ""
-        if (groups.size > 1) Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf("") + groups).forEach { name ->
-                androidx.compose.material3.FilterChip(only == name, { only = name }, { Text(name.ifEmpty { "All" }) }, Modifier.heightIn(min = 48.dp))
-            }
+        if (groups.size > 1) FlowRow(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name) { only = name } }
         }
         PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
-                items(data?.sections.orEmpty().filter { only.isEmpty() || it.title == only }) {
+                val sections = data?.sections.orEmpty()
+                if (screen == Screen.AUTOPILOT && only.isEmpty() && sections.any { it.rows.isNotEmpty() }) item { RunningHero(sections) }
+                if (screen == Screen.INTEGRATIONS) item { IntegrationsWall(sections, enabled, onAction) }
+                else items(sections.filter { only.isEmpty() || it.title == only }) {
                     if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction)
-                    else if (screen == Screen.INTEGRATIONS && it.title == "Services") ServiceWall(it, enabled, onAction)
                     else SectionView(it, enabled, onAction)
                 }
             }
