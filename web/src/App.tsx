@@ -40,6 +40,8 @@ import {
 import { ChatInlineCard, type UiCard } from "./components/ChatCards";
 import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
 import { CommandPalette, type CommandItem } from "./components/CommandPalette";
+import { MenuPanel, TopPills, type MenuItem } from "./components/TopPills";
+import { SettingsView } from "./views/SettingsView";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
@@ -62,7 +64,7 @@ import type {
 const DevicesView = lazy(() => import("./views/DevicesView"));
 const AutopilotView = lazy(() => import("./views/AutopilotView"));
 
-type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor";
+type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor" | "settings";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
 type MonitorFilter = "all" | "quarantined" | "policy" | "tools";
 // "All", then the subject names the server gave. Older messages fall back to the local guess below.
@@ -381,6 +383,7 @@ export default function App() {
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
   const [historyRevealed, setHistoryRevealed] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -1133,8 +1136,8 @@ export default function App() {
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (!window.confirm("Delete your account? This removes your chats, reminders, notes, connections and saved places for good.")) return;
+  const handleDeleteAccount = async (confirmed = false) => {
+    if (!confirmed && !window.confirm("Delete your account? This removes your chats, reminders, notes, connections and saved places for good.")) return;
     try {
       const res = await fetch("/api/account", {
         method: "DELETE",
@@ -1698,208 +1701,47 @@ export default function App() {
     { key: "chat", label: "Chat", Icon: MessageSquare },
     { key: "integrations", label: "Integrations", Icon: Blocks },
     { key: "reminders", label: "Autopilot", Icon: Bell },
-    { key: "monitor", label: "Monitor", Icon: Activity },
+    { key: "devices", label: "Devices", Icon: Smartphone },
+    { key: "monitor", label: "Activity", Icon: Activity },
+  ];
+
+  const menuItems: MenuItem[] = [
+    { id: "export", label: "Export chat as JSON", hint: "Every message, in one file", Icon: Download, onSelect: handleExportChatJson, disabled: structuredTurns.length === 0 },
+    { id: "pair", label: "Pair a device", hint: "Phone, browser or Telegram", Icon: Smartphone, onSelect: () => setTab("devices") },
+    { id: "stop", label: "Stop what she's doing", Icon: Square, onSelect: () => void handleKill(), disabled: !busy, danger: true },
   ];
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#0D0E11] text-[#F4F6F8]">
-      {/* Minimal Desktop Left Rail */}
-      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-[#A8B0B8]/15 bg-[#0D0E11] p-4 md:flex">
-        <div>
-          <div className="mb-6 flex items-center justify-between gap-2 px-2 pt-1">
-            <div className="flex items-center gap-3">
-              <AnnieMascot size={38} state={busy ? "thinking" : "idle"} />
-              <div>
-                <div className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">Annie</div>
-                <div className="text-[12px] text-[#A8B0B8]">Personal Agent</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCmdkOpen(true)}
-              title="Command Palette (Ctrl+K)"
-              aria-label="Open command palette"
-              className="rounded-lg border border-[#A8B0B8]/20 bg-[#1A1C20] px-2 py-1 font-mono text-[11px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-            >
-              ⌘K
-            </button>
-          </div>
-
-          <nav className="flex flex-col gap-1" aria-label="Primary navigation">
-            {navItems.map(({ key, label, Icon }) => {
-              const active = tab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-[14px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                    active
-                      ? "bg-[#1A1C20] text-[#F4F6F8] ring-1 ring-[#D6DCE2]/25"
-                      : "text-[#A8B0B8] hover:bg-[#1A1C20]/60 hover:text-[#F4F6F8]"
-                  }`}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-[18px] w-[18px]" />
-                    <span>{label}</span>
-                  </span>
-                  {key === "monitor" && uniqueRunCount > 0 && (
-                    <span className="text-[11.5px] font-bold text-[#A8B0B8]">{uniqueRunCount}</span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="flex flex-col gap-2 border-t border-[#A8B0B8]/15 pt-4">
-          {me?.authenticated ? (
-            <div className="mb-1 flex items-center justify-between gap-2 rounded-xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-bold text-[#F4F6F8]">{me.name}</div>
-                {me.email && <div className="truncate text-[11.5px] text-[#A8B0B8]">{me.email}</div>}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  disabled={passkeyBusy}
-                  onClick={() => void handlePasskeyRegister()}
-                  aria-label="Add Passkey"
-                  title="Add Passkey"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <KeyRound className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadData()}
-                  aria-label="Download my data"
-                  title="Download my data"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <Download className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteAccount()}
-                  aria-label="Delete my account"
-                  title="Delete my account"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#FF9A8F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
+      {/* Slim rail on wide screens. The brand and search live in the menu; account and data live in Settings. */}
+      <aside className="hidden w-[88px] shrink-0 flex-col items-center border-r border-[var(--a-line)] bg-[var(--a-bg)] py-4 md:flex">
+        <nav className="mt-1 flex flex-col gap-1" aria-label="Primary navigation">
+          {navItems.map(({ key, label, Icon }) => {
+            const active = tab === key;
+            return (
               <button
+                key={key}
                 type="button"
-                onClick={() => void handleGoogleConnect()}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                onClick={() => setTab(key)}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex min-h-[62px] w-[72px] flex-col items-center justify-center gap-1 rounded-[var(--a-r-inner)] text-[11.5px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  active ? "bg-[var(--a-ink)]/10 text-[var(--a-ink)]" : "text-[var(--a-mute)] hover:bg-[var(--a-ink)]/6 hover:text-[var(--a-ink)]"
+                }`}
               >
-                <User className="h-4 w-4" />
-                Sign in with Google
+                <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 2} />
+                <span>{label}</span>
+                {key === "monitor" && uniqueRunCount > 0 && (
+                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--a-ink)]" aria-label={`${uniqueRunCount} runs`} />
+                )}
               </button>
-              <button
-                type="button"
-                disabled={passkeyBusy}
-                onClick={() => void handlePasskeySignIn()}
-                className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/60 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {passkeyBusy ? "Checking..." : "Sign in with Passkey"}
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={handleExportChatJson}
-            disabled={structuredTurns.length === 0}
-            className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/20 bg-transparent px-4 text-[12.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export Chat JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("devices")}
-            aria-current={tab === "devices" ? "page" : undefined}
-            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-full border px-4 text-[13px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-              tab === "devices"
-                ? "border-[#F4F6F8] bg-[#1A1C20] text-[#F4F6F8]"
-                : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4" />
-              <span>Devices</span>
-            </span>
-            {devices.length > 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0D0E11] px-2 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {devices.length}
-              </span>
-            ) : (
-              <span className="text-[11px] font-semibold text-[#A8B0B8]">Pair</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleKill()}
-            className="flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/20 bg-transparent px-4 text-[13px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-          >
-            <Square className="h-3.5 w-3.5 fill-current" />
-            Stop Active Run
-          </button>
-        </div>
+            );
+          })}
+        </nav>
       </aside>
 
       {/* Main Content Area */}
       <LayoutGroup>
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Mobile Header */}
-        <header className="flex items-center justify-between border-b border-[#A8B0B8]/15 px-4 py-3 md:hidden">
-          <div className="flex items-center gap-2.5">
-            <AnnieMascot size={32} state={busy ? "thinking" : "idle"} />
-            <span className="text-[16px] font-extrabold tracking-tight">Annie</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTab("devices")}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-[12.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                tab === "devices"
-                  ? "border-[#F4F6F8] bg-[#1A1C20] text-[#F4F6F8]"
-                  : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8]"
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span>Devices</span>
-              {devices.length > 0 && (
-                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400/20 px-1 text-[10.5px] text-emerald-300">
-                  {devices.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleKill()}
-              className="min-h-[44px] rounded-full border border-[#A8B0B8]/25 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-            >
-              Stop
-            </button>
-          </div>
-        </header>
 
         <main
           ref={mainRef}
@@ -1923,7 +1765,7 @@ export default function App() {
           onTouchEnd={() => {
             touchStartYRef.current = null;
           }}
-          className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}
+          className={`relative flex-1 overflow-y-auto pt-14 ${tab === "chat" ? "no-scrollbar" : ""}`}
         >
           <AnimatePresence>
             {uiNotice && (
@@ -1964,7 +1806,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -8, scale: 0.96 }}
                 transition={{ duration: 0.18, ease: [0.05, 0.7, 0.1, 1] }}
-                className="pointer-events-none fixed right-5 top-4 z-30 hidden sm:flex"
+                className="pointer-events-none fixed right-[132px] top-4 z-30 hidden sm:flex"
               >
                 <div
                   className={`flex items-center gap-3 rounded-xl border bg-[#14161B]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
@@ -2821,6 +2663,21 @@ export default function App() {
               </Suspense>
             )}
 
+            {tab === "settings" && (
+              <motion.div key="settings" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              <SettingsView
+                me={me}
+                passkeyBusy={passkeyBusy}
+                onSignIn={handleGoogleConnect}
+                onPasskeySignIn={() => void handlePasskeySignIn()}
+                onPasskeyRegister={() => void handlePasskeyRegister()}
+                onSignOut={() => void handleSignOut()}
+                onDownload={() => void handleDownloadData()}
+                onDelete={() => void handleDeleteAccount(true)}
+              />
+              </motion.div>
+            )}
+
             {tab === "devices" && (
               <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Devices...</div>}>
                 <DevicesView
@@ -3136,7 +2993,7 @@ export default function App() {
 
         {/* Mobile Thumb-Zone Bottom Bar */}
         <nav
-          className="grid shrink-0 grid-cols-4 border-t border-[#A8B0B8]/15 bg-[#0D0E11] pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="grid shrink-0 grid-cols-5 border-t border-[#A8B0B8]/15 bg-[#0D0E11] pb-[env(safe-area-inset-bottom)] md:hidden"
           aria-label="Mobile navigation"
         >
           {navItems.map(({ key, label, Icon }) => {
@@ -3159,6 +3016,8 @@ export default function App() {
         </nav>
       </div>
       </LayoutGroup>
+      <TopPills menuOpen={menuOpen} onMenu={() => setMenuOpen((o) => !o)} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
+      <MenuPanel open={menuOpen} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
       <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );
