@@ -15,6 +15,7 @@ import {
   buildDiscordCommandsPayload,
   buildTelegramCommandsPayload,
   parseSlashAndHash,
+  buildCommandList,
 } from "./core/commands.js";
 import { buildAgUiEvent } from "./core/ag-ui.js";
 import {
@@ -6316,6 +6317,19 @@ app.get("/api/suggestions", async (c) => {
     .all<{ provider: string }>()
     .catch(() => ({ results: [] as Array<{ provider: string }> }));
   return c.json({ suggestions: suggestPrompts(results.map((r) => r.provider)) });
+});
+
+/** The shortcut and tag menu the apps show when someone types / or #, with this person's places and friends. */
+app.get("/api/commands", async (c) => {
+  const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
+  const labels = async (sql: string) =>
+    (await c.env.DB.prepare(sql).bind(userId).all<{ n: string }>().catch(() => ({ results: [] as Array<{ n: string }> }))).results.map((r) => r.n);
+  const [places, friends] = await Promise.all([
+    labels("SELECT label AS n FROM saved_places WHERE user_id = ? ORDER BY label LIMIT 20"),
+    labels("SELECT friend_name AS n FROM peer_contacts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20"),
+  ]);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(buildCommandList(places, friends));
 });
 
 app.post("/api/credentials", async (c) => {

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::commands::{self, CommandList};
 use crate::markdown::{Block, format_text};
 use crate::session::{AnnieError, Session, lock, parse};
 use crate::ui::{self, Card, FieldKind, Form, Outcome, Read, Section};
@@ -279,6 +280,26 @@ impl Session {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// The shortcuts and tags for the input bar: the last list the server sent, or the one built
+    /// into the app. Never uses the network, so the menu opens at once.
+    pub fn commands(&self) -> CommandList {
+        let chat = lock(&self.chat);
+        chat.screens.get("Commands").and_then(commands::from_server).unwrap_or_else(commands::built_in)
+    }
+
+    /// Fetches this person's shortcuts and tags and keeps them. A reply with no shortcuts is
+    /// ignored. Call off the main thread.
+    pub fn refresh_commands(&self) -> Result<(), AnnieError> {
+        let owner = self.owner();
+        let body: Value = parse(&self.request("GET", "/api/commands", None)?)?;
+        if commands::from_server(&body).is_some() {
+            self.keep(owner, |chat| {
+                chat.screens.insert("Commands".into(), body);
+            });
+        }
+        Ok(())
     }
 
     /// Does what a button on a screen says. Call off the main thread.

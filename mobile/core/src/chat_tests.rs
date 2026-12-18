@@ -206,3 +206,54 @@ fn at_most_four_files_go_and_nothing_goes_offline() {
     assert_eq!(p.session.send_files("again".into(), vec![], AT.into(), "UTC".into()), Err(AnnieError::Offline));
     assert_eq!(texts(&p), ["hi", "That is a receipt."], "an offline attempt leaves nothing half-sent in the chat");
 }
+
+const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a glance","group":"Check","args":null,"pinned":true,"runsNow":true,"screenAction":false},{"command":"BAD NAME","description":"x"},{"command":"brief","description":"again"}],"tags":[{"tag":"home","description":"Use my saved place: home","group":"Where","pinned":true,"live":false},{"tag":"Bad Tag"},{"tag":"tobi","description":"Ask Tobi's Annie","group":"Friends"}]}"#;
+
+#[test]
+fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
+    let p = signed_in(vec![]);
+    let list = p.session.commands();
+    assert_eq!(list.shortcuts.len(), 16);
+    let pinned: Vec<_> = list.shortcuts.iter().filter(|s| s.pinned).map(|s| s.command.as_str()).collect();
+    assert_eq!(pinned, ["brief", "remind", "cal", "mail", "watch"]);
+    assert!(list.shortcuts.iter().find(|s| s.command == "clean").unwrap().screen_action);
+    assert!(list.tags.iter().all(|t| t.tag != "lagos" && t.tag != "nutm"));
+    assert!(list.tags.iter().any(|t| t.tag == "telegram" && t.live));
+    assert!(list.tags.iter().any(|t| t.tag == "urgent" && !t.live));
+}
+
+#[test]
+fn the_servers_list_replaces_it_keeps_through_a_restart_and_skips_bad_names() {
+    let p = signed_in(vec![Ok((200, LIST))]);
+    p.session.refresh_commands().unwrap();
+    let list = p.session.commands();
+    assert_eq!(list.shortcuts.len(), 1, "a bad name and a repeat are skipped");
+    assert_eq!(list.shortcuts[0].command, "brief");
+    assert!(list.shortcuts[0].runs_now);
+    let names: Vec<_> = list.tags.iter().map(|t| (t.tag.as_str(), t.group.as_str(), t.live)).collect();
+    assert_eq!(names, [("home", "Where", false), ("tobi", "Friends", true)]);
+
+    let after = open(p.store, p.cache, vec![]);
+    assert_eq!(after.session.commands().shortcuts.len(), 1);
+}
+
+#[test]
+fn an_empty_or_broken_reply_never_empties_the_menu() {
+    for body in [r#"{"commands":[],"tags":[]}"#, r#"{"oops":true}"#, r#"{"commands":[{"command":"!!"}]}"#] {
+        let p = signed_in(vec![Ok((200, LIST)), Ok((200, body))]);
+        p.session.refresh_commands().unwrap();
+        p.session.refresh_commands().unwrap();
+        assert_eq!(p.session.commands().shortcuts.len(), 1, "kept the last good list for {body}");
+    }
+    let p = signed_in(vec![Ok((200, r#"{"commands":[]}"#))]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.commands().shortcuts.len(), 16, "no good list yet, so the built-in one");
+}
+
+#[test]
+fn offline_the_last_list_still_opens() {
+    let p = signed_in(vec![Ok((200, LIST)), Err(AnnieError::Offline)]);
+    p.session.refresh_commands().unwrap();
+    assert_eq!(p.session.refresh_commands(), Err(AnnieError::Offline));
+    assert_eq!(p.session.commands().shortcuts.len(), 1);
+}

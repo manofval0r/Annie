@@ -1,6 +1,7 @@
 //! Annie's mobile core: everything the app does that is not drawing a screen.
 
 mod chat;
+mod commands;
 mod http;
 mod markdown;
 mod session;
@@ -8,6 +9,7 @@ mod ui;
 mod update;
 
 pub use chat::{Message, Progress, Screen, ScreenData};
+pub use commands::{CommandList, Shortcut, Tag};
 pub use markdown::{Block, BlockKind, Span, format_text};
 pub use session::{Account, AnnieError, SecureStore, Session, User};
 pub use update::{Update, download_update, find_update};
