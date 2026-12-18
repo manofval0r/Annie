@@ -1,0 +1,39 @@
+/* The input bar's menus: "/" shortcuts and "#" tags. See cmd.js. */
+.composer{flex-wrap:wrap}.composer .chips{order:-1;display:flex;gap:6px;flex:none;width:calc(100% + 12px);overflow:auto hidden;scrollbar-width:none;margin:4px 0 -2px -12px;padding:0 0 0 2px;box-sizing:border-box}.composer input{flex:1 1 120px;min-width:0}.composer .chips[hidden]{display:none}
+.chip{--k:var(--mute);position:relative;display:inline-flex!important;align-items:center;gap:6px;width:auto!important;height:32px!important;border-radius:16px!important;padding:0 8px 0 12px;font:800 14px Nunito,sans-serif;white-space:nowrap;background:color-mix(in srgb,var(--k) 20%,transparent)!important;color:var(--k);animation:chipin .26s cubic-bezier(.3,1.5,.5,1) both}
+.chip[data-k=cmd]{border-radius:var(--r-mod)!important;background:var(--inv)!important;color:var(--on)}.chip[data-k=err]{--k:var(--err)}.chip[data-k=work]{--k:var(--work)}.chip[data-k=home]{--k:var(--home)}.chip[data-k=fam]{--k:var(--fam)}.chip[data-k=mute]{--k:var(--mute)}
+.chip i{font-style:normal;font-size:11px;opacity:.7;line-height:1}.chip::after{content:"";position:absolute;inset:-8px -2px}
+@keyframes chipin{from{transform:scale(.5);opacity:0}}
+.composer .mic,.composer .send{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
+.composer .mic{background:var(--mod);color:var(--mute)}.composer .send{display:none;background:var(--inv);color:var(--on)}
+.composer.has .mic{display:none}.composer.has .send{display:grid;animation:pop .3s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pop{from{transform:scale(.5) rotate(-30deg);opacity:0}}
+.composer .mic.live{background:var(--err);color:var(--bg);animation:live 1s ease-in-out infinite}
+@keyframes live{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--err) 28%,transparent)}}
+.cmd{position:absolute;left:0;right:0;bottom:62px;z-index:9;background:var(--card);border-radius:var(--r-card);padding:4px 6px 6px;max-height:min(420px,56vh);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;overscroll-behavior:contain;transform-origin:26px 100%;transform:scale(.4) translateY(14px);opacity:0;transition:transform .3s cubic-bezier(.3,1.2,.4,1),opacity .16s;box-shadow:0 12px 40px #0007,inset 0 0 0 1.5px var(--line)}
+.cmd[hidden]{display:none}.cmd.on{transform:none;opacity:1}
+.cmd .cap,.cmd .grp{font:800 13px Nunito,sans-serif;color:var(--mute);padding:10px 10px 4px;margin:0}.cmd .grp{padding-top:12px}
+.cr{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 10px 6px 6px;border-radius:var(--r-mod);text-align:left;color:var(--ink)}
+.cr[aria-selected=true]{background:var(--mod);box-shadow:inset 0 0 0 1.5px var(--line)}
+.cr .tile{width:42px;height:42px;border-radius:var(--r-mod);flex:none;display:grid;place-items:center;color:var(--tk,var(--work))}
+.cr[data-g="Get done"]{--tk:var(--work)}.cr[data-g=Today]{--tk:var(--home)}.cr[data-g=Memory]{--tk:var(--fam)}.cr[data-g="Control Annie"]{--tk:var(--mute)}
+.cr[data-k=err]{--tk:var(--err)}.cr[data-k=work]{--tk:var(--work)}.cr[data-k=home]{--tk:var(--home)}.cr[data-k=fam]{--tk:var(--fam)}.cr[data-k=mute]{--tk:var(--mute)}
+.cr .tile.hash{font:900 21px Nunito,sans-serif}
+.cr .tx{flex:1;min-width:0;display:grid;gap:1px}.cr b{font:800 16px Nunito,sans-serif}.cr small{font:600 13.5px Nunito,sans-serif;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cr .arg{font:700 12.5px Nunito,sans-serif;font-style:normal;color:var(--mute);background:var(--bar);border-radius:999px;padding:4px 10px;flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cr .arg.go{background:none;padding:4px 2px}
+.cmd .more{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:48px;border-radius:var(--r-mod);font:800 14.5px Nunito,sans-serif;color:var(--mute)}.cmd .more:hover{background:var(--mod);color:var(--ink)}
+.cmd .none{margin:0;padding:16px 14px;font:700 14.5px Nunito,sans-serif;color:var(--mute)}
+.cmd .keys{margin:2px 0 0;padding:8px 10px 4px;border-top:1.5px solid var(--line);font:700 12.5px Nunito,sans-serif;color:var(--mute);display:flex;align-items:center;gap:6px}.cmd kbd{font:800 12px Nunito,sans-serif;background:var(--mod);border-radius:6px;padding:1px 7px;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.cmd,.chip,.composer.has .send,.composer .mic.live{animation:none;transition:none}}
+[data-mode=web] .cmd{left:60px;right:auto;width:min(540px,calc(100% - 60px))}
+
+/* "#" is a board of pills, so it never looks like the "/" list. */
+.cmd .cap b{display:inline-block;color:var(--ink);margin-right:6px}
+.board{display:flex;flex-wrap:wrap;gap:8px;padding:2px 6px 4px}
+.tg{--k:var(--mute);min-height:44px;border-radius:999px;padding:0 16px;font:800 15px Nunito,sans-serif;color:var(--k)}
+.tg[data-k=err]{--k:var(--err)}.tg[data-k=work]{--k:var(--work)}.tg[data-k=home]{--k:var(--home)}.tg[data-k=fam]{--k:var(--fam)}
+.tg[aria-selected=true]{box-shadow:inset 0 0 0 2px var(--k)}
+.cmd .said{position:sticky;bottom:-6px;margin:6px 0 -6px;padding:10px 10px 12px;background:var(--card);border-top:1.5px solid var(--line);font:700 14px Nunito,sans-serif;color:var(--ink)}
+.composer .will{order:3;width:100%;margin:0;padding:0 4px 8px 0;font:700 13px/1.35 Nunito,sans-serif;color:var(--mute)}.composer .will[hidden]{display:none}
+.cmd[data-mode=change]{max-height:min(540px,66vh)}.cmd[data-mode=change] .grp{padding-top:6px;padding-bottom:2px}.cmd[data-mode=change] .tg{min-height:40px;padding:0 13px;font-size:14.5px}.board{gap:6px}
+[data-mode=web] .cmd[data-mode=change]{max-height:min(620px,74vh)}

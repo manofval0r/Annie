@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Annie cards: today vs proposed</title><link rel="stylesheet" href="shared.css"></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="swap" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0"/></symbol>
+<symbol id="mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
+<symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+<symbol id="today" viewBox="0 0 24 24"><path d="M4 12h4l2-6 4 12 2-6h4"/></symbol>
+</defs></svg>
+
+<h1>Cards in chat: today vs proposed</h1>
+<p class="lede">Same colours, same 20dp corners, same pill buttons as the app today. What changes: every card gets one shared anatomy (icon chip, title, meta line, optional status), a hero zone for the one figure that matters, 56dp rows with a leading time or icon, one primary action, and real states (pending, answered, expired, offline). Mock data only. Theme and text size switches are below.</p>
+<div class="bar">
+  <button id="bd" aria-pressed="true">Dark</button><button id="bl" aria-pressed="false">Light</button>
+  <button id="bx" aria-pressed="false">Large text (130%)</button>
+</div>
+
+<!-- 1 anatomy -->
+<section class="board"><h2>1. Shared anatomy</h2>
+<p>Five zones, each optional except Header. Rust decides which zones a card fills; Kotlin draws the zones it is given. Max one primary button; more than three actions go behind “More”.</p>
+<div class="row"><div class="col"><div class="tag">Annotated</div>
+<div class="pane theme-dark" data-themed>
+<div class="c1">
+ <div class="hd"><span class="chip"><svg class="i"><use href="#sun"/></svg></span><div class="tt"><b>Today</b><small class="muted">Updated 9:41 AM</small></div><span class="pill ok">Live</span></div>
+ <div class="hero"><span class="big">24°</span><span class="sub">Clear · 10% rain</span></div>
+ <div class="tiles"><div class="tile"><b>3 events</b><small class="muted">first at 10:00</small></div><div class="tile"><b>5 unread</b><small class="muted">Gmail</small></div></div>
+ <div class="li"><span class="lead">10:00</span><div class="tx"><b>Design review</b><small class="muted">Studio B</small></div></div>
+ <div class="foot"><button class="btn p">Plan my day</button><button class="btn">More</button></div>
+</div></div></div>
+<div class="col" style="gap:10px;padding-top:22px"><div class="callout"><b>A. Header</b> (48dp min): icon chip 36dp, title, meta line (source or time), status pill. Pill is text plus dot, never colour alone.</div>
+<div class="callout"><b>B. Hero</b>: the one figure, 36sp bold, with a unit and a sub line. Replaces today's <code>figure</code> at 26sp.</div>
+<div class="callout"><b>C. Tiles</b>: 2-up glance facts, 48dp min, for the brief only.</div>
+<div class="callout"><b>D. Rows</b> (56dp min): leading time or icon, title, one detail line, trailing action only if it is the row's main action.</div>
+<div class="callout"><b>E. Footer</b>: full-width pill buttons, ≥48dp, one primary on the left.</div></div></div></section>
+
+<!-- 2 brief -->
+<section class="board"><h2>2. Daily brief (weather lives here today)</h2>
+<p>Today the brief is a title, a 26sp “24°C”, a grey line, and untyped rows (events, “5 unread”, “Spent this month”) that all look alike. Proposed: weather becomes the hero, counts become tiles, events keep their times in a fixed column.</p>
+<div class="row" data-pair>
+<div class="col"><div class="tag">Today</div><div class="pane theme-dark" data-themed><div class="me">Brief me for today</div>
+<div class="c0"><div class="t">Today</div><div class="f">24°C</div><div class="n">Clear, 10% chance of rain</div>
+<div class="r"><b>Design review</b><span>10:00 AM · Studio B</span></div><div class="r"><b>Lunch with Ife</b><span>1:00 PM</span></div>
+<div class="r"><b>5 unread</b><span>Gmail</span></div><div class="r"><b>Independence Day</b><span>Dec 25</span></div><div class="r"><b>$42.50 USD</b><span>Spent this month</span></div>
+<div class="btns"><button class="btn">Check</button><button class="btn">See</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed</b></div><div class="pane theme-dark" data-themed><div class="me">Brief me for today</div>
+<div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#today"/></svg></span><div class="tt"><b>Thursday, Dec 17</b><small class="muted">Your brief · 9:41 AM</small></div></div>
+<div class="hero"><span class="big">24°</span><span class="sub">Clear · 10% rain<br>Lagos</span></div>
+<div class="tiles"><div class="tile"><b>5 unread</b><small class="muted">Gmail</small></div><div class="tile"><b>$42.50</b><small class="muted">spent this month</small></div></div>
+<div class="li"><span class="lead">10:00</span><div class="tx"><b>Design review</b><small class="muted">Studio B</small></div></div>
+<div class="li"><span class="lead">1:00 PM</span><div class="tx"><b>Lunch with Ife</b></div></div>
+<div class="li"><span class="lead">Dec 25</span><div class="tx"><b>Independence Day</b><small class="muted">Holiday</small></div></div>
+<div class="foot"><button class="btn p">Plan my day</button><button class="btn">Unread</button></div></div></div></div>
+</div></section>
+
+<!-- 3 currency -->
+<section class="board"><h2>3. Currency</h2>
+<p>Today the typed amount is the card title and the answer is the big figure, with the rate buried in a grey sentence. Proposed: a from-to line so the direction is unmistakable, rate and source as a footnote row, Swap as an icon-labelled button.</p>
+<div class="row" data-pair>
+<div class="col"><div class="tag">Today</div><div class="pane theme-dark" data-themed><div class="me">Convert $100 to NGN</div>
+<div class="c0"><div class="t">100 USD</div><div class="f">154,000 NGN</div><div class="n">1 USD = 1540 NGN · 2026-12-17 · open.er-api.com</div><div class="btns"><button class="btn">Swap</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed</b></div><div class="pane theme-dark" data-themed><div class="me">Convert $100 to NGN</div>
+<div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#swap"/></svg></span><div class="tt"><b>USD to NGN</b><small class="muted">Rate from Dec 17</small></div></div>
+<div class="hero"><span class="big">154,000</span><span class="unit">NGN</span></div><div class="sub muted" style="font-size:.875em">for 100 USD</div>
+<div class="rate"><span>1 USD = 1,540 NGN</span><span>open.er-api.com</span></div>
+<div class="foot"><button class="btn"><svg class="i" width="18" height="18"><use href="#swap"/></svg>Swap</button><button class="btn">Change amount</button></div></div></div></div>
+</div></section>
+
+<!-- 4 reminders -->
+<section class="board"><h2>4. Reminder set (the “automation” card) and Autopilot rows</h2>
+<p>Today a new reminder shows as “Reminder · Scheduled” with a “Next run” row. People think in “when”, so the time becomes the hero. Change and Delete move from Autopilot only to the card itself.</p>
+<div class="row" data-pair>
+<div class="col"><div class="tag">Today</div><div class="pane theme-dark" data-themed><div class="me">Remind me to call mum at 6pm</div><div class="say">Done, I'll remind you.</div>
+<div class="c0"><div class="t">Call mum</div><div class="n">Reminder · Scheduled</div><div class="r"><b>Next run</b><span>Today, 6:00 PM</span></div><div class="btns"><button class="btn">All automations</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed</b></div><div class="pane theme-dark" data-themed><div class="me">Remind me to call mum at 6pm</div><div class="say">Done, I'll remind you.</div>
+<div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#bell"/></svg></span><div class="tt"><b>Call mum</b><small class="muted">Reminder</small></div><span class="pill ok">Scheduled</span></div>
+<div class="hero"><span class="big" style="font-size:1.75em">6:00 PM</span><span class="sub">today · in 8 hours</span></div>
+<div class="foot"><button class="btn">Change</button><button class="btn d">Delete</button></div></div></div></div>
+</div></section>
+
+<!-- 5 approvals -->
+<section class="board"><h2>5. Approval (the one card with consequences)</h2>
+<p>Today “Send to ife@…?” has the whole draft in a grey row and a big white <i>Send</i> button next to <i>Don't</i>. Proposed: say what will happen in the header, show the draft as a quoted block, label the state, and collapse the card to a one-line receipt once answered so old approvals stop looking tappable. Safety rule kept: the buttons never queue offline.</p>
+<div class="row" data-pair>
+<div class="col"><div class="tag">Today</div><div class="pane theme-dark" data-themed><div class="c0"><div class="t">Send to ife@example.com?</div><div class="r"><b>Running late</b><span>Hi Ife, I'm stuck in traffic and will be there by 1:30.</span></div><div class="btns"><button class="btn p">Send</button><button class="btn">Don't</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed · waiting</b></div><div class="pane theme-dark" data-themed><div class="c1 ask"><div class="hd"><span class="chip"><svg class="i"><use href="#mail"/></svg></span><div class="tt"><b>Send this email?</b><small class="muted">To ife@example.com</small></div><span class="pill wait">Needs your OK</span></div>
+<div class="draft"><small class="muted">Subject: Running late</small>Hi Ife, I'm stuck in traffic and will be there by 1:30.</div>
+<div class="note">Annie sends only after you tap Send.</div>
+<div class="foot"><button class="btn p">Send</button><button class="btn">Don't send</button></div></div></div></div>
+</div>
+<div class="row" style="margin-top:14px" data-pair>
+<div class="col"><div class="tag"><b>Proposed · answered</b></div><div class="pane theme-dark" data-themed><div class="c1"><div class="hd" style="min-height:40px"><span class="chip"><svg class="i"><use href="#shield"/></svg></span><div class="tt"><b>Email sent to Ife</b><small class="muted">You approved · 9:43 AM</small></div><span class="pill ok">Sent</span></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed · offline</b></div><div class="pane theme-dark" data-themed><div class="c1 ask"><div class="hd"><span class="chip"><svg class="i"><use href="#mail"/></svg></span><div class="tt"><b>Send this email?</b><small class="muted">To ife@example.com</small></div><span class="pill off">Offline</span></div>
+<div class="note">You're offline. Connect to answer this. Nothing was sent.</div>
+<div class="foot"><button class="btn p" disabled>Send</button><button class="btn" disabled>Don't send</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed · expired / not known</b></div><div class="pane theme-dark" data-themed><div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#mail"/></svg></span><div class="tt"><b>This question timed out</b><small class="muted">Nothing was sent</small></div><span class="pill off">Expired</span></div><div class="foot"><button class="btn">Ask again</button></div></div>
+<div class="c1" style="margin-top:0"><div class="hd"><div class="tt"><b>Annie showed something this version can't draw</b><small class="muted">The message above says what happened. Update the app to see the card.</small></div></div></div></div></div>
+</div></section>
+
+<!-- 6 list -->
+<section class="board"><h2>6. Calendar list (shared by calendar, plan, emails, search)</h2>
+<p>Rows get a fixed leading column (time, sender initial or favicon-free glyph) so the eye can scan. Row actions today are three same-weight buttons per email; proposed: tap the row to read, one trailing “Reply”, the rest in the row menu.</p>
+<div class="row" data-pair>
+<div class="col"><div class="tag">Today</div><div class="pane theme-dark" data-themed><div class="c0"><div class="t">This week</div>
+<div class="r"><b>Design review</b><span>Thu 10:00 AM · Studio B</span></div><div class="r"><b>Lunch with Ife</b><span>Thu 1:00 PM</span></div><div class="btns"><button class="btn">Add event</button></div></div></div></div>
+<div class="col"><div class="tag"><b>Proposed</b></div><div class="pane theme-dark" data-themed><div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#cal"/></svg></span><div class="tt"><b>This week</b><small class="muted">2 events · Google Calendar</small></div></div>
+<div class="li"><span class="lead">Thu<br>10:00</span><div class="tx"><b>Design review</b><small class="muted">Studio B</small></div></div>
+<div class="li"><span class="lead">Thu<br>1:00 PM</span><div class="tx"><b>Lunch with Ife</b></div></div>
+<div class="foot"><button class="btn">Add event</button></div></div></div></div>
+</div></section>
+
+<section class="board"><h2>7. Light theme and large text</h2><p>Use the buttons at the top. At 130% text the hero stays on one line down to 360dp wide, tiles stack to one column, and the foot buttons wrap to full width (they are already <code>flex-wrap</code>; Compose <code>FlowRow</code> does the same today).</p>
+<div class="row"><div class="pane theme-light" data-themed><div class="me">Brief me for today</div>
+<div class="c1"><div class="hd"><span class="chip"><svg class="i"><use href="#today"/></svg></span><div class="tt"><b>Thursday, Dec 17</b><small class="muted">Your brief · 9:41 AM</small></div></div>
+<div class="hero"><span class="big">24°</span><span class="sub">Clear · 10% rain</span></div>
+<div class="tiles"><div class="tile"><b>5 unread</b><small class="muted">Gmail</small></div><div class="tile"><b>$42.50</b><small class="muted">spent this month</small></div></div>
+<div class="li"><span class="lead">10:00</span><div class="tx"><b>Design review</b><small class="muted">Studio B</small></div></div>
+<div class="foot"><button class="btn p">Plan my day</button></div></div></div>
+<div class="pane theme-light" data-themed><div class="c1 ask"><div class="hd"><span class="chip"><svg class="i"><use href="#mail"/></svg></span><div class="tt"><b>Send this email?</b><small class="muted">To ife@example.com</small></div><span class="pill wait">Needs your OK</span></div>
+<div class="draft"><small class="muted">Subject: Running late</small>Hi Ife, I'm stuck in traffic and will be there by 1:30.</div><div class="foot"><button class="btn p">Send</button><button class="btn">Don't send</button></div></div></div></div></section>
+
+<script>
+const set=t=>{document.querySelectorAll('[data-themed]').forEach(p=>{if(!p.dataset.fixed){p.classList.remove('theme-dark','theme-light');p.classList.add('theme-'+t)}});bd.setAttribute('aria-pressed',t=='dark');bl.setAttribute('aria-pressed',t=='light')};
+document.querySelectorAll('.board:last-of-type [data-themed]').forEach(p=>p.dataset.fixed=1);
+bd.onclick=()=>set('dark');bl.onclick=()=>set('light');
+bx.onclick=()=>{const on=bx.getAttribute('aria-pressed')!='true';bx.setAttribute('aria-pressed',on);document.documentElement.style.setProperty('--fs',on?'20.8px':'16px')};
+</script></body></html>

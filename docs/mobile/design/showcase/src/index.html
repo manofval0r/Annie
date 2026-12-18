@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="APPMODE" data-app="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Annie app mockup</title>
+<meta name="claude:search" content="A working phone mockup of the Annie assistant app. It opens with a splash and a playable onboarding in two versions: by day the sun sets while Annie the cat gets sleepier, after 7 PM the moon sets, the sun rises and she wakes up. Then scroll a chat through animated 3D cards (weather with Annie the cat, brief, reminder, email, calendar, currency), plus the Autopilot and Integrations screens. Switch weather, light or dark theme and text size.">
+<style>/*CSS*/</style></head><body>
+<aside id="panel">
+  <h1>Annie app mockup</h1>
+  <p>Use it like the app, or jump anywhere. Sample data.</p>
+  <div class="opts"><button id="pSplash">Splash</button><button id="pDay">Day onboarding</button><button id="pNight">Night onboarding</button></div><p class="pnote">The app picks one by the phone’s clock. Night starts at 7 PM.</p>
+  <nav id="jump" aria-label="Cards"></nav>
+  <fieldset><legend>Weather</legend><div class="opts" id="cond"></div></fieldset>
+  <fieldset><legend>App theme</legend><div class="opts" id="theme"><button data-v="dark" aria-pressed="true">Dark</button><button data-v="light" aria-pressed="false">Light</button></div></fieldset>
+  <fieldset><legend>Text size</legend><div class="opts" id="size"><button data-v="1" aria-pressed="true">Normal</button><button data-v="1.3" aria-pressed="false">Large</button></div></fieldset>
+  <div class="opts"><button id="replay">Replay this card</button><button id="pause" aria-pressed="false">Pause motion</button></div>
+</aside>
+<button id="more" aria-expanded="false" aria-controls="panel">Mockup options</button>
+<main id="phone" aria-label="Annie app">
+  <div class="status"><span>9:41</span><i class="cam"></i><svg width="46" height="12" viewBox="0 0 46 12" fill="currentColor"><path d="M0 9h2v3H0zM4 6h2v6H4zM8 3h2v9H8zM12 0h2v12h-2z"/><rect x="21" y="1" width="21" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="23" y="3" width="14" height="6" rx="1.4"/><path d="M43.4 4h1.4v4h-1.4z"/></svg></div>
+  <div id="screen">
+  <div id="chat" tabindex="0" data-cat-scroll></div>
+  <div class="page" id="autopilot" tabindex="0" data-cat-scroll hidden></div>
+  <div class="page" id="integrations" tabindex="0" data-cat-scroll hidden></div>
+  <div class="page" id="settings" tabindex="0" data-cat-scroll hidden></div>
+  <div class="files"></div><div class="dockrow"><!--ATTACH--><form class="composer" data-cat-dock><span class="chips" hidden></span><input id="ask" aria-label="Ask Annie" placeholder="Ask Annie, or type /" autocomplete="off" maxlength="300"><button type="button" class="mic" aria-label="Talk to Annie"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button><button class="send" aria-label="Send"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z"/></svg></button></form><div class="tray pnl" inert><!--TRAY--></div></div>
+  <footer data-cat-tabs><button data-t="chat" aria-current="page"><em></em>Chat</button><button data-t="autopilot"><em></em>Autopilot</button><button data-t="integrations"><em></em>Integrations</button></footer>
+  
+  <canvas id="catLayer"></canvas><div id="catHit" role="img" aria-label="Annie the cat. Tap to pet, hold to pick up."></div>
+  <div class="veil" aria-hidden="true"></div></div>
+  <div class="toast" role="status"></div>
+  <div id="topHere"></div><div id="introHere"></div>
+  <div id="scrim"></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT" inert></div>
+</main>
+<script>/*JS*/</script></body></html>

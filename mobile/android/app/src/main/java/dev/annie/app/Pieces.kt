@@ -1,0 +1,355 @@
+package dev.annie.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Calendar
+import kotlin.math.max
+import kotlinx.coroutines.launch
+import uniffi.annie_core.Account
+import uniffi.annie_core.Message
+
+// ---- what hangs off the chat ----
+
+/** What the drawer does to the conversation. The chat screen owns the state. */
+class DrawerState {
+    var open by mutableStateOf(false)
+    var fold by mutableStateOf(false)
+    var blank by mutableStateOf(false)
+    var query by mutableStateOf("")
+}
+
+private fun transcript(messages: List<Message>): String = messages.joinToString("\n\n") { (if (it.mine) "You: " else "Annie: ") + it.text }
+
+@Composable
+fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int, onIndex: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var sure by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf<String?>(null) }
+    val tool = @Composable { m: Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, danger: Boolean, go: () -> Unit ->
+        Surface(
+            go, m.heightIn(min = 74.dp), shape = RoundedCornerShape(Corner.card),
+            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = when { on -> MaterialTheme.colorScheme.onPrimary; danger -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.onSurface },
+        ) {
+            Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(icon, null, Modifier.size(26.dp))
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 16.dp)) {
+        Row(Modifier.padding(end = 62.dp)) {
+            Surface(Modifier.weight(1f).heightIn(min = 50.dp), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Line.Search, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        state.query, { state.query = it }, Modifier.weight(1f).padding(start = 10.dp, top = 12.dp, bottom = 12.dp), singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { f -> if (state.query.isEmpty()) Text("Find something you said", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge); f() },
+                    )
+                }
+            }
+        }
+        // Typing narrows the dial to the messages that match.
+        val shown = remember(state.query, grouping) { grouping.items.withIndex().filter { state.query.isBlank() || it.value.text.contains(state.query.trim(), true) || it.value.group.contains(state.query.trim(), true) } }
+        Dial(shown.map { it.value }.ifEmpty { grouping.items }, shown.indexOfFirst { it.index == index }.coerceAtLeast(0), { onIndex(shown.getOrNull(it)?.index ?: it) }, Modifier.padding(top = 18.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (sure) {
+                Text("Clear every message?", Modifier.weight(1f).padding(start = 10.dp).align(Alignment.CenterVertically), fontWeight = FontWeight.ExtraBold)
+                Button({ annie.clearMessages(); sure = false; state.open = false }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) { Text("Clear") }
+                OutlinedButton({ sure = false }) { Text("Keep") }
+            } else {
+                tool(Modifier.weight(1f), Line.Json, said ?: "Export", said != null, false) {
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, transcript(annie.messages)).putExtra(Intent.EXTRA_SUBJECT, "Annie chat"), "Export this chat"))
+                }
+                tool(Modifier.weight(1f), Line.Copy, "Copy", false, false) {
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Annie chat", transcript(annie.messages)))
+                    annie.notice = "Chat copied"
+                }
+                tool(Modifier.weight(1f), Line.Fold, "Fold", state.fold, false) { state.fold = !state.fold }
+                tool(Modifier.weight(1f), Line.Page, "New", false, false) { state.blank = true; state.open = false }
+                tool(Modifier.weight(1f), Line.Bin, "Clear", false, true) { sure = true }
+            }
+        }
+    }
+}
+
+/** A line with Annie's ears on the name, where one subject ends and the next begins. */
+@Composable
+fun GroupHeading(name: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(1.5.dp).background(MaterialTheme.colorScheme.outlineVariant))
+        Surface(Modifier.padding(horizontal = 12.dp), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.background, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Text(name, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(Modifier.weight(1f).height(1.5.dp).background(MaterialTheme.colorScheme.outlineVariant))
+    }
+}
+
+// ---- the empty chat ----
+
+private val SUN = listOf("....y....", ".y.....y.", "...ooo...", "..ooooo..", "y.ooooo.y", "..ooooo..", "...ooo...", ".y.....y.", "....y....")
+private val CAL = listOf(".c.....c.", "ccccccccc", "ccccccccc", "w.w.w.w.w", "wwwwwwwww", "w.w.c.w.w", "wwwwwwwww", "w.w.w.w.w", "wwwwwwwww")
+private val BELL = listOf("....y....", "...ooo...", "..yoooo..", "..yoooo..", "..yoooo..", ".yoooooo.", ".ooooooo.", ".........", "....s....")
+private val COIN = listOf("..ooooo..", ".oyyyyyo.", "oyyoooyyo", "oyoyyyyyo", "oyyoooyyo", "oyyyyyoyo", "oyyoooyyo", ".oyyyyyo.", "..ooooo..")
+private val INK = mapOf('y' to Color(0xFFFFD166), 'o' to Color(0xFFFFB02E), 'c' to Color(0xFFE5685F), 'w' to Color(0xFFF4F6F8), 's' to Color(0xFFAEB9C8))
+
+@Composable
+private fun Pixels(rows: List<String>, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        val s = this.size.width / 9
+        rows.forEachIndexed { y, r -> r.forEachIndexed { x, c -> INK[c]?.let { drawRect(it, Offset(x * s, y * s), Size(s + .5f, s + .5f)) } } }
+    }
+}
+
+@Composable
+fun EmptyChat(online: Boolean, earlier: Int, showEarlier: () -> Unit, modifier: Modifier, send: (String) -> Unit) {
+    val h = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val hello = when { h < 5 -> "Still up?"; h < 12 -> "Good morning"; h < 17 -> "Good afternoon"; h < 22 -> "Good evening"; else -> "Late one?" }
+    val asks = listOf(SUN to "Brief me for today", CAL to "What's on this week?", BELL to "Remind me to call mum at 6", COIN to "Convert \$100 to naira")
+    Box(modifier.fillMaxWidth()) {
+        Column(
+            Modifier.align(Alignment.Center).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Cat(150.dp, asleep = !online)
+            Text(hello, Modifier.padding(top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("What should I handle?", Modifier.semantics { heading() }, fontWeight = FontWeight.Black, fontSize = 32.sp, lineHeight = 33.sp, textAlign = TextAlign.Center)
+            Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                asks.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (icon, text) ->
+                            Surface({ send(text) }, Modifier.weight(1f).heightIn(min = 104.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                    Pixels(icon, 36.dp)
+                                    Text(text, Modifier.padding(top = 10.dp), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, lineHeight = 19.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (earlier > 0) Surface(showEarlier, Modifier.align(Alignment.TopStart).padding(10.dp).statusBarsPadding().heightIn(min = 50.dp), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Text("$earlier earlier messages", Modifier.padding(horizontal = 18.dp, vertical = 14.dp), fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+// ---- files ----
+
+class Pick(val name: String, val uri: Uri)
+
+@Composable
+fun AttachButton(picks: MutableList<Pick>) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val add = { uris: List<Uri> ->
+        uris.forEach { u ->
+            val name = context.contentResolver.query(u, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null } ?: "File"
+            if (picks.size < 4) picks.add(Pick(name, u))
+        }
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
+    Box {
+        Surface({ menu = true }, Modifier.size(52.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Box(contentAlignment = Alignment.Center) { Icon(Line.Clip, "Attach a file", Modifier.size(24.dp)) }
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text("Photo", fontWeight = FontWeight.ExtraBold) }, { menu = false; photo.launch("image/*") }, leadingIcon = { Icon(Line.Photo, null) })
+            DropdownMenuItem({ Text("File", fontWeight = FontWeight.ExtraBold) }, { menu = false; file.launch("*/*") }, leadingIcon = { Icon(Line.File, null) })
+        }
+    }
+}
+
+@Composable
+fun PickedFiles(picks: MutableList<Pick>) {
+    if (picks.isEmpty()) return
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        picks.toList().forEach { p ->
+            Surface(Modifier.weight(1f, false), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Line.Page, null, Modifier.size(20.dp))
+                    Text(p.name, Modifier.weight(1f, false).padding(horizontal = 8.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    TextButton({ picks.remove(p) }, Modifier.size(44.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✕") }
+                }
+            }
+        }
+    }
+}
+
+// ---- settings ----
+
+@Composable
+private fun SkySwitch(dark: Boolean, set: (Boolean) -> Unit) {
+    val k by animateFloatAsState(if (dark) 1f else 0f, label = "sky")
+    Surface(Modifier.fillMaxWidth().height(148.dp), shape = RoundedCornerShape(Corner.card), color = Color.Transparent) {
+        Box(
+            Modifier.pointerInput(dark) { detectTapGestures { set(!dark) } }.pointerInput(dark) { var x = 0f; detectHorizontalDragGestures({ x = 0f }, { set(x > 0) }) { _, d -> x += d } },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Brush.verticalGradient(listOf(lerp(Color(0xFF7FA9C8), Color(0xFF070B18), k), lerp(Color(0xFFE9DCC4), Color(0xFF1D2F55), k))))
+                if (k > .1f) for ((sx, sy) in listOf(.12f to .3f, .24f to .62f, .37f to .22f, .48f to .48f, .6f to .18f, .7f to .55f, .92f to .26f)) drawCircle(Color.White.copy(alpha = k), 1.5.dp.toPx(), Offset(size.width * sx, size.height * sy))
+                val x = size.width * (.18f + .64f * k); val y = size.height * (.44f - (k - k * k) * .64f)
+                drawCircle(lerp(Color(0xFFFFC04A), Color(0xFFE6ECFA), k), 32.dp.toPx(), Offset(x, y))
+                if (k > .5f) for ((cx, cy, r) in listOf(Triple(-10f, -6f, 7f), Triple(8f, 9f, 9f), Triple(10f, -12f, 4f))) drawCircle(Color(0xFFB9C4D8).copy(alpha = k), r.dp.toPx(), Offset(x + cx.dp.toPx(), y + cy.dp.toPx()))
+                drawRect(lerp(Color(0xFF5F7F58), Color(0xFF0C1830), k), Offset(0f, size.height - 18.dp.toPx()), Size(size.width, 18.dp.toPx()))
+            }
+            Text(if (dark) "Dark" else "Light", Modifier.align(Alignment.BottomStart).padding(18.dp, 0.dp, 0.dp, 22.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
+        }
+    }
+}
+
+@Composable
+private fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Row(Modifier.padding(4.dp)) {
+            options.forEach { (v, label) ->
+                val on = v == current
+                Surface({ set(v) }, Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(20.dp), color = if (on) MaterialTheme.colorScheme.primary else Color.Transparent, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String, content: @Composable () -> Unit) {
+    Text(title, Modifier.padding(start = 8.dp, top = 26.dp, bottom = 10.dp).semantics { heading() }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column { content() } }
+}
+
+@Composable
+private fun Row2(name: String, line: String, last: Boolean = false, right: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        }
+        right()
+    }
+    if (!last) Box(Modifier.fillMaxWidth().padding(horizontal = 0.dp).height(1.5.dp).background(MaterialTheme.colorScheme.outlineVariant))
+}
+
+@Composable
+fun SettingsScreen(annie: Annie, onBack: () -> Unit) {
+    val dark = when (Prefs.theme) { "dark" -> true; "light" -> false; else -> androidx.compose.foundation.isSystemInDarkTheme() }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 10.dp).padding(bottom = 28.dp)) {
+            Spacer(Modifier.height(66.dp))
+            Text("Settings", Modifier.padding(horizontal = 8.dp).semantics { heading() }, fontWeight = FontWeight.Black, fontSize = 42.sp, letterSpacing = (-1.5).sp)
+            Surface(Modifier.fillMaxWidth().padding(top = 18.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cat(62.dp)
+                    Column(Modifier.padding(start = 14.dp)) {
+                        val a = annie.account
+                        Text(if (a is Account.SignedIn) a.user.email else "Guest", fontWeight = FontWeight.Black, fontSize = 20.sp)
+                        Text(if (a is Account.SignedIn) "Signed in" else "A guest session lasts a week", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Group("Look") {
+                SkySwitch(dark) { Prefs.theme = if (it) "dark" else "light"; Prefs.save() }
+                Row(Modifier.padding(top = 8.dp, start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Theme", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("light" to "Light", "dark" to "Dark", "system" to "Phone"), Prefs.theme) { Prefs.theme = it; Prefs.save() } } }
+                Row(Modifier.padding(vertical = 8.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Text", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("0.92" to "Small", "1.0" to "Normal", "1.3" to "Large"), Prefs.text.toString().let { s -> listOf("0.92", "1.0", "1.3").minByOrNull { kotlin.math.abs(it.toFloat() - Prefs.text) } ?: s }) { Prefs.text = it.toFloat(); Prefs.save() } } }
+            }
+            Group("Annie") {
+                Row2("Let her move", "She blinks, waves her tail and gets about") { Switch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
+                Row2("Vibrate", "When you pet her, or you answer her", last = true) { Switch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
+            }
+            Group("Account") {
+                Row2("Clear this chat", "Annie keeps what she has remembered") { TextButton({ annie.clearMessages(); onBack() }) { Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) } }
+                if (annie.account !is Account.SignedIn) Row2("Sign in with Google", "Starts fresh. A guest's chats don't move across yet") { TextButton(annie::startSignIn) { Text("Sign in", fontWeight = FontWeight.ExtraBold) } }
+                Row2("Sign out", if (annie.account is Account.SignedIn) "Back to the start screen" else "Leave guest mode", last = true) { TextButton(annie::signOut) { Text("Sign out", fontWeight = FontWeight.ExtraBold) } }
+            }
+            Group("This app") {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text("Version", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(BuildConfig.VERSION_NAME, fontWeight = FontWeight.Black, fontSize = 56.sp, letterSpacing = (-3).sp, lineHeight = 50.sp)
+                    }
+                    Text(
+                        when { annie.checking -> "Looking for a newer one…"; annie.update != null -> "Version ${annie.update!!.versionName} is ready"; else -> "Tap to see if there is a newer version" },
+                        Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold,
+                    )
+                    Button(
+                        { if (annie.update != null) annie.installUpdate() else annie.checkNow() }, Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 54.dp),
+                        enabled = !annie.checking && !annie.updating,
+                    ) { Text(when { annie.updating -> "Updating…"; annie.checking -> "Checking"; annie.update != null -> "Restart to finish"; else -> "Check for updates" }, fontWeight = FontWeight.ExtraBold) }
+                }
+            }
+        }
+        Surface(onBack, Modifier.statusBarsPadding().padding(10.dp).size(50.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
+            Box(contentAlignment = Alignment.Center) { Icon(Line.Back, "Back", Modifier.size(24.dp)) }
+        }
+    }
+}
+
+private fun Modifier.width3() = this.widthIn(min = 56.dp)

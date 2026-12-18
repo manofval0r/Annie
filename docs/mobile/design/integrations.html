@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Annie Integrations: proposed</title><link rel="stylesheet" href="shared.css">
+<style>
+.hdr{display:flex;align-items:center;gap:12px;padding:4px 2px}.hdr h3{font-size:1.25em;font-weight:800;flex:1}
+.sum{background:var(--card);border-radius:20px;padding:14px 16px;display:flex;gap:14px;align-items:center}
+.sum b{font-size:1.0625em;display:block}.sum small{color:var(--muted);font-size:.8125em}
+.bar2{height:6px;border-radius:3px;background:var(--high);margin-top:8px;overflow:hidden}.bar2 i{display:block;height:100%;background:var(--ok);width:57%}
+.sec{font-weight:700;font-size:.8125em;color:var(--muted);letter-spacing:.04em;text-transform:uppercase;padding:6px 4px 0}
+.grp{background:var(--card);border-radius:20px;overflow:hidden}
+.svc{display:flex;gap:12px;align-items:center;padding:10px 14px;min-height:64px;border-top:1px solid var(--line)}.svc:first-child{border:0}
+.svc .tx{flex:1;min-width:0}.svc .tx b{display:block;font-weight:600}.svc .tx small{display:block;font-size:.8125em;color:var(--muted);line-height:1.35}
+.svc.attn{background:var(--wait-bg)}
+.ava{width:40px;height:40px;border-radius:12px;background:var(--high);display:grid;place-items:center;font-weight:800;flex:none}
+.chev{color:var(--muted);font-size:1.25em;padding-left:4px}
+.perm{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);align-items:flex-start}.perm:first-of-type{border:0}
+.perm .m{width:24px;height:24px;border-radius:8px;display:grid;place-items:center;font-size:.8125em;font-weight:800;flex:none}
+.m.r{background:var(--ok-bg);color:var(--ok)}.m.a{background:var(--wait-bg);color:var(--wait)}.m.n{background:var(--high);color:var(--muted)}
+.perm b{display:block;font-weight:600;line-height:1.3}.perm small{color:var(--muted);font-size:.8125em;line-height:1.35;display:block}
+.kv{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);font-size:.9375em}.kv span:first-child{color:var(--muted)}
+.field{background:var(--sunk);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;margin:8px 0;color:var(--muted)}
+.sheet{background:var(--card);border-radius:24px 24px 0 0;padding:8px 18px 18px;margin:0 -14px -14px}.grab{width:36px;height:4px;border-radius:2px;background:var(--line2);margin:4px auto 14px}
+.dim{opacity:.35;pointer-events:none}
+.back{display:flex;align-items:center;gap:6px;min-height:48px;font-weight:600}
+</style></head>
+<body>
+<h1>Integrations: proposed revamp</h1>
+<p class="lede">Today the tab is one flat list of seven sections (services, chats, places, friends, tool servers, preferences, “already built in”) where every row is “name, one grey line, one button”. Proposed: a health summary, state-first grouping (Needs attention → Connected → Available), a detail screen per service that says what Annie can do with it, a real connect and disconnect flow, and a first-class “On this phone” group for share-to-Annie, notifications and calendar. Places, quiet hours and brief preferences move to a Preferences screen. Mock data only.</p>
+<div class="bar"><button id="bd" aria-pressed="true">Dark</button><button id="bl" aria-pressed="false">Light</button><button id="bx" aria-pressed="false">Large text (130%)</button></div>
+
+<section class="board"><h2>1. Services: list, detail, connect</h2>
+<p>Screen A is the tab. Tap a row for screen B. “Connect” on a token service opens screen C (a bottom sheet, which the app already has as an AlertDialog form). Disconnect always lives in the detail screen, never on the list, and always explains the consequence.</p>
+<div class="row">
+<div class="col"><div class="tag"><b>A</b> · Integrations</div><div class="pane theme-dark" data-themed>
+ <div class="hdr"><h3>Integrations</h3></div>
+ <div class="sum"><span class="cat"></span><div style="flex:1"><b>4 of 7 connected</b><small>1 needs attention · all others healthy</small><div class="bar2"><i></i></div></div></div>
+ <div class="sec">Needs attention</div>
+ <div class="grp"><div class="svc attn"><span class="ava">G</span><div class="tx"><b>Google</b><small>Sign in again: Annie can't read your calendar</small></div><span class="pill wait">Reconnect</span></div></div>
+ <div class="sec">Connected</div>
+ <div class="grp"><div class="svc"><span class="ava">GH</span><div class="tx"><b>GitHub</b><small>Read-only · synced 2 min ago</small></div><span class="pill ok">On</span><span class="chev">›</span></div>
+ <div class="svc"><span class="ava">D</span><div class="tx"><b>Discord</b><small>Alerts go to #annie</small></div><span class="pill ok">On</span><span class="chev">›</span></div>
+ <div class="svc"><span class="ava">T</span><div class="tx"><b>Telegram</b><small>@ife_dev · replies and reminders</small></div><span class="pill ok">On</span><span class="chev">›</span></div></div>
+ <div class="sec">Add more</div>
+ <div class="grp"><div class="svc"><span class="ava">C</span><div class="tx"><b>Apple or other calendar</b><small>iCloud, Fastmail, Nextcloud</small></div><button class="btn sm">Connect</button></div>
+ <div class="svc"><span class="ava">Tr</span><div class="tx"><b>Treg</b><small>TikTok stats and SEO data</small></div><button class="btn sm">Connect</button></div></div>
+ <div class="tabs"><div>Chat</div><div>Autopilot</div><div class="on">Integrations</div></div></div></div>
+
+<div class="col"><div class="tag"><b>B</b> · Service detail</div><div class="pane theme-dark" data-themed>
+ <div class="back">‹ Integrations</div>
+ <div class="hd"><span class="ava" style="width:48px;height:48px">G</span><div class="tt"><b style="font-size:1.125em">Google</b><small class="muted">ife@example.com</small></div><span class="pill wait">Needs attention</span></div>
+ <div class="c1 ask" style="border-color:var(--wait)"><b>Sign in again</b><div class="note" style="padding-top:4px">Google ended Annie's access on Dec 15. Your reminders and chat still work. Calendar and email won't until you reconnect.</div><div class="foot"><button class="btn p">Reconnect</button></div></div>
+ <div class="sec">What Annie can do</div>
+ <div class="grp" style="padding:4px 14px">
+  <div class="perm"><span class="m r">R</span><div><b>Read your email and calendar</b><small>To brief you and find free time.</small></div></div>
+  <div class="perm"><span class="m a">?</span><div><b>Draft emails and add events</b><small>Always shown to you first. Nothing sends until you say yes.</small></div></div>
+  <div class="perm"><span class="m n">×</span><div><b>Delete emails or events</b><small>Annie can't, even if asked.</small></div></div></div>
+ <div class="grp" style="padding:0 14px"><div class="kv"><span>Connected</span><span>Dec 1</span></div><div class="kv"><span>Last used</span><span>Dec 14, 8:02 AM</span></div></div>
+ <button class="btn d" style="align-self:center;border-color:transparent">Disconnect Google</button></div></div>
+
+<div class="col"><div class="tag"><b>C</b> · Connect (token service)</div><div class="pane theme-dark" data-themed style="min-height:640px;justify-content:flex-end">
+ <div class="dim"><div class="sum"><b>GitHub</b></div></div>
+ <div class="sheet"><div class="grab"></div>
+  <div class="hd"><span class="ava">GH</span><div class="tt"><b style="font-size:1.125em">Connect GitHub</b><small class="muted">So Annie can read your private repos</small></div></div>
+  <div class="grp" style="padding:4px 14px;margin:10px 0;background:var(--sunk)"><div class="perm"><span class="m r">R</span><div><b>Read repositories</b><small>Code, issues and pull requests.</small></div></div><div class="perm"><span class="m n">×</span><div><b>Change anything</b><small>Read-only. Annie can't push or edit.</small></div></div></div>
+  <div class="field">Paste access token</div><small class="muted" style="font-size:.8125em">Make a read-only token in GitHub, Settings, Developer settings. Stored encrypted. You can remove it any time.</small>
+  <div class="foot"><button class="btn p">Connect</button><button class="btn">Cancel</button></div></div></div></div>
+</div></section>
+
+<section class="board"><h2>2. “On this phone” (room for phone-powered features)</h2>
+<p>Same row anatomy, but the state comes from Android, not the server: permission granted, off, or coming soon. This is where share-to-Annie, notification access, calendar-on-phone and location join later without a new screen. “Coming soon” rows are hidden until the feature ships.</p>
+<div class="row">
+<div class="col"><div class="tag"><b>D</b> · Section on the tab</div><div class="pane theme-dark" data-themed>
+ <div class="sec">On this phone</div>
+ <div class="grp"><div class="svc"><span class="ava">🔔</span><div class="tx"><b>Notifications</b><small>Annie can alert you. Quiet 10 PM to 7 AM</small></div><span class="pill ok">On</span><span class="chev">›</span></div>
+ <div class="svc"><span class="ava">↗</span><div class="tx"><b>Share to Annie</b><small>Send links, photos and text from any app</small></div><span class="pill ok">Ready</span><span class="chev">›</span></div>
+ <div class="svc"><span class="ava">▦</span><div class="tx"><b>Calendar on this phone</b><small>Let Annie see events from your phone's calendar</small></div><button class="btn sm">Allow</button></div>
+ <div class="svc"><span class="ava">◎</span><div class="tx"><b>Location</b><small>For “near me”. Only while you ask.</small></div><span class="pill off">Off</span><span class="chev">›</span></div></div>
+ <div class="sec">Chats and friends</div>
+ <div class="grp"><div class="svc"><span class="ava">T</span><div class="tx"><b>Telegram</b><small>@ife_dev</small></div><span class="chev">›</span></div><div class="svc"><span class="ava">+</span><div class="tx"><b>Friends' Annies</b><small>2 friends · find a time together</small></div><span class="chev">›</span></div></div>
+ <div class="sec">More</div>
+ <div class="grp"><div class="svc"><div class="tx"><b>Preferences</b><small>Places, quiet hours, daily brief</small></div><span class="chev">›</span></div>
+ <div class="svc"><div class="tx"><b>Tool servers (MCP)</b><small>For power users · 1 server</small></div><span class="chev">›</span></div>
+ <div class="svc"><div class="tx"><b>What Annie can do</b><small>12 built-in skills with examples</small></div><span class="chev">›</span></div></div></div></div>
+
+<div class="col"><div class="tag"><b>E</b> · Disconnect confirm</div><div class="pane theme-dark" data-themed style="min-height:380px;justify-content:center">
+ <div class="c1" style="background:var(--high)"><b style="font-size:1.125em">Disconnect GitHub?</b>
+ <div class="note" style="padding:8px 0">Annie will stop reading your private repos. Public repos still work. Nothing is deleted, and you can connect again any time.</div>
+ <div class="foot"><button class="btn d">Disconnect</button><button class="btn p">Keep it</button></div></div></div></div>
+
+<div class="col"><div class="tag"><b>F</b> · Loading, empty, error</div><div class="pane theme-dark" data-themed>
+ <div class="grp"><div class="svc"><span class="ava"></span><div class="tx"><div class="sk" style="width:50%"></div><div class="sk" style="width:80%;height:9px"></div></div></div><div class="svc"><span class="ava"></span><div class="tx"><div class="sk" style="width:40%"></div><div class="sk" style="width:70%;height:9px"></div></div></div></div>
+ <div class="note" style="text-align:center">Loading (skeleton rows, not a spinner on a blank page)</div>
+ <div class="c1"><div class="hd"><span class="chip">!</span><div class="tt"><b>Couldn't check your services</b><small class="muted">Showing what was saved on Dec 16</small></div></div><div class="foot"><button class="btn">Try again</button></div></div>
+ <div class="c1"><div class="hd"><span class="cat"></span><div class="tt"><b>Nothing connected yet</b><small class="muted">Annie works without any of these. Connect Google and she can read your calendar and email.</small></div></div><div class="foot"><button class="btn p">Connect Google</button></div></div></div></div>
+</div></section>
+
+<section class="board"><h2>3. Light theme</h2><div class="row"><div class="pane theme-light" data-themed data-fixed="1">
+ <div class="sum"><span class="cat"></span><div style="flex:1"><b>4 of 7 connected</b><small>1 needs attention</small><div class="bar2"><i></i></div></div></div>
+ <div class="grp"><div class="svc attn"><span class="ava">G</span><div class="tx"><b>Google</b><small>Sign in again: Annie can't read your calendar</small></div><span class="pill wait">Reconnect</span></div>
+ <div class="svc"><span class="ava">GH</span><div class="tx"><b>GitHub</b><small>Read-only · synced 2 min ago</small></div><span class="pill ok">On</span></div><div class="svc"><span class="ava">C</span><div class="tx"><b>Apple calendar</b><small>iCloud</small></div><button class="btn sm">Connect</button></div></div></div>
+ <div class="pane theme-light" data-themed data-fixed="1"><div class="grp" style="padding:4px 14px"><div class="perm"><span class="m r">R</span><div><b>Read your email and calendar</b><small>To brief you and find free time.</small></div></div><div class="perm"><span class="m a">?</span><div><b>Draft emails and add events</b><small>Always shown to you first.</small></div></div><div class="perm"><span class="m n">×</span><div><b>Delete emails or events</b><small>Annie can't.</small></div></div></div></div></div></section>
+<script>
+const set=t=>{document.querySelectorAll('[data-themed]').forEach(p=>{if(!p.dataset.fixed){p.classList.remove('theme-dark','theme-light');p.classList.add('theme-'+t)}});bd.setAttribute('aria-pressed',t=='dark');bl.setAttribute('aria-pressed',t=='light')};
+bd.onclick=()=>set('dark');bl.onclick=()=>set('light');
+bx.onclick=()=>{const on=bx.getAttribute('aria-pressed')!='true';bx.setAttribute('aria-pressed',on);document.documentElement.style.setProperty('--fs',on?'20.8px':'16px')};
+</script></body></html>

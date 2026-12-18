@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For phones that tint every icon to match the wallpaper: her head, with the eyes cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M35,29L46,40Q54,37.500 62,40L73,29Q77,40 76,56Q76,74 54,78Q32,74 32,56Q31,40 35,29zM38,56Q44,49 50,57Q44,63 38,56zM70,56Q64,49 58,57Q64,63 70,56zM51.500,65h5l-2.500,3z" />
+</vector>

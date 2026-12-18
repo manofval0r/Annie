@@ -46,7 +46,8 @@ fun Cat(height: Dp, modifier: Modifier = Modifier, busy: Boolean = false, asleep
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     // The phone's "remove animations" setting.
-    val still = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val system = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val still = system || !Prefs.animate
     var tail by remember { mutableIntStateOf(0) }
     var eyes by remember { mutableStateOf(Eyes.Open) }
     var petted by remember { mutableLongStateOf(0) }

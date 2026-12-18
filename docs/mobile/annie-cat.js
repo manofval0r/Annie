@@ -254,6 +254,8 @@
     bang: ['#', '#', '#', '.', '#'],
     heart: ['.#.#.', '#####', '.###.', '..#..'],
     spark: ['.#.', '###', '.#.'],
+    bit: ['##', '##'],
+    dot: ['##.##.##', '##.##.##'],
   };
 
   /* --------------------------------------------------------------- Brain */
@@ -273,7 +275,7 @@
       pace: { dir: 1, pause: 0 }, circle: 0, zoom: null, carried: null, theta: 0, thv: 0, fade: 1,
       taps: [], lastActive: 0, settled: false, tailT: 0, tailStep: 0, sub: 0, subT: 0,
     };
-    const parts = [];
+    const parts = []; let frameDt = .016;
     let surfs = {}, ctx = {}, lastT = performance.now(), started = false;
 
     /* ---- geometry from the UI ---- */
@@ -284,7 +286,7 @@
       const pr = phone.getBoundingClientRect();
       const out = {};
       const add = (id, x1, x2, y, kind, el) => { if (x2 - x1 > 30) out[id] = { id, x1, x2, y, kind, el }; };
-      const q = (s) => phone.querySelector(s);
+      const q = (s) => [...phone.querySelectorAll(s)].find((e) => e.getClientRects().length) || null;   // the one on the screen that is open
       const header = q('[data-cat-perch]'), dock = q('[data-cat-dock]'), nav = q('[data-cat-tabs]'), scroll = q('[data-cat-scroll]');
       const visible = (el) => el && el.getClientRects().length && !el.closest('[hidden]');
       if (visible(header)) {
@@ -300,9 +302,17 @@
         for (const el of phone.querySelectorAll('[data-cat-ledge]')) {
           if (!visible(el)) continue;
           const r = rel(el.getBoundingClientRect(), pr);
-          if (r.w < 60 || r.t < sr.t + catH * 0.55 || r.t > sr.b - 8) continue;
+          if (r.w < 60 || r.t < (opts.top ? opts.top() + catH : sr.t + catH * 0.55) || r.t > sr.b - 8) continue;
           if (el.closest('[data-cat-scroll]') !== scroll && !el.matches('[data-cat-ledge-out]')) continue;
-          add(idOf(el), r.l + 6, r.r - 6, r.t, 'box', el);
+          add(idOf(el), r.l + 6, r.r - 6, r.t, el.dataset.catLedge || 'box', el);
+        }
+        // Everything else she can stand on: badges, buttons, pills. The app names them; she finds them.
+        if (opts.ledges) for (const el of phone.querySelectorAll(opts.ledges)) {
+          if (!visible(el) || out[idOf(el)] || el.closest('[inert]')) continue;
+          const r = rel(el.getBoundingClientRect(), pr), top = opts.top ? opts.top() : sr.t;
+          if (r.w < 44 || r.t < top + catH || r.t > PH - 20) continue;
+          const inside = el.closest('[data-cat-scroll]'); if (inside && (inside !== scroll || r.t > sr.b - 10)) continue;
+          out[idOf(el)] = { id: idOf(el), x1: r.l + 5, x2: r.r - 5, y: r.t, kind: 'bar', el, small: r.w < 190 };
         }
       }
       out.floor = { id: 'floor', x1: -1e5, x2: 1e5, y: PH - 1, kind: 'floor' };
@@ -310,14 +320,20 @@
     }
 
     /* ---- planner: which hop next ---- */
-    const UP = () => 110 * Pc, DOWN = () => 100 * Pc, GAP = () => 60 * Pc;
+    const far = opts.reach || 1, UP = () => 110 * far * Pc, DOWN = () => 100 * far * Pc, GAP = () => 60 * Pc;
     function hop(u, v) {
       const dy = v.y - u.y;
       if (dy < -UP()) return null;
       const vc = (v.x1 + v.x2) / 2;
-      let tx, lx, cost = 30 + Math.abs(dy) * 0.3;
+      let tx, lx, cost = ctx.working && opts.flying ? 60 + Math.pow(Math.abs(dy) / Pc / 105, 2) * 46 : opts.flying ? 46 + Math.pow(Math.abs(dy) / Pc / 62, 2) * 46 - (v.small ? 14 : 0) + (S.whim ? S.whim(v) : 0) : 30 + Math.abs(dy) * 0.3;
       const ox1 = Math.max(u.x1, v.x1), ox2 = Math.min(u.x2, v.x2);
-      if (ox2 - ox1 > 24) {
+      if (opts.flying && v.kind !== 'box') {
+        const U = opts.flying.unit * Pc, from = S.surf === u.id ? S.x : (u.x1 + u.x2) / 2, pv = Math.min(11 * Pc, (v.x2 - v.x1) / 2), pu = Math.min(7 * Pc, (u.x2 - u.x1) / 2), T = S.taste ? S.taste(v) : { at: .5, run: 1.6 };
+        lx = clamp(from + (v.x1 + (v.x2 - v.x1) * T.at - from) * (ctx.working ? .3 : .75), v.x1 + pv, v.x2 - pv); const run = T.run * U;
+        const L = clamp(lx - run, u.x1 + pu, u.x2 - pu), Rr = clamp(lx + run, u.x1 + pu, u.x2 - pu), score = (x) => Math.abs(x - from) + Math.abs(Math.abs(lx - x) - run) * 3;
+        tx = Math.abs(lx - from) >= run * .7 && Math.abs(lx - from) <= 4 * U ? clamp(from, u.x1 + pu, u.x2 - pu) : score(L) < score(Rr) ? L : Rr;
+        if (Math.abs(lx - tx) > 6 * U) return null;
+      } else if (ox2 - ox1 > 24) {
         if (dy < 0) {                       // up: come from beside a box, or straight into a bar
           if (v.kind === 'box') {
             const room = 22 * Pc;
@@ -377,7 +393,7 @@
     /* ---- goals from app state ---- */
     function goal() {
       const c = ctx;
-      const at = (id, x, behav, extra) => surfs[id] ? Object.assign({ s: id, x: clamp(x, surfs[id].x1 + 14 * Pc, surfs[id].x2 - 14 * Pc), behav }, extra) : null;
+      const at = (id, x, behav, extra) => surfs[id] ? Object.assign({ s: id, x: surfs[id].x2 - surfs[id].x1 < 30 * Pc ? (surfs[id].x1 + surfs[id].x2) / 2 : clamp(x, surfs[id].x1 + 14 * Pc, surfs[id].x2 - 14 * Pc), behav }, extra) : null;
       if (S.zoom) return at(S.zoom.s, S.zoom.legs % 2 ? surfs[S.zoom.s].x1 : surfs[S.zoom.s].x2, 'zoom');
       const now = performance.now();
       if (S.prey && (now - S.prey.t > 8000 || !surfs[S.prey.surf])) S.prey = null;
@@ -385,6 +401,7 @@
       if (S.prey) return { s: S.prey.surf, x: clamp(S.prey.x, surfs[S.prey.surf].x1 + 4 * Pc, surfs[S.prey.surf].x2 - 4 * Pc), behav: 'hunt' };
       if (S.visit && now > S.visit.until) S.visit = null;
       if (S.visit && surfs[S.visit.id]) { const v = surfs[S.visit.id]; return at(v.id, (v.x1 + v.x2) / 2, 'visit'); }   // waits for it to scroll into view
+      if (c.roam) { const id = c.roam.id || idOf(c.roam.el), g2 = at(id, c.roam.x, c.roam.behav || 'home'); if (g2) return g2; }   // a page may send her to one of its own ledges
       if (c.tab && c.tab !== 'chat') return at('perch', c.homeX, 'home');
       if (!surfs.dock) return at('perch', c.homeX, 'home');
       if (c.offline) return at('dock', surfs.dock.x1 + 30 * Pc, 'sleep');
@@ -445,13 +462,13 @@
       const hx = S.x + S.dir * 3 * Pc, hy = S.y - 26 * Pc;
       for (let i = 0; i < n; i++) {
         if (type === 'dust') parts.push({ type, x: S.x + rnd(-8, 8) * Pc, y: S.y - Pc, vx: (Math.random() < 0.5 ? -1 : 1) * rnd(20, 60) * Pc / 2, vy: -rnd(5, 25), t: 0, life: rnd(0.35, 0.6) });
-        else parts.push({ type, x: hx + S.dir * rnd(1, 4) * Pc, y: hy - rnd(9, 11) * Pc, vx: S.dir * rnd(4, 10), vy: -rnd(14, 22), t: 0, life: type === 'z' ? 2.2 : type === 'bang' ? 0.7 : 1.3 });
+        else parts.push({ type, x: hx + S.dir * rnd(1, 4) * Pc, y: hy - rnd(9, 11) * Pc, vx: S.dir * rnd(4, 10), vy: -rnd(14, 22), t: 0, life: type === 'z' ? 2.2 : type === 'bang' ? 0.7 : type === 'bit' ? .8 : 1.3 });
       }
     }
 
     /* ---- locomotion ---- */
-    const ACC = () => 220 * Pc;
-    function speedFor(dist) { return S.zoom ? 120 * Pc : dist > 50 * Pc ? 72 * Pc : 26 * Pc; }
+    const ACC = () => (opts.flying ? 70 : 220) * Pc;
+    function speedFor(dist) { if (opts.flying && !S.zoom) return 27 * Pc; return S.zoom ? 120 * Pc : dist > 50 * Pc ? 72 * Pc : 26 * Pc; }
     function beginTurn(to) { S.mode = 'turn'; S.turnT = 0.2; S.turnTo = to; S.vx = 0; }
     function walkTo(tx, dt) {
       const dx = tx - S.x, want = Math.sign(dx) || S.dir;
@@ -463,7 +480,7 @@
       let nv = Math.abs(dx) <= stopD + 0.5 ? Math.max(cur - a * 1.3 * dt, 7 * Pc) : Math.min(maxV, cur + a * dt);
       if (cur > maxV) nv = Math.max(maxV, cur - a * 1.3 * dt);
       S.vx = nv * want;
-      const nx = S.x + S.vx * dt;
+      const nx = S.x + S.vx * dt; if (opts.flying) S.trod = (S.trod || 0) + Math.abs(S.vx * dt) / (opts.flying.unit * Pc);
       if (Math.sign(tx - nx) !== want) { S.x = tx; S.vx = 0; return true; }
       S.x = nx; return false;
     }
@@ -471,14 +488,18 @@
       const to = surfs[h.to]; if (!to) return;
       const dir = Math.sign(h.lx - S.x);
       if (dir && dir !== S.dir && Math.abs(h.lx - S.x) > 6) { beginTurn(dir); return; }
-      S.mode = 'crouch'; S.crouchT = 0.17 + clamp(Math.abs(to.y - S.y) / (900 * Pc / 2), 0, 0.16); S.crouch0 = S.crouchT;
+      S.mode = 'crouch'; S.crouchT = opts.flying ? (ctx.working ? .2 : .42) : 0.17 + clamp(Math.abs(to.y - S.y) / (900 * Pc / 2), 0, 0.16); S.crouch0 = S.crouchT;
       S.jump = { to: h.to, lx: h.lx, from: S.surf };
-      S.lastLeft = S.surf; S.leftAt = performance.now();
+      S.lastLeft = S.surf; S.leftAt = performance.now(); S.hop = null;
       S.vx = 0;
     }
     function launch() {
       const to = surfs[S.jump.to];
       if (!to) { S.mode = 'ground'; return; }
+      if (opts.flying && !reduce.matches) {   // the whole jump is planned now, from here to there, and then flown
+        const U = opts.flying.unit * Pc, dx = S.jump.lx - S.x; if (Math.abs(dx) > 2) S.dir = Math.sign(dx);
+        Object.assign(S.jump, { q: opts.flying.plan(Math.abs(dx) / U, (S.y - to.y) / U), sx: S.x, sy: S.y, U, hit: false }); S.mode = 'jump'; S.jt = 0; S.vx = S.vy = 0; return;
+      }
       const G = 2500 * Pc / 2, x0 = S.x, y0 = S.y, x1 = S.jump.lx, y1 = to.y;
       const apex = Math.min(y0, y1) - (S.jump.pounce ? 7 + 0.1 * Math.abs(x1 - x0) / Pc : 14 + 0.12 * Math.abs(x1 - x0) / Pc) * Pc;
       const vy0 = -Math.sqrt(2 * G * (y0 - apex));
@@ -486,6 +507,16 @@
       S.vy = vy0; S.vx = (x1 - x0) / T; S.mode = 'air'; S.airT = 0; S.jump.T = T;
       if (S.vx) S.dir = Math.sign(S.vx);
       if (reduce.matches) { S.x = x1; S.y = y1; S.surf = to.id; S.mode = 'ground'; S.vx = S.vy = 0; }
+    }
+    /** Fly the plan. If the page scrolls under her, the arc bends to where the landing spot is now. */
+    function jumpStep(dt) {
+      const j = S.jump, q = j.q, to = surfs[j.to], from = surfs[j.from]; S.jt += dt;
+      if (!to) { S.mode = 'air'; S.jump = null; S.vx = S.dir * 40; S.vy = 0; return; }
+      if (from && S.jt < q.t0) j.sy = from.y;
+      const k = clamp((S.jt - q.t0) / q.T, 0, 1), now = opts.flying.at(Math.min(S.jt, q.end), q);
+      S.x = j.sx + S.dir * now.x * j.U; S.y = j.sy - now.p.y * j.U + (to.y + q.H * j.U - j.sy) * k;
+      if (S.jt >= q.t1 && !j.hit) { j.hit = true; S.surf = to.id; if (Math.abs(q.H) > 2.2) spawn('dust', 3); if (j.pounce && S.prey) { S.prey = null; S.happy = 1.6; S.linger = performance.now() + 1800; spawn('spark', 2); haptic(10); } }
+      if (S.jt >= q.end) { S.x = j.lx; S.y = to.y; S.surf = to.id; S.mode = 'ground'; S.jump = null; S.still = 0; S.settled = false; S.landedAt = performance.now(); if (opts.onLand) opts.onLand(0); }
     }
     function startFall() { S.mode = 'air'; S.jump = null; S.vx *= 0.6; S.vy = Math.max(S.vy, 0); }
     function landOn(s) {
@@ -524,6 +555,7 @@
         case 'crouch':
           S.crouchT -= dt; if (S.crouchT <= 0) launch(); break;
         case 'air': airStep(dt); break;
+        case 'jump': jumpStep(dt); break;
         case 'land':
           S.landT -= dt; S.x += S.vx * dt; S.vx *= Math.pow(0.02, dt);
           if (!support()) break;
@@ -575,8 +607,9 @@
       if (reduce.matches) return reducedMove(gl, dt);
       if (gl.s !== S.surf) {
         if (S.behav === 'sleepy' || S.sleepT > 0) { wake(); }
-        if (S.stretch > 0.3) return;
-        const h = plan(S.surf, gl.s);
+        if (S.stretch > 0.3 || S.beat > now) { if (S.beat > now) { S.behav = 'beat'; S.settled = true; S.still = 1; } return; }
+        const keep = opts.flying && S.hop && S.hop.from === S.surf && S.hop.goal === gl.s && surfs[S.hop.h.to] ? S.hop.h : null, h = keep || plan(S.surf, gl.s);
+        if (opts.flying) S.hop = h ? { h, from: S.surf, goal: gl.s } : null;
         if (h) {
           if (Math.abs(S.x - h.tx) > 3) { S.settled = false; walkTo(h.tx, dt); }
           else startJump(h);
@@ -625,7 +658,7 @@
       // idle progression at home
       if (S.behav === 'home' && arrived) {
         S.idle += dt;
-        if (S.idle > 40) S.sleepT += dt;
+        if (S.idle > 40 && !opts.flying) S.sleepT += dt;
       } else if (gl.behav !== 'sleep') { S.idle = 0; S.sleepT = 0; }
       if (gl.behav === 'sleep' && arrived) S.sleepT += dt;
     }
@@ -702,6 +735,7 @@
       switch (S.mode) {
         case 'carried': base = 'dangle'; break;
         case 'crouch': base = 'crouch'; break;
+        case 'jump': base = 'leap'; break;
         case 'air': base = S.vy < 0 ? 'leap' : 'fall'; if (S.jump && S.jump.small) base = 'crouch'; break;
         case 'land': base = 'land'; break;
         case 'turn': base = 'turn'; break;
@@ -713,7 +747,7 @@
           else if (S.groom > 0 && !ctx.working) base = 'groom';
           else base = S.still < 0.22 && S.behav !== 'home' ? 'stand' : 'sit';   // arrive standing, then sit
       }
-      if (S.mode === 'ground' && sp > 1) S.gait = (S.gait + dt * (base === 'run' ? 2.6 : 1.1 + sp / 40)) % 1;
+      if (S.mode === 'ground' && sp > 1) S.gait = (S.gait + dt * (opts.painter ? sp / (base === 'run' ? 34 : 11.5) : base === 'run' ? 2.6 : 1.1 + sp / 40)) % 1;
       A.base = base; A.phase = S.gait;
       const q8 = Math.floor(S.gait * 8) / 8;
       A.bob = base === 'walk' ? ((q8 * 2) % 1 >= 0.5 ? 1 : 0) : base === 'run' ? [0, 1, 2, 1][Math.floor(S.gait * 4) % 4] : 0;
@@ -751,20 +785,22 @@
       S.earT -= dt;
       if (S.earT <= 0) { S.earT = rnd(4, 10); S.earTw = 0.6; }
       let eyes = 'open';
-      if (base === 'sleep' || base === 'groom') eyes = 'closed';
+      if (base === 'sleep' || base === 'groom' || S.pose === 'sleep') eyes = 'closed';
       else if (S.purr > 0 || S.happy > 0) eyes = 'happy';
       else if (S.startle > 0 || S.zoom || S.mode === 'carried' || S.prey) eyes = 'wide';
-      else if (S.behav === 'home' && S.idle > 22) eyes = 'sleepy';
+      else if (S.behav === 'home' && S.idle > 22 && !opts.flying) eyes = 'sleepy';
       if (S.blink > 0 && eyes !== 'happy') eyes = 'closed';
       A.eyes = eyes;
 
-      if (sleeping && S.t % 1.6 < dt) spawn('z', 1);
+      if (S.behav === 'type' && S.settled && S.t % .22 < dt) spawn('bit', 1);
+      if ((S.behav === 'think' ? S.settled : ctx.working && S.behav !== 'type') && S.t % .9 < dt) spawn('dot', 1);
+      if ((sleeping || (S.pose === 'sleep' && S.settled)) && S.t % 1.6 < dt) spawn('z', 1);
       if (S.purr > 0 && S.t % 0.45 < dt) spawn('purr', 1);
     }
 
     /* ---- drawing, in whole device pixels so the art stays crisp ---- */
     function frame() {
-      const light = document.documentElement.dataset.theme === 'light';
+      const light = (document.documentElement.dataset.theme || document.documentElement.dataset.app) === 'light';
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, layer.width, layer.height);
       g.imageSmoothingEnabled = false;
@@ -775,13 +811,15 @@
         g.fillStyle = light ? `rgba(20,24,30,${0.14 * sh.a})` : `rgba(168,176,184,${0.2 * sh.a})`;
         g.fillRect(fx - Math.round(w / 2), sy - K, w, K);
       }
-      const cv = pix.paint(A, light);
+      const P = opts.painter, cv = P ? P.paint(A, S, frameDt, K) : pix.paint(A, light);
       g.globalAlpha = S.fade;
       const top = fy - (GY + 1) * K;
-      if (S.dir > 0) g.drawImage(cv, fx - CX * K, top, SW * K, SH * K);
+      if (P) g.drawImage(cv, fx - P.cx * K, fy - P.gy * K, P.w * K, P.h * K);
+      else if (S.dir > 0) g.drawImage(cv, fx - CX * K, top, SW * K, SH * K);
       else { g.save(); g.translate(fx, 0); g.scale(-1, 1); g.drawImage(cv, -CX * K, top, SW * K, SH * K); g.restore(); }
       g.globalAlpha = 1;
       drawParticles(light, K);
+      if (P) { const q = P.bounds; return placeHit({ l: S.x + (q.x0 - P.cx) * Pc, r: S.x + (q.x1 - P.cx) * Pc, t: S.y + (q.y0 - P.gy) * Pc, b: S.y + Math.min(2, q.y1 - P.gy) * Pc }); }
       const b = pix.bounds;
       if (b.x1 < 0) return placeHit(null);
       const l = S.dir > 0 ? b.x0 - CX : CX - b.x1 - 1, r = S.dir > 0 ? b.x1 + 1 - CX : CX - b.x0;
@@ -807,7 +845,7 @@
       if (S.mode === 'ground' || S.mode === 'land' || S.mode === 'turn' || S.mode === 'crouch') below = surfs[S.surf];
       else for (const s of Object.values(surfs)) if (S.x >= s.x1 && S.x <= s.x2 && s.y >= S.y - 1 && (!below || s.y < below.y)) below = s;
       if (!below || below.kind === 'floor' || S.mode === 'carried') return null;
-      const h = Math.max(0, below.y - S.y), b = pix.bounds, wide = b.x1 >= 0 ? b.x1 - b.x0 - 3 : 12;
+      const h = Math.max(0, below.y - S.y), b = opts.painter ? opts.painter.bounds : pix.bounds, wide = b.x1 >= 0 ? b.x1 - b.x0 - 3 : 12;
       return { y: below.y, a: clamp(1 - h / (90 * Pc), 0.15, 1), w: clamp(wide * (1 - h / (200 * Pc)), 4, 26) };
     }
     let hitBox = null;
@@ -880,7 +918,7 @@
 
     function loop(t) {
       const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
-      if (PW) { step(dt); frame(); }
+      frameDt = dt; if (PW && layer.style.opacity !== '0') { step(dt); frame(); }
       requestAnimationFrame(loop);
     }
     requestAnimationFrame((t) => { lastT = t; loop(t); });

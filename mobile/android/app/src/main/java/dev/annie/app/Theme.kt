@@ -6,6 +6,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,8 +52,18 @@ private val Type = Typography(
 )
 
 @Composable
-fun AnnieTheme(content: @Composable () -> Unit) =
-    MaterialTheme(if (isSystemInDarkTheme()) Dark else Light, typography = Type, content = content)
+fun AnnieTheme(content: @Composable () -> Unit) {
+    val dark = when (Prefs.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val d = LocalDensity.current
+    // One rule for corners: cards 18, what sits inside them 10, pills and bubbles round.
+    val shapes = androidx.compose.material3.Shapes(
+        extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(18.dp),
+        large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp),
+    )
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.text)) {
+        MaterialTheme(if (dark) Dark else Light, shapes = shapes, typography = Type, content = content)
+    }
+}
 
 /** Shapes from Google's Material Icons (Apache 2.0), without the 30 MB library. */
 object Icons {

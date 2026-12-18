@@ -1,0 +1,112 @@
+{
+  "file": "annie-roam.png",
+  "cell": [
+    168,
+    124
+  ],
+  "artPixel": 2,
+  "columns": 12,
+  "centreX": 84,
+  "groundY": 96,
+  "faces": "right; mirror for left",
+  "note": "Draw with nearest-neighbour scaling. One art pixel is 2 sprite pixels. Frames of one animation are in one row, left to right.",
+  "jump_up": "a jump that climbs 3.0 of her units; jump_flat is level",
+  "anims": {
+    "walk": {
+      "row": 0,
+      "frames": 12,
+      "fps": 12,
+      "loop": true
+    },
+    "sit": {
+      "row": 1,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "stand": {
+      "row": 2,
+      "frames": 1,
+      "fps": 1,
+      "loop": true
+    },
+    "loaf": {
+      "row": 3,
+      "frames": 4,
+      "fps": 2,
+      "loop": true
+    },
+    "sleep": {
+      "row": 4,
+      "frames": 4,
+      "fps": 2,
+      "loop": true
+    },
+    "groom": {
+      "row": 5,
+      "frames": 8,
+      "fps": 6,
+      "loop": true
+    },
+    "yawn": {
+      "row": 6,
+      "frames": 6,
+      "fps": 6,
+      "loop": false
+    },
+    "stretch": {
+      "row": 7,
+      "frames": 8,
+      "fps": 6,
+      "loop": false
+    },
+    "pleased": {
+      "row": 8,
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "think": {
+      "row": 9,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "type": {
+      "row": 10,
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "crouch": {
+      "row": 11,
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    },
+    "land": {
+      "row": 12,
+      "frames": 3,
+      "fps": 10,
+      "loop": false
+    },
+    "dangle": {
+      "row": 13,
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "jump_flat": {
+      "row": 14,
+      "frames": 16,
+      "fps": 16,
+      "loop": false
+    },
+    "jump_up": {
+      "row": 15,
+      "frames": 16,
+      "fps": 16,
+      "loop": false
+    }
+  }
+}
