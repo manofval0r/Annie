@@ -146,3 +146,8 @@
 @keyframes annie-look { 0%, 45% { transform: translateX(0); } 50%, 70% { transform: translateX(2px); } 75%, 100% { transform: translateX(-2px); } }
 @keyframes annie-read { from { transform: translateX(-3px); } to { transform: translateX(5px); } }
 @media (prefers-reduced-motion: reduce) { .annie-look, .annie-read { animation: none; } }
+
+/* Annie sitting: four frames, three a second. */
+.pixel-annie { background: url("/annie_roam.png") no-repeat var(--from); image-rendering: pixelated; animation: annie-sit 1.333s steps(4) infinite; }
+@keyframes annie-sit { from { background-position: var(--from); } to { background-position: var(--to); } }
+@media (prefers-reduced-motion: reduce) { .pixel-annie { animation: none; } }

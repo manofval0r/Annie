@@ -186,7 +186,7 @@ fun EmptyChat(online: Boolean, earlier: Int, showEarlier: () -> Unit, modifier: 
             Modifier.align(Alignment.Center).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Cat(150.dp, asleep = !online)
+            StillAnnie(140.dp, asleep = !online)
             Text(hello, Modifier.padding(top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text("What should I handle?", Modifier.semantics { heading() }, fontWeight = FontWeight.Black, fontSize = 32.sp, lineHeight = 33.sp, textAlign = TextAlign.Center)
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
