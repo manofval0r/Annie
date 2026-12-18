@@ -107,6 +107,7 @@ const USER_TABLES = [
   "app_login_codes",
   "app_sessions",
   "device_tokens",
+  "seen_sessions",
 ];
 
 interface VectorIndex {

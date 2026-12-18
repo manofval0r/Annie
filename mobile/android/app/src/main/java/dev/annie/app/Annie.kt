@@ -43,6 +43,8 @@ data class Working(val step: String = "Thinking", val text: String = "", val run
  * browser doesn't lose anything. The rules live in Rust; this only runs them off the main thread.
  */
 class Annie private constructor(private val context: Context) {
+    init { uniffi.annie_core.setDeviceName(android.os.Build.MODEL) }
+
     private val session = Session("https://anny-bre.pages.dev", KeystoreStore(context, "session"), KeystoreStore(context, "cache"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

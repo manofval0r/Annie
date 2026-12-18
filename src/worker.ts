@@ -1,3 +1,4 @@
+import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -53,12 +54,16 @@ import {
   revokeAppSession,
   signAccessToken,
   verifyAccessToken,
+  refreshSessionId,
 } from "./core/app-auth.js";
 import {
   buildClearSessionCookie,
   buildSetSessionCookie,
+  sessionCookie,
+  sessionIdOf,
   createGuestUserId,
   getSessionUserId,
+  verifySessionToken,
 } from "./core/session.js";
 import { NormalizedMessageSchema, type IntentName } from "./core/types.js";
 import { dayStart as localDayStart } from "./core/zone.js";
@@ -724,10 +729,43 @@ async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: st
 
 async function resolveUserId(db: D1Database, channel: string, senderId: string): Promise<string> {
   const row = await db
-    .prepare("SELECT user_id FROM channel_identities WHERE channel = ? AND sender_id = ?")
+    .prepare("SELECT id, user_id FROM channel_identities WHERE channel = ? AND sender_id = ?")
     .bind(channel, senderId)
-    .first<{ user_id: string }>();
+    .first<{ id: string; user_id: string }>();
+  if (row && channel !== "web") await see(db, { id: row.id, userId: row.user_id, channel, name: channel, kind: "chat", place: null }).catch(() => true);
   return row ? row.user_id : `${channel}:${senderId}`;
+}
+
+/** Where the web proxy says the visitor is. Someone calling directly can only mislabel their own session. */
+function forwardedPlace(c: { req: { header: (name: string) => string | undefined } }): { city?: string; country?: string } | undefined {
+  const country = c.req.header("x-annie-country");
+  if (!/^[A-Z]{2}$/.test(country ?? "")) return undefined;
+  let city = "";
+  try {
+    city = decodeURIComponent(c.req.header("x-annie-city") ?? "").slice(0, 60);
+  } catch {
+    // a malformed name is just left out
+  }
+  return { city: city || undefined, country };
+}
+
+/** The caller's own session, when the request carries a valid token. */
+function currentSession(c: { req: { header: (name: string) => string | undefined; raw: Request } }): Seen | null {
+  const appToken = appTokenFromHeader(c.req.header("authorization"));
+  const token = appToken ?? sessionCookie(c.req.header("cookie"));
+  const userId = token ? (appToken ? verifyAccessToken(token) : verifySessionToken(token)) : null;
+  if (!token || !userId) return null;
+  // The app names its phone; guests in the app use a cookie, so the header decides, not the token.
+  const device = (c.req.header("x-annie-device") ?? "").replace(/[^\x20-\x7e]/g, "").trim().slice(0, 40);
+  const app = Boolean(appToken || device);
+  return {
+    id: sessionIdOf(token),
+    userId,
+    channel: app ? "app" : "web",
+    name: app ? device || "Android phone" : browserName(c.req.header("user-agent") ?? ""),
+    kind: app ? "phone" : "browser",
+    place: placeOf(forwardedPlace(c) ?? (c.req.raw as { cf?: { city?: string; country?: string } }).cf),
+  };
 }
 
 /** The signed-in caller: the Android app's token if there is one, else the web cookie. */
@@ -5030,6 +5068,16 @@ app.use("*", async (c, next) => {
   // An expired app token must never fall through to a guest account: the app would look like it worked.
   const appToken = appTokenFromHeader(c.req.header("authorization"));
   if (appToken && !verifyAccessToken(appToken)) return c.json({ error: "invalid_token" }, 401);
+  const session = currentSession(c);
+  if (session) {
+    // A database hiccup must not lock everyone out, so only a definite "signed out" refuses.
+    const alive = await see(c.env.DB, session).catch(() => true);
+    if (!alive) {
+      if (appToken) return c.json({ error: "invalid_token" }, 401);
+      c.header("Set-Cookie", buildClearSessionCookie(new URL(c.req.url).protocol === "https:"));
+      return c.json({ error: "signed_out" }, 401);
+    }
+  }
   await next();
 });
 
@@ -5054,9 +5102,11 @@ app.get("/api/me", async (c) => {
   return c.json({ userId, authenticated: false, name: "Guest", email: null });
 });
 
-app.post("/auth/logout", (c) => {
+app.post("/auth/logout", async (c) => {
   const isHttps = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
+  const session = currentSession(c);
   c.header("Set-Cookie", buildClearSessionCookie(isHttps));
+  if (session) await signOut(c.env.DB, session.userId, session.id).catch(() => false);
   return c.json({ ok: true });
 });
 
@@ -5077,7 +5127,7 @@ app.post("/auth/token", async (c) => {
     .first<{ id: string; name: string | null; email: string }>();
   if (!user) return c.json({ error: "invalid_grant" }, 400);
   return c.json({
-    access_token: signAccessToken(user.id),
+    access_token: signAccessToken(user.id, Date.now(), refreshSessionId(grant.refreshToken) ?? undefined),
     token_type: "Bearer",
     expires_in: ACCESS_TTL_SECONDS,
     refresh_token: grant.refreshToken,
@@ -5087,7 +5137,12 @@ app.post("/auth/token", async (c) => {
 
 app.post("/auth/token/revoke", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
-  if (typeof body?.refresh_token === "string") await revokeAppSession(c.env.DB, body.refresh_token);
+  if (typeof body?.refresh_token === "string") {
+    const sid = refreshSessionId(body.refresh_token);
+    const row = sid ? await c.env.DB.prepare("SELECT user_id FROM app_sessions WHERE id = ?").bind(sid).first<{ user_id: string }>() : null;
+    await revokeAppSession(c.env.DB, body.refresh_token);
+    if (sid && row) await signOut(c.env.DB, row.user_id, sid).catch(() => false);
+  }
   return c.json({ ok: true });
 });
 
@@ -5600,12 +5655,50 @@ app.get("/api/devices", async (c) => {
     };
   });
 
-  return c.json({ userId, devices });
+  // Sessions only for a signed caller, and only when asked: older apps would offer to "unlink" them.
+  const me = currentSession(c);
+  if (!me || c.req.query("sessions") !== "1") return c.json({ userId, devices });
+
+  await ensureSeen(db);
+  const { results: seen } = await db
+    .prepare("SELECT id, last_active as lastActive, place FROM seen_sessions WHERE user_id = ? AND channel IN ('telegram', 'whatsapp', 'imessage', 'discord', 'extension')")
+    .bind(me.userId)
+    .all<{ id: string; lastActive: number; place: string | null }>();
+  const used = new Map(seen.map((s) => [s.id, s]));
+  const chats = devices.map((d) => ({
+    ...d,
+    name: d.channel.charAt(0).toUpperCase() + d.channel.slice(1),
+    kind: d.channel === "extension" ? "browser" : "chat",
+    lastActiveAt: used.has(d.id) ? new Date(used.get(d.id)!.lastActive).toISOString() : d.verifiedAt,
+    place: null as string | null,
+    current: false,
+  }));
+  const sessions = (await liveSessions(db, me.userId)).map((s) => ({
+    id: s.id,
+    channel: s.channel,
+    name: s.name,
+    kind: s.kind,
+    handle: "",
+    verifiedAt: new Date(s.created_at).toISOString(),
+    lastActiveAt: new Date(s.last_active).toISOString(),
+    place: s.place,
+    current: s.id === me.id,
+  }));
+  return c.json({ userId, devices: [...sessions, ...chats] });
+});
+
+app.post("/api/devices/sign-out-others", async (c) => {
+  const me = currentSession(c);
+  if (!me) return c.json({ error: "Sign in first" }, 401);
+  return c.json({ ok: true, signedOut: await signOutOthers(c.env.DB, me.userId, me.id) });
 });
 
 app.delete("/api/devices/:id", async (c) => {
   const db = c.env.DB;
   const id = c.req.param("id");
+  const me = currentSession(c);
+  if (me && id === me.id) return c.json({ error: "Use sign out for this device" }, 409);
+  if (me && (await signOut(db, me.userId, id))) return c.json({ ok: true, id });
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
   const existing = await db
     .prepare("SELECT id, channel FROM channel_identities WHERE id = ? AND user_id = ?")
@@ -5654,6 +5747,8 @@ app.post("/api/push/subscribe", async (c) => {
     )
     .bind(id, userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth, ua, new Date().toISOString())
     .run();
+  const me = currentSession(c);
+  if (me && sub.endpoint) await linkPush(c.env.DB, me.id, sub.endpoint);
   return c.json({ ok: true, id });
 });
 
@@ -5682,6 +5777,8 @@ app.post("/api/app/push-token", async (c) => {
     )
     .bind(`dt-${randomBytes(5).toString("hex")}`, userId, token, new Date().toISOString())
     .run();
+  const me = currentSession(c);
+  if (me) await linkPush(c.env.DB, me.id, token);
   return c.json({ ok: true });
 });
 
