@@ -286,6 +286,23 @@ class Annie private constructor(private val context: Context) {
         }
     }
 
+    var checking by mutableStateOf(false)
+        private set
+
+    /** The button in Settings: look now, and say what was found. */
+    fun checkNow() {
+        checking = true
+        scope.launch {
+            try {
+                update = work { findUpdate(BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE.toLong())?.also { downloadUpdate(it, Updates.file(context).path) } }
+                if (update == null) notice = "You have the latest version."
+            } catch (_: AnnieException) {
+                notice = "Couldn't check. Try again in a moment."
+            }
+            checking = false
+        }
+    }
+
     fun installUpdate() {
         updating = true
         scope.launch {
