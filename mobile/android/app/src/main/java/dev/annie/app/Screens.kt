@@ -561,7 +561,9 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
                 items(data?.sections.orEmpty().filter { only.isEmpty() || it.title == only }) {
-                    if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction) else SectionView(it, enabled, onAction)
+                    if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction)
+                    else if (screen == Screen.INTEGRATIONS && it.title == "Services") ServiceWall(it, enabled, onAction)
+                    else SectionView(it, enabled, onAction)
                 }
             }
         }
