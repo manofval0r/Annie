@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS delivery_tags (
   user_id TEXT NOT NULL,
   when_tag TEXT,
   send_json TEXT NOT NULL DEFAULT '[]',
-  repeat_tag TEXT
+  repeat_tag TEXT,
+  place TEXT
 );
 
 -- Messages tagged #ask, held until the person says yes

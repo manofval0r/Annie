@@ -25,7 +25,8 @@
    "will": "Check your calendar",
    "takes": [
     "send",
-    "answer"
+    "answer",
+    "place"
    ]
   },
   {
@@ -71,7 +72,8 @@
    "will": "Watch that page",
    "takes": [
     "when",
-    "send"
+    "send",
+    "repeat"
    ]
   },
   {
@@ -87,6 +89,7 @@
     "when",
     "send",
     "repeat",
+    "place",
     "answer"
    ]
   },
@@ -100,6 +103,7 @@
    "screenAction": false,
    "will": "Ask your friend’s Annie",
    "takes": [
+    "when",
     "send",
     "answer"
    ]

@@ -11,7 +11,7 @@ export interface TagDb {
   prepare(q: string): Stmt;
 }
 
-export type Delivery = Pick<Tags, "when" | "send" | "repeat">;
+export type Delivery = Pick<Tags, "when" | "send" | "repeat"> & { place: string | null };
 
 export interface Held {
   id: string;
@@ -24,7 +24,7 @@ export interface Held {
 
 export async function ensureTagTables(db: TagDb): Promise<void> {
   await db
-    .prepare("CREATE TABLE IF NOT EXISTS delivery_tags (ref_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, when_tag TEXT, send_json TEXT NOT NULL DEFAULT '[]', repeat_tag TEXT)")
+    .prepare("CREATE TABLE IF NOT EXISTS delivery_tags (ref_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, when_tag TEXT, send_json TEXT NOT NULL DEFAULT '[]', repeat_tag TEXT, place TEXT)")
     .run();
   await db
     .prepare("CREATE TABLE IF NOT EXISTS quiet_digest_queue (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT, channels_json TEXT NOT NULL DEFAULT '[\"push\"]', deliver_after TEXT NOT NULL, created_at TEXT NOT NULL)")
@@ -58,16 +58,16 @@ export async function takeAsk(db: TagDb, approvalId: string, userId: string): Pr
 export async function saveDelivery(db: TagDb, refId: string, userId: string, tags: Delivery): Promise<void> {
   await ensureTagTables(db);
   await db
-    .prepare("INSERT OR REPLACE INTO delivery_tags (ref_id, user_id, when_tag, send_json, repeat_tag) VALUES (?, ?, ?, ?, ?)")
-    .bind(refId, userId, tags.when, JSON.stringify(tags.send), tags.repeat)
+    .prepare("INSERT OR REPLACE INTO delivery_tags (ref_id, user_id, when_tag, send_json, repeat_tag, place) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(refId, userId, tags.when, JSON.stringify(tags.send), tags.repeat, tags.place)
     .run();
 }
 
 export async function loadDelivery(db: TagDb, refId: string): Promise<Delivery> {
   const row = await db
-    .prepare("SELECT when_tag, send_json, repeat_tag FROM delivery_tags WHERE ref_id = ?")
+    .prepare("SELECT when_tag, send_json, repeat_tag, place FROM delivery_tags WHERE ref_id = ?")
     .bind(refId)
-    .first<{ when_tag: string | null; send_json: string; repeat_tag: string | null }>()
+    .first<{ when_tag: string | null; send_json: string; repeat_tag: string | null; place: string | null }>()
     .catch(() => null);
   let send: SendTo[] = [];
   try {
@@ -80,6 +80,7 @@ export async function loadDelivery(db: TagDb, refId: string): Promise<Delivery> 
     when: row?.when_tag === "now" || row?.when_tag === "later" ? row.when_tag : null,
     send,
     repeat: r === "daily" || r === "weekdays" || r === "weekly" ? r : null,
+    place: row?.place ?? null,
   };
 }
 
