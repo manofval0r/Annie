@@ -16,3 +16,4 @@ local/
 
 # Firebase config for the app (kept in local/firebase/)
 mobile/android/app/google-services.json
+docs/mobile/design/showcase/showcase-web.html
