@@ -41,7 +41,7 @@ const FIXED: Record<string, { id: string; name: string }> = {
 
 const STOP = new Set(
   (
-    "about above after again also another because been before being between both could does doing done down during each from have having here into just know like make many more most much must need only other over please really same should some such than that their them then there these they this those through under until upon very want what when where which while who whom whose will with would your yours tell give show find explain describe means mean works work help something anything everything famous"
+    "about above after again also another because been before being between both could does doing done down during each from have having here into just know like make many more most much must need only other over please really same should some such than that their them then there these they this those through under until upon very want what when where which while who whom whose will with would your yours tell give show find explain describe means mean works work help something anything everything famous whats hows wheres whos thats theres heres lets dont cant"
   ).split(" ")
 );
 
@@ -99,6 +99,12 @@ export function assignSubject(input: { text: string; intent: string; recent: Rec
     .filter((r) => r.groupId.startsWith("topic:") && now - Date.parse(r.ts) <= GROUP_MEMORY_DAYS * 24 * 3600_000)
     .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
   const mine = stems(text);
+
+  if (/\b(?:weather|forecast|will it rain)\b/i.test(text)) return { groupId: "topic:weather", groupName: "Weather", smallTalk: false };
+  // "In Lagos", "and tomorrow?": the rest of the question before it.
+  if (recent[0] && words.length <= 5 && /^(?:in|at|for|and|what about|how about)\b/i.test(text) && now - Date.parse(recent[0].ts) <= SHORT_FOLLOW_UP_MINUTES * 60_000) {
+    return { groupId: recent[0].groupId, groupName: recent[0].groupName, smallTalk: false };
+  }
 
   if (mine.size === 0) {
     const last = recent[0];

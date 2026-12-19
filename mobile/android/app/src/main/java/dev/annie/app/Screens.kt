@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -392,6 +391,12 @@ private fun chatRows(messages: List<uniffi.annie_core.Message>, grouping: Groupi
     return ChatRows(out, ends.map { if (it < 0) 0 else it })
 }
 
+/** One key for each row. A topic can come back later, so headings are numbered. */
+internal fun rowKeys(rows: List<Any>): List<String> {
+    var heading = 0
+    return rows.map { if (it is uniffi.annie_core.Message) it.id else "g-$it-${heading++}" }
+}
+
 @Composable
 private fun Chips(texts: List<String>, enabled: Boolean, send: (String) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -416,9 +421,8 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
         if (working != null && working.text.isNotEmpty()) item("working") {
             FormattedText(remember(working.text) { formatText(working.text) }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp))
         }
-        // A topic can come round again, so a heading is keyed by where it sits, counted from the start.
-        itemsIndexed(rows.asReversed(), { i, it -> if (it is uniffi.annie_core.Message) it.id else "g-${rows.size - 1 - i}" }) { _, row ->
-            if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@itemsIndexed }
+        items(rows.zip(rowKeys(rows)).asReversed(), { it.second }) { (row, _) ->
+            if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@items }
             val m = row as uniffi.annie_core.Message
             val newest = m === messages.lastOrNull()
             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) {

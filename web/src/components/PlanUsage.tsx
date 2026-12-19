@@ -67,7 +67,7 @@ export function PlanUsage({ email, compact = false }: { email?: string | null; c
       <div className="flex items-center gap-3">
         <div className="flex-1 text-[19px] font-extrabold">{NAMES[usage.plan]} plan</div>
         {usage.owner && <button type="button" onClick={showList} className={pill}>Waitlist</button>}
-        <button type="button" onClick={() => { setNote(""); setOpen("upgrade"); }} className={pill}>Upgrade</button>
+        {usage.plan !== "max" && <button type="button" onClick={() => { setNote(""); setOpen("upgrade"); }} className={pill}>Upgrade</button>}
       </div>
       <div className="mt-3 flex flex-wrap gap-6">
         <Dial label="Today" w={usage.day} size={112} />
@@ -81,7 +81,7 @@ export function PlanUsage({ email, compact = false }: { email?: string | null; c
             <p className="mt-1 text-[14px] font-semibold text-[var(--a-mute)]">Join the waitlist and we'll write when they are.</p>
             <input type="email" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="you@example.com" aria-label="Your email" className="mt-4 min-h-[50px] w-full rounded-full border border-[var(--a-edge)] bg-transparent px-4 text-[16px] font-semibold" />
             <div className="mt-3 flex gap-2">
-              {(["pro", "max"] as const).map((p) => (
+              {(usage.plan === "pro" ? (["max"] as const) : (["pro", "max"] as const)).map((p) => (
                 <button key={p} type="button" disabled={!address.trim()} onClick={() => join(p)} className={`${pill} flex-1`}>Join for {NAMES[p]}</button>
               ))}
             </div>

@@ -89,7 +89,7 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = fal
             Text("${planName(u.plan)} plan", fontWeight = FontWeight.Black, fontSize = 22.sp)
             Meter("Today", u.day)
             Meter("This week", u.week)
-            if (u.plan != "max") Surface({ upgrading = true }, Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = RoundedCornerShape(27.dp), color = Color.Transparent, contentColor = Color.White) {
+            if (offers(u.plan).isNotEmpty()) Surface({ upgrading = true }, Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = RoundedCornerShape(27.dp), color = Color.Transparent, contentColor = Color.White) {
                 Box(Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF3B2A63), Color(0xFFC0604F)))).heightIn(min = 54.dp), contentAlignment = Alignment.Center) {
                     Text("Upgrade to ${if (u.plan == "pro") "Max" else "Pro"}", fontWeight = FontWeight.Black, fontSize = 16.sp)
                 }
@@ -99,6 +99,13 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = fal
     }
     if (upgrading) Upgrade(annie, u.plan) { upgrading = false }
     if (listing) Waitlist(annie) { listing = false }
+}
+
+/** The plans above this one. */
+internal fun offers(plan: String): List<String> = when (plan) {
+    "max" -> emptyList()
+    "pro" -> listOf("max")
+    else -> listOf("pro", "max")
 }
 
 /** Only the plans above the one held, each saying what it gives. The figures are the server's own limits. */

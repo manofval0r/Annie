@@ -45,6 +45,8 @@ export function extractTurnContext(
 
     // Pattern 1: Markdown bullet or numbered item with **Title**
     const bulletBold = line.match(/^(?:[-*•]|\d+[.)])\s+\*\*([^*]{2,80})\*\*\s*(?:\(([^)]{2,40})\))?/);
+    // "**Humidity**: 41 %" is a reading, not something to pick.
+    if (bulletBold && /^(?:[-*•]|\d+[.)])\s+\*\*[^*]+?(?::\*\*|\*\*\s*:)\s*[$€£₦+-]?\d/.test(line)) continue;
     if (bulletBold) {
       title = bulletBold[1].trim();
       meta = (bulletBold[2] || "").trim();
