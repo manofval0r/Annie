@@ -473,6 +473,12 @@ class Annie private constructor(private val context: Context) {
         scope.launch { block() }
     }
 
+    /** For parts of a screen that would rather show nothing than an error. */
+    suspend fun <T> quietly(block: Session.() -> T): T? = try { work { session.block() } } catch (e: AnnieException) { null }
+
+    /** Null when it worked, and otherwise what to say. */
+    suspend fun tried(block: Session.() -> Unit): String? = try { work { session.block() }; null } catch (e: AnnieException) { explain(e) }
+
     private suspend fun <T> work(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private fun explain(e: AnnieException): String = when (e) {

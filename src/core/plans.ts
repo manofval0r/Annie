@@ -1,4 +1,13 @@
-import type { D1Database } from "@cloudflare/workers-types";
+/** The slice of D1 used here. */
+interface Statement {
+  bind(...values: unknown[]): Statement;
+  first<T = unknown>(): Promise<T | null>;
+  all<T = unknown>(): Promise<{ results?: T[] }>;
+  run(): Promise<unknown>;
+}
+interface D1Database {
+  prepare(query: string): Statement;
+}
 
 /**
  * Messages a day and a week on each plan. A free Groq key carries about 200,000 tokens a day, which

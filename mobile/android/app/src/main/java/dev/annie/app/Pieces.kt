@@ -148,6 +148,7 @@ fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int,
                 tool(Modifier.weight(1f), Line.Bin, "Clear", false, true) { sure = true }
             }
         }
+        PlanCard(annie, Modifier.padding(top = 10.dp))
     }
 }
 
@@ -352,6 +353,7 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                     }
                 }
             }
+            PlanCard(annie, Modifier.padding(top = 12.dp))
             Group("Look") {
                 SkySwitch(dark) { Prefs.theme = if (it) "dark" else "light"; Prefs.save() }
                 Row(Modifier.padding(top = 8.dp, start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Theme", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("light" to "Light", "dark" to "Dark", "system" to "Phone"), Prefs.theme) { Prefs.theme = it; Prefs.save() } } }

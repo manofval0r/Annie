@@ -1,3 +1,4 @@
+import { PlanUsage } from "../components/PlanUsage";
 import { useState } from "react";
 import { Download, KeyRound, LogOut, Trash2 } from "lucide-react";
 import { SettingsPrefs } from "./SettingsPrefs";
@@ -75,6 +76,8 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
       </section>
 
       <LookSection />
+
+      <div className="mt-8"><PlanUsage email={me?.email} /></div>
 
       {signedIn && <SettingsPrefs />}
 
