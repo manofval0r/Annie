@@ -1,5 +1,6 @@
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
 import { joinWaitlist, planOf, spend, usageOf, waitlist } from "./core/plans.js";
+import { memoryNote, ruleCommand, searchChat } from "./core/recall.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -1258,6 +1259,7 @@ async function runD1Pipeline(
   }
 
   // Load recent conversation history + connected services + active watchers + upcoming reminders so Annie has real live workspace awareness
+  let oldestShown: string | undefined;
   let recentHistory: Array<{ role: "user" | "assistant"; text: string }> = [];
   let connectedProviders: string[] = [];
   let activeWatchers: Array<{ id: string; url: string; label: string; lastSnippet?: string; lastCheckedAt?: string; changeCount?: number }> = [];
@@ -1268,9 +1270,9 @@ async function runD1Pipeline(
     await ensureChatTable(db);
     const [histRes, connRes, watchRes, remRes, homeRes, turnRes] = await Promise.all([
       db
-        .prepare("SELECT role, text FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
+        .prepare("SELECT role, text, created_at AS at FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12")
         .bind(userId)
-        .all<{ role: string; text: string }>(),
+        .all<{ role: string; text: string; at?: string }>(),
       db
         .prepare("SELECT provider FROM oauth_connections WHERE user_id = ?")
         .bind(userId)
@@ -1308,6 +1310,8 @@ async function runD1Pipeline(
         }>()
         .catch(() => null),
     ]);
+    // The model is shown the last six; anything before them has to be searched for.
+    oldestShown = histRes.results[Math.min(5, histRes.results.length - 1)]?.at;
     recentHistory = histRes.results.reverse().map((r) => ({
       role: r.role === "user" ? "user" : "assistant",
       text: r.text,
@@ -1341,7 +1345,10 @@ async function runD1Pipeline(
   } catch {
     // non-fatal
   }
+  // Messages older than what the model is already shown are searched for this one's words.
+  const recentSince = oldestShown ?? now.toISOString();
   const conversationCtx = {
+    memory: await memoryNote(db, userId, sanitised.clean, recentSince).catch(() => ""),
     lengthHint: tags.length ?? undefined,
     history: recentHistory,
     channel: msg.channel,
@@ -1359,6 +1366,9 @@ async function runD1Pipeline(
     ? resolveFollowUpReference(sanitised.clean, activeTurnContext)
     : null;
   const effectiveInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+
+  const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
+  if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
 
   // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
   if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && (process.env.LLM_PROVIDER || "mock").toLowerCase() !== "mock") {
@@ -1883,6 +1893,9 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "recall_memory") {
+    const said = await searchChat(db, userId, String(parsed.params.query || sanitised.clean), now.toISOString()).catch(() => []);
+    const fromChat = said.filter((f) => f.role === "user" && f.text !== sanitised.clean).slice(0, 3);
+    const chatLines = fromChat.length ? `\n\nFrom our chat:\n${fromChat.map((f) => `- ${f.at.slice(0, 10)}: ${f.text}`).join("\n")}` : "";
     const queryText = String(parsed.params.query || sanitised.clean).trim();
     const tokens = queryText
       .toLowerCase()
@@ -1949,8 +1962,10 @@ async function runD1Pipeline(
         : hybridRankMemories(candidates, queryText, queryEmb, 5, now.getTime());
 
     const reply = hits.length
-      ? `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}\nRun ${runId}.`
-      : `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`;
+      ? `From your memory:\n${hits.map((h) => `- ${h.content}`).join("\n")}${chatLines}\nRun ${runId}.`
+      : chatLines
+        ? `${chatLines.trim()}\nRun ${runId}.`
+        : `No saved notes matched that yet. Say "Remember ..." to save something. Run ${runId}.`;
     return finish(parsed.intent, "completed", reply, {
       usedTools: vectorScores.size > 0 ? ["Memory", "Vectorize"] : queryEmb ? ["Memory", "Workers AI"] : ["Memory"],
     });

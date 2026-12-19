@@ -638,6 +638,8 @@ export interface ConversationContext {
   currentDate?: string;
   timeZone?: string;
   activeTurnContext?: TurnContextSnapshot;
+  /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
+  memory?: string;
   /** From #short or #detail. */
   lengthHint?: "short" | "detail";
 }
@@ -1139,6 +1141,7 @@ function buildContextPrefix(ctx?: ConversationContext): string {
       .join("; ");
     parts.push(`Upcoming Reminders: ${rList}`);
   }
+  if (ctx?.memory) parts.push(ctx.memory);
   if (ctx?.history && ctx.history.length > 0) {
     const recent = ctx.history
       .slice(-6)
@@ -1441,7 +1444,7 @@ export async function generateQuickReply(
       : ctx?.lengthHint === "detail"
         ? " The person asked for full detail: include everything relevant you know."
         : "";
-  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}${lengthNote}`;
+  const systemPrompt = `${CHAT_REPLY_PROMPT}${channelNote}${dateNote}${locationNote}${connNote}${watcherNote}${reminderNote}${turnNote}${lengthNote}${ctx?.memory ? `\n\n${ctx.memory}` : ""}`;
   const recentHistory = (ctx?.history ?? []).slice(-6);
 
   const groqKey = process.env.GROQ_API_KEY;
