@@ -27,7 +27,8 @@ fn every_card_the_server_sends_is_drawn() {
 fn an_email_draft_asks_before_sending() {
     let c = card(&json!({ "type": "email_draft", "approvalId": "apr-1a2b3c", "to": "bo@example.com", "subject": "Lease", "body": "Hi" })).unwrap();
     assert!(c.approval);
-    assert_eq!(c.title, "Send to bo@example.com?");
+    assert_eq!(c.title, "Send this email?");
+    assert_eq!((c.meta.as_str(), c.status.as_str()), ("To bo@example.com", "Needs your OK"));
     assert_eq!(c.buttons.iter().map(sent).collect::<Vec<_>>(), ["YES apr-1a2b3c", "NO apr-1a2b3c"]);
     assert!(c.buttons.iter().all(|b| is_decision(sent(b))));
 }
@@ -199,4 +200,20 @@ fn a_watched_page_shows_was_and_now_and_when_it_was_checked() {
     assert!(c.rows.iter().any(|r| r.title == "Now" && r.detail == "Price: 10,500"));
     let checked = c.rows.iter().find(|r| r.title == "Last checked").unwrap();
     assert_eq!(checked.at.as_deref(), Some("2026-12-17T10:00:00Z"));
+}
+
+#[test]
+fn a_card_carries_its_kind_and_the_brief_puts_counts_in_tiles() {
+    let c = card(&json!({ "type": "briefing", "unreadCount": 5, "monthlySpendUsd": 42.5 })).unwrap();
+    assert_eq!(c.kind, "briefing");
+    assert_eq!(c.tiles.len(), 2);
+    assert_eq!(c.tiles[0].title, "5 unread");
+    assert_eq!(c.buttons[0].label, "Plan my day");
+}
+
+#[test]
+fn a_conversion_reads_from_one_currency_to_the_other() {
+    let c = card(&json!({ "type": "currency", "from": "USD", "to": "NGN", "amount": 100, "converted": 154000, "rate": 1540 })).unwrap();
+    assert_eq!(c.title, "USD to NGN");
+    assert!(c.note.starts_with("for "));
 }
