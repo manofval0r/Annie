@@ -1,0 +1,96 @@
+/** The slice of D1 used here. */
+interface Statement {
+  bind(...values: unknown[]): Statement;
+  first<T = unknown>(): Promise<T | null>;
+  all<T = unknown>(): Promise<{ results?: T[] }>;
+  run(): Promise<unknown>;
+}
+interface D1Database {
+  prepare(query: string): Statement;
+}
+
+/**
+ * Messages a day and a week on each plan. A free Groq key carries about 200,000 tokens a day, which
+ * is some 65 replies before Gemini's share, so these are small. Commands and buttons are not counted.
+ */
+export const PLANS = {
+  base: { day: 15, week: 60 },
+  pro: { day: 30, week: 150 },
+  max: { day: 60, week: 300 },
+} as const;
+export type Plan = keyof typeof PLANS;
+
+/** How many different emails one account may put on the waitlist. */
+const WAITLIST_PER_USER = 5;
+
+const ready = new WeakSet<D1Database>();
+export async function ensurePlanTables(db: D1Database): Promise<void> {
+  if (ready.has(db)) return;
+  await db.prepare("CREATE TABLE IF NOT EXISTS user_plans (email TEXT PRIMARY KEY, plan TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS usage_days (user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user_id, day))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, user_id TEXT NOT NULL, plan TEXT NOT NULL, created_at TEXT NOT NULL)").run();
+  ready.add(db);
+}
+
+/** Plans belong to a signed-in email; guests are always on base. */
+export async function planOf(db: D1Database, userId: string): Promise<{ plan: Plan; owner: boolean }> {
+  await ensurePlanTables(db);
+  const row = await db
+    .prepare("SELECT p.plan, p.owner FROM users u JOIN user_plans p ON p.email = lower(u.email) WHERE u.id = ? AND u.is_sandbox = 0")
+    .bind(userId)
+    .first<{ plan: string; owner: number }>();
+  const plan = row && row.plan in PLANS ? (row.plan as Plan) : "base";
+  return { plan, owner: row?.owner === 1 };
+}
+
+const DAY_MS = 86_400_000;
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Days are UTC and weeks start on Monday. */
+export async function usageOf(db: D1Database, userId: string, now = new Date()) {
+  const { plan, owner } = await planOf(db, userId);
+  const midnight = Date.parse(`${dayOf(now.getTime())}T00:00:00Z`);
+  const monday = midnight - ((now.getUTCDay() + 6) % 7) * DAY_MS;
+  const row = await db
+    .prepare("SELECT COALESCE(SUM(CASE WHEN day = ? THEN n END), 0) AS today, COALESCE(SUM(n), 0) AS week FROM usage_days WHERE user_id = ? AND day >= ?")
+    .bind(dayOf(midnight), userId, dayOf(monday))
+    .first<{ today: number; week: number }>();
+  return {
+    plan,
+    owner,
+    day: { used: Number(row?.today ?? 0), limit: PLANS[plan].day, resetsAt: new Date(midnight + DAY_MS).toISOString() },
+    week: { used: Number(row?.week ?? 0), limit: PLANS[plan].week, resetsAt: new Date(monday + 7 * DAY_MS).toISOString() },
+  };
+}
+
+/** Takes one message from the allowance. Returns why not when there is none left. */
+export async function spend(db: D1Database, userId: string, now = new Date()): Promise<"day" | "week" | null> {
+  const u = await usageOf(db, userId, now);
+  if (u.week.used >= u.week.limit) return "week";
+  if (u.day.used >= u.day.limit) return "day";
+  await db
+    .prepare("INSERT INTO usage_days (user_id, day, n) VALUES (?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1")
+    .bind(userId, dayOf(now.getTime()))
+    .run();
+  return null;
+}
+
+export async function joinWaitlist(db: D1Database, userId: string, email: string, plan: string): Promise<"ok" | "bad" | "full"> {
+  const address = email.trim().toLowerCase();
+  if (address.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(address) || (plan !== "pro" && plan !== "max")) return "bad";
+  await ensurePlanTables(db);
+  const mine = await db.prepare("SELECT COUNT(*) AS n FROM waitlist WHERE user_id = ? AND email <> ?").bind(userId, address).first<{ n: number }>();
+  if (Number(mine?.n ?? 0) >= WAITLIST_PER_USER) return "full";
+  // Whoever added an address first keeps it, so nobody can rewrite another person's entry.
+  await db
+    .prepare("INSERT INTO waitlist (email, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (email) DO UPDATE SET plan = excluded.plan WHERE waitlist.user_id = excluded.user_id")
+    .bind(address, userId, plan, new Date().toISOString())
+    .run();
+  return "ok";
+}
+
+export async function waitlist(db: D1Database): Promise<Array<{ email: string; plan: string; createdAt: string }>> {
+  await ensurePlanTables(db);
+  const rows = await db.prepare("SELECT email, plan, created_at AS createdAt FROM waitlist ORDER BY created_at DESC LIMIT 500").all<{ email: string; plan: string; createdAt: string }>();
+  return rows.results ?? [];
+}

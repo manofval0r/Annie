@@ -5,6 +5,7 @@ mod commands;
 mod devices;
 mod http;
 mod markdown;
+mod plans;
 mod session;
 mod ui;
 mod update;

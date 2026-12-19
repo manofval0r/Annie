@@ -1,0 +1,112 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { signSessionToken } from "../../src/core/session.js";
+import worker from "../../src/worker.js";
+
+function makeD1() {
+  const sql = new DatabaseSync(":memory:");
+  for (const f of readdirSync("migrations").sort()) sql.exec(readFileSync(`migrations/${f}`, "utf8"));
+  const stmt = (query: string, args: unknown[] = []) => ({
+    bind: (...v: unknown[]) => stmt(query, v),
+    first: async () => (sql.prepare(query).get(...(args as never[])) as never) ?? null,
+    all: async () => ({ results: sql.prepare(query).all(...(args as never[])) as never[] }),
+    run: async () => ({ meta: { changes: Number(sql.prepare(query).run(...(args as never[])).changes) } }),
+  });
+  const batch = async (all: Array<{ run: () => Promise<unknown> }>) => { for (const s of all) await s.run(); };
+  return { sql, prepare: (q: string) => stmt(q), batch };
+}
+
+function setup() {
+  const db = makeD1();
+  db.sql.exec("INSERT INTO users (id, email, name, created_at) VALUES ('usr-own', 'Owner@Example.test', 'O', '2026-01-01'), ('usr-b', 'b@example.test', 'B', '2026-01-01')");
+  const call = async (path: string, user: string | null, body?: unknown) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (user) headers.cookie = `annie_session=${signSessionToken(user)}`;
+    const res = await worker.fetch(new Request(`https://annie.test${path}`, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined }), { DB: db } as never);
+    return { status: res.status, body: (await res.json().catch(() => null)) as any };
+  };
+  return { db, call };
+}
+
+/** The first call creates the tables; the owner is then marked the way it is in production. */
+async function withOwner() {
+  const s = setup();
+  await s.call("/api/usage", "usr-own");
+  s.db.sql.exec("INSERT INTO user_plans (email, plan, owner) VALUES ('owner@example.test', 'max', 1)");
+  return s;
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("plans and limits", () => {
+  it("gives everyone the base plan unless their account was raised", async () => {
+    const { call } = await withOwner();
+    const base = (await call("/api/usage", "usr-b")).body;
+    expect(base.plan).toBe("base");
+    expect(base.owner).toBe(false);
+    expect(base.day.used).toBe(0);
+    const max = (await call("/api/usage", "usr-own")).body;
+    expect(max.plan).toBe("max");
+    expect(max.owner).toBe(true);
+    expect(max.day.limit).toBeGreaterThan(base.day.limit);
+    expect(max.week.limit).toBeGreaterThan(max.day.limit);
+  });
+
+  it("counts chat messages, not commands, and stops asking the model at the limit", async () => {
+    const { call } = setup();
+    vi.stubEnv("LLM_PROVIDER", "groq");
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const model = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ intent: "help", confidence: 0.9, params: {} }) } }] }), { status: 200 }));
+    vi.stubGlobal("fetch", model);
+    const say = (text: string) => call("/message", "usr-b", { text });
+
+    await say("/autopilot");
+    expect((await call("/api/usage", "usr-b")).body.day.used).toBe(0);
+    await say("tell me something nice");
+    const after = (await call("/api/usage", "usr-b")).body;
+    expect(after.day.used).toBe(1);
+
+    for (let i = 1; i < after.day.limit; i++) await say("another one please");
+    model.mockClear();
+    const over = await say("and one more");
+    expect(over.body.reply).toMatch(/limit/i);
+    expect(model).not.toHaveBeenCalled();
+    // Commands still run.
+    expect((await say("/autopilot")).body.intent).toBe("manage_automation");
+  });
+});
+
+describe("waitlist", () => {
+  it("takes an email once, and only the owner can read the list", async () => {
+    const { call } = await withOwner();
+    expect((await call("/api/waitlist", "usr-b", { email: "not an email", plan: "pro" })).status).toBe(400);
+    expect((await call("/api/waitlist", "usr-b", { email: "Fan@Example.test", plan: "pro" })).status).toBe(200);
+    expect((await call("/api/waitlist", "usr-b", { email: "fan@example.test", plan: "max" })).status).toBe(200);
+    expect((await call("/api/admin/waitlist", "usr-b")).status).toBe(403);
+    expect((await call("/api/admin/waitlist", null)).status).toBe(403);
+    const list = (await call("/api/admin/waitlist", "usr-own")).body.entries;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ email: "fan@example.test", plan: "max" });
+    // Joining does not raise anyone's plan.
+    expect((await call("/api/usage", "usr-b")).body.plan).toBe("base");
+  });
+
+  it("forgets the address when the account is deleted", async () => {
+    const { db, call } = setup();
+    await call("/api/waitlist", "usr-b", { email: "gone@example.test", plan: "pro" });
+    const res = await worker.fetch(new Request("https://annie.test/api/account", { method: "DELETE", headers: { cookie: `annie_session=${signSessionToken("usr-b")}` }, body: JSON.stringify({ confirm: "DELETE MY ACCOUNT" }) }), { DB: db } as never);
+    expect(res.status).toBe(200);
+    expect(db.sql.prepare("SELECT COUNT(*) AS n FROM waitlist").get()).toMatchObject({ n: 0 });
+  });
+
+  it("stops one person filling the list", async () => {
+    const { call } = setup();
+    for (let i = 0; i < 5; i++) expect((await call("/api/waitlist", "usr-b", { email: `t${i}@example.test`, plan: "pro" })).status).toBe(200);
+    expect((await call("/api/waitlist", "usr-b", { email: "t6@example.test", plan: "pro" })).status).toBe(429);
+    expect((await call("/api/waitlist", null, { email: "x@example.test", plan: "pro" })).status).toBe(401);
+  });
+});

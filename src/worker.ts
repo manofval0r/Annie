@@ -1,4 +1,5 @@
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
+import { joinWaitlist, planOf, spend, usageOf, waitlist } from "./core/plans.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -71,6 +72,7 @@ import {
   compileAutomationWithLlm,
   enrichLocalSearchQuery,
   generateQuickReply,
+  parseIntentDeterministic,
   parseIntent,
   planBrowserAction,
   searchWithGeminiGrounding,
@@ -1357,6 +1359,16 @@ async function runD1Pipeline(
     ? resolveFollowUpReference(sanitised.clean, activeTurnContext)
     : null;
   const effectiveInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+
+  // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
+  if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && (process.env.LLM_PROVIDER || "mock").toLowerCase() !== "mock") {
+    const spent = await spend(db, userId, now).catch(() => null);
+    // Things understood without a model, a reminder for one, still work when the allowance is gone.
+    const plain = spent ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
+    if (spent && (plain!.confidence < 0.9 || plain!.intent === "help")) {
+      return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} message limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
+    }
+  }
 
   const parsed = extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
@@ -5477,6 +5489,29 @@ app.post("/api/attachments", async (c) => {
     { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin }
   );
   return c.json({ ...result, attachments: prepared.items.map((i) => ({ name: i.name, kind: i.kind, note: i.note })), attachmentErrors: prepared.errors });
+});
+
+app.get("/api/usage", async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(await usageOf(c.env.DB, sessionUserId(c) ?? "nobody"));
+});
+
+app.post("/api/waitlist", async (c) => {
+  const userId = sessionUserId(c);
+  if (!userId) return c.json({ error: "Sign in or continue as a guest first." }, 401);
+  const body = (await c.req.json().catch(() => null)) as { email?: unknown; plan?: unknown } | null;
+  const joined = await joinWaitlist(c.env.DB, userId, String(body?.email ?? ""), String(body?.plan ?? ""));
+  if (joined === "bad") return c.json({ error: "That email address doesn't look right." }, 400);
+  if (joined === "full") return c.json({ error: "You've added as many addresses as one account can." }, 429);
+  return c.json({ ok: true });
+});
+
+/** The owner's own list. Ownership is a row set by hand in the database, never by a request. */
+app.get("/api/admin/waitlist", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const userId = sessionUserId(c);
+  if (!userId || !(await planOf(c.env.DB, userId)).owner) return c.json({ error: "Not allowed." }, 403);
+  return c.json({ entries: await waitlist(c.env.DB) });
 });
 
 app.get("/api/messages", async (c) => {
