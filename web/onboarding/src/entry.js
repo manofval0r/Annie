@@ -1,5 +1,5 @@
 // The splash and onboarding as one page: the web shows it in a frame, the phone app in a WebView.
-// Ported from docs/mobile/design/showcase; only this file is new.
+// Ported from artifacts/mockups/showcase; only this file is new.
 import * as Onb from './onboard.js';
 import { run } from '../../src/living/stage.js';
 

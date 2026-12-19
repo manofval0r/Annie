@@ -1,6 +1,6 @@
 # The input bar: shortcuts (/) and tags (#)
 
-Design for the web and the Android app. Mockup: `design/showcase/src/cmd.js` and `cmd.css` (the app and web mockups both show it; open the app mockup, tap the bar, type `/` or `#`).
+Design for the web and the Android app. Mockup: `artifacts/mockups/showcase/src/cmd.js` and `cmd.css` (the app and web mockups both show it; open the app mockup, tap the bar, type `/` or `#`).
 
 ## What changes
 
