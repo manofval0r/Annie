@@ -1,4 +1,4 @@
-// Ported from docs/mobile/design/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
+// Ported from artifacts/mockups/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
 // Horizons. Each place is a handful of flat shapes standing between the two ranges of hills: enough to
 // say where you are, quiet enough to stay behind the text. Add a city by adding a function.
 import * as THREE from 'three';

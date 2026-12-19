@@ -2,9 +2,9 @@
 
 Status: research and proposals only. No app code changed. Owner direction: **keep the look** (web colours, cat, dark and light) and tweak; priorities are (1) chat cards, (2) the Integrations screen. Everything proposed uses free, commercially usable licences.
 
-**Round 2 (current): [animated card showcase](design/showcase/README.md).** The owner found the round 1 cards too generic; the card mockups and section 6 below are superseded by it. The owner approved those cards. Round 3 adds Autopilot and Integrations to the same mockup and supersedes section 7. The rules to follow are in [ui-rules.md](ui-rules.md).
+**Round 2 (current): [animated card showcase](../../artifacts/mockups/showcase/README.md).** The owner found the round 1 cards too generic; the card mockups and section 6 below are superseded by it. The owner approved those cards. Round 3 adds Autopilot and Integrations to the same mockup and supersedes section 7. The rules to follow are in [ui-rules.md](ui-rules.md).
 
-Round 1 mockups (open in a browser; each has dark, light and 130% text switches): [cards.html](design/cards.html), [integrations.html](design/integrations.html). Static previews: [cards-preview.png](design/cards-preview.png), [integrations-preview.png](design/integrations-preview.png). Emulator screenshots of today's app: [design/screens/](design/screens/).
+Round 1 mockups (open in a browser; each has dark, light and 130% text switches): [cards.html](../../artifacts/mockups/cards.html), [integrations.html](../../artifacts/mockups/integrations.html). Static previews: [cards-preview.png](../../artifacts/mockups/cards-preview.png), [integrations-preview.png](../../artifacts/mockups/integrations-preview.png). Emulator screenshots of today's app: [design/screens/](../../artifacts/mockups/screens/).
 
 ## 1. Top 5 recommendations
 
@@ -120,7 +120,7 @@ I only used patterns, no assets. Where a search found nothing, I say so.
 
 ## 6. Proposal A: card system
 
-Mockup: [cards.html](design/cards.html). Same colours, radius and pill buttons as today.
+Mockup: [cards.html](../../artifacts/mockups/cards.html). Same colours, radius and pill buttons as today.
 
 **Anatomy** (zones all optional except Header): A Header (icon chip 36dp, title, meta line, status pill) → B Hero (one figure at 36sp with unit and sub line) → C Tiles (2-up glance facts, brief only) → D Rows (56dp, leading time or glyph, title, one detail line, trailing action only when it is the row's main action) → E Footer (full-width pills, one primary, three at most, rest behind More).
 
@@ -141,7 +141,7 @@ Mockup: [cards.html](design/cards.html). Same colours, radius and pill buttons a
 
 ## 7. Proposal B: Integrations
 
-Mockup: [integrations.html](design/integrations.html).
+Mockup: [integrations.html](../../artifacts/mockups/integrations.html).
 
 **Structure of the tab**
 

@@ -1,4 +1,4 @@
-// Ported from docs/mobile/design/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
+// Ported from artifacts/mockups/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
 // One WebGL context for the whole page. Each card owns plain 2D canvases that the shared renderer
 // paints into, and only cards on screen are drawn. If the GPU drops out, the last frame stays up.
 import * as THREE from 'three';

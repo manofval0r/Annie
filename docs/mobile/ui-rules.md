@@ -1,6 +1,6 @@
 # Annie UI rules
 
-The owner approved these on 17 December 2026. Follow them for every new screen, on Android and on the web. The working reference is the [showcase mockup](design/showcase/README.md).
+The owner approved these on 17 December 2026. Follow them for every new screen, on Android and on the web. The working reference is the [showcase mockup](../../artifacts/mockups/showcase/README.md).
 
 ## Decisions
 
@@ -53,7 +53,7 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 - **Thinking is hers.** She starts thinking wherever she is, then comes to the input bar and works there. If a 3D scene had her, the small one steps out of it.
 - The scene follows the weather, the time of day and the place. A new city is one function in `places.js`.
 
-## Reusable parts (`design/showcase/src/badge.js`)
+## Reusable parts (`artifacts/mockups/showcase/src/badge.js`)
 
 | Part | Use |
 |---|---|
@@ -87,4 +87,4 @@ The owner approved these on 17 December 2026. Follow them for every new screen, 
 - Say what she can do, and what she asks about first. Claim only what the code and permissions support: Google's permission covers sending and changing email, so never write that she "can't".
 - Plain names: "Checked it's allowed", not "Policy check".
 
-Sources for the corner, grouping and choice rules are in the [showcase README](design/showcase/README.md).
+Sources for the corner, grouping and choice rules are in the [showcase README](../../artifacts/mockups/showcase/README.md).

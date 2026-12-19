@@ -1,6 +1,6 @@
 # Features to build behind the new design
 
-From the design session, 17 December 2026. Designs: PR 109, `docs/mobile/design/showcase/README.md` and `docs/mobile/ui-rules.md`.
+From the design session, 17 December 2026. Designs: PR 109, `artifacts/mockups/showcase/README.md` and `docs/mobile/ui-rules.md`.
 
 The design session is building the screens (Android, then web). Server and core work below does not need to wait for them.
 

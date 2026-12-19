@@ -1,4 +1,4 @@
-// Ported from docs/mobile/design/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
+// Ported from artifacts/mockups/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
 // A small living hillside: sky, sun that turns into the moon, clouds, hills, real blades of grass in
 // the wind, rain or snow, and (when it is her turn) Annie. Every colour comes from one palette per
 // condition, so changing the weather is a crossfade between two palettes.

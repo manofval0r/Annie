@@ -1,4 +1,4 @@
-// Ported from docs/mobile/design/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
+// Ported from artifacts/mockups/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
 // Draws a cat from the skeleton in rig.js. Skin, muscles and four-toed paws are one smooth surface;
 // the coat is real depth on top of it: the ray walks through a layer of separate, combed strands, so
 // the outline is soft and the light catches hair, not plastic. The same skeleton with TOON draws the

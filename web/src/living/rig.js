@@ -1,4 +1,4 @@
-// Ported from docs/mobile/design/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
+// Ported from artifacts/mockups/showcase/src (the mockup). Same scene, same code, so the site and the design stay one thing.
 // Annie's skeleton and everything she can do. Bones have fixed lengths, as a real cat's do: shoulder,
 // elbow and wrist in front; hip, knee and raised hock behind. Paws are placed, and the joints between
 // are solved. 3D Annie and 2D Annie are both drawn from this, so they always move alike.
