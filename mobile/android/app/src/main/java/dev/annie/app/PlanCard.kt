@@ -98,7 +98,7 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = fal
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${planName(u.plan)} plan", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
                 if (u.owner) TextButton({ listing = true }, Modifier.heightIn(min = 48.dp)) { Text("Waitlist") }
-                OutlinedButton({ upgrading = true }, Modifier.heightIn(min = 48.dp)) { Text("Upgrade") }
+                if (offers(u.plan).isNotEmpty()) OutlinedButton({ upgrading = true }, Modifier.heightIn(min = 48.dp)) { Text("Upgrade") }
             }
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Dial("Today", u.day, 92.dp)
@@ -106,12 +106,19 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = fal
             }
         }
     }
-    if (upgrading) Upgrade(annie) { upgrading = false }
+    if (upgrading) Upgrade(annie, offers(u.plan)) { upgrading = false }
     if (listing) Waitlist(annie) { listing = false }
 }
 
+/** The plans above this one. */
+internal fun offers(plan: String): List<String> = when (plan) {
+    "max" -> emptyList()
+    "pro" -> listOf("max")
+    else -> listOf("pro", "max")
+}
+
 @Composable
-private fun Upgrade(annie: Annie, onClose: () -> Unit) {
+private fun Upgrade(annie: Annie, plans: List<String>, onClose: () -> Unit) {
     var email by remember { mutableStateOf((annie.account as? Account.SignedIn)?.user?.email.orEmpty()) }
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -133,7 +140,7 @@ private fun Upgrade(annie: Annie, onClose: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 )
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("pro", "max").forEach { plan ->
+                    plans.forEach { plan ->
                         OutlinedButton({ join(plan) }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = email.isNotBlank()) { Text("Join for ${planName(plan)}") }
                     }
                 }

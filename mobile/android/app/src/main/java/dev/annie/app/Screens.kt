@@ -390,6 +390,12 @@ private fun chatRows(messages: List<uniffi.annie_core.Message>, grouping: Groupi
     return ChatRows(out, ends.map { if (it < 0) 0 else it })
 }
 
+/** One key for each row. A topic can come back later, so headings are numbered. */
+internal fun rowKeys(rows: List<Any>): List<String> {
+    var heading = 0
+    return rows.map { if (it is uniffi.annie_core.Message) it.id else "g-$it-${heading++}" }
+}
+
 @Composable
 private fun Chips(texts: List<String>, enabled: Boolean, send: (String) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -414,7 +420,7 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
         if (working != null && working.text.isNotEmpty()) item("working") {
             FormattedText(remember(working.text) { formatText(working.text) }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp))
         }
-        items(rows.asReversed(), { if (it is uniffi.annie_core.Message) it.id else "g-$it-${rows.indexOf(it)}" }) { row ->
+        items(rows.zip(rowKeys(rows)).asReversed(), { it.second }) { (row, _) ->
             if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@items }
             val m = row as uniffi.annie_core.Message
             val newest = m === messages.lastOrNull()
