@@ -28,7 +28,28 @@ export function setLook(look: Look) {
   } catch {
     /* private mode: it still changes for this visit */
   }
-  applyLook(look);
+  reveal(() => applyLook(look));
+}
+
+// Where the person last pressed: the new theme grows out of there.
+const touch = { x: 0, y: 0 };
+window.addEventListener?.("pointerdown", (e) => Object.assign(touch, { x: e.clientX, y: e.clientY }), { capture: true, passive: true });
+
+/** The new theme spreads as a circle from the sun or moon that was pressed. Instant where motion is off or unsupported. */
+function reveal(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
+  if (!doc.startViewTransition || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return change();
+  const { x, y } = touch;
+  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  doc
+    .startViewTransition(change)
+    .ready.then(() =>
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+        { duration: 700, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" },
+      ),
+    )
+    .catch(() => {});
 }
 
 // "System" must follow the phone when it changes at sunset.

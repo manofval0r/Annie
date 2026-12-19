@@ -73,7 +73,7 @@ private fun shortWhen(iso: String): String {
 private fun Job(row: RowData, section: String, enabled: (Action) -> Boolean, onAction: (Action) -> Unit) {
     // What waits on an answer shows its buttons without being asked.
     var open by rememberSaveable(section, row.title) { mutableStateOf(section.startsWith("Waiting") || section.startsWith("Plans")) }
-    Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(Modifier.fillMaxWidth().padding(top = 8.dp).ledge("job-$section-${row.title}"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.clickable(enabled = row.buttons.isNotEmpty(), onClickLabel = if (open) "Hide actions" else "Show actions") { open = !open }.padding(10.dp)) {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pixels(picture(section), 32.dp)
@@ -91,7 +91,7 @@ private fun Job(row: RowData, section: String, enabled: (Action) -> Boolean, onA
 /** The mockup's filter pill: filled when it is the one showing. */
 @Composable
 fun Pill(label: String, on: Boolean, pick: () -> Unit) {
-    Surface(pick, Modifier.padding(vertical = 4.dp).heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+    Surface(pick, Modifier.padding(vertical = 4.dp).ledge("pill-$label").heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
         Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp) }
     }
 }
@@ -102,7 +102,7 @@ fun RunningHero(sections: List<Section>) {
     val rows = sections.flatMap { it.rows }
     val next = rows.filter { r -> r.at?.let { runCatching { Instant.parse(it).isAfter(Instant.now()) }.getOrDefault(false) } == true }.minByOrNull { it.at.orEmpty() }
     Box(
-        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 20.dp).clip(RoundedCornerShape(Corner.card))
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 20.dp).ledge("hero").clip(RoundedCornerShape(Corner.card))
             .background(Brush.verticalGradient(listOf(Color(0xFF3B2A63), Color(0xFFC0604F), Color(0xFFE9A24A), Color(0xFF5A4A22), Color(0xFF2A2714)))),
     ) {
         Box(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 70.dp).size(34.dp).background(Color(0xFFFFE3A3), RoundedCornerShape(17.dp)))

@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
         Prefs.init(this)
         enableEdgeToEdge()
         setContent {
+            Revealing {
             AnnieTheme {
                 AnnieApp(annie)
                 // Ask for notifications once, after the person has chosen how to start.
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
                         open(it)
                     }
                 }
+            }
             }
         }
         // Reopening from the recent apps list hands over the old link again.

@@ -105,7 +105,7 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
     val density = LocalDensity.current
     val sheet = ImageBitmap.imageResource(R.drawable.annie_roam)
     // One art pixel is a whole number of device pixels, so the drawing stays crisp.
-    val art = (density.density * 1.1f).roundToInt().coerceAtLeast(2)
+    val art = (density.density * 1.5f).roundToInt().coerceAtLeast(2)
     val s = art / 2f                    // device pixels per sprite pixel
     val uPx = 18.6f * art               // her unit, in device pixels
     val bodyW = (2.4f * uPx).roundToInt()

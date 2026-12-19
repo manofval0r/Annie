@@ -187,8 +187,9 @@ fun AnnieApp(annie: Annie) {
         else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
         // Above Settings too, so what a tap there did is always said.
         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().widthIn(max = 560.dp))
-        // Roaming Annie, over everything. Only when the chat shows a conversation.
-        if (tab == Tab.Chat && !settings && !drawer.open && !drawer.blank && (annie.messages.isNotEmpty() || annie.working != null)) RoamingAnnie(ledges, annie.working != null)
+        // Roaming Annie, over everything and on every screen. Not over the empty chat, where she already sits large.
+        val emptyChat = tab == Tab.Chat && !settings && (drawer.blank || (annie.messages.isEmpty() && annie.working == null))
+        if (!drawer.open && !emptyChat) RoamingAnnie(ledges, annie.working != null)
       }
     }
     }
@@ -589,21 +590,21 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
             is Action.Form -> form = action.form
         }
     }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 8.dp)) {
-            Choice(parts.mapIndexed { i, p -> i.toString() to p.first }, part.toString()) { part = it.toInt() }
-        }
-        val data = annie.screens[screen]
-        val jobs = screen == Screen.AUTOPILOT || screen == Screen.SPENDING
-        // The mockup's pills: narrow Autopilot to one group.
-        var only by rememberSaveable(screen) { mutableStateOf("") }
-        val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
-        if (only.isNotEmpty() && only !in groups) only = ""
-        if (groups.size > 1) FlowRow(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name) { only = name } }
-        }
-        PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val data = annie.screens[screen]
+    val jobs = screen == Screen.AUTOPILOT || screen == Screen.SPENDING
+    // The mockup's pills: narrow Autopilot to one group.
+    var only by rememberSaveable(screen) { mutableStateOf("") }
+    val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
+    if (only.isNotEmpty() && only !in groups) only = ""
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.fillMaxSize()) {
+            // The list runs under the floating controls; the space at the top is only where it starts.
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 76.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (groups.size > 1) item {
+                    FlowRow(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                        (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name) { only = name } }
+                    }
+                }
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
@@ -615,6 +616,10 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
                     else SectionView(it, enabled, onAction)
                 }
             }
+        }
+        // Floating, with room at the right for the gear.
+        Box(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(start = 10.dp, end = 76.dp, top = 10.dp)) {
+            Choice(parts.mapIndexed { i, p -> i.toString() to p.first }, part.toString()) { part = it.toInt() }
         }
     }
     form?.let { f ->

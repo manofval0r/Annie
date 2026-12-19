@@ -1,5 +1,7 @@
 package dev.annie.app
 
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import uniffi.annie_core.Screen
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
@@ -274,9 +276,17 @@ fun PickedFiles(picks: MutableList<Pick>) {
 @Composable
 private fun SkySwitch(dark: Boolean, set: (Boolean) -> Unit) {
     val k by animateFloatAsState(if (dark) 1f else 0f, label = "sky")
-    Surface(Modifier.fillMaxWidth().height(148.dp), shape = RoundedCornerShape(Corner.card), color = Color.Transparent) {
+    val reveal = LocalReveal.current
+    var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    // The new theme grows out of wherever the sun or moon is standing.
+    fun to(night: Boolean) {
+        if (night == dark) return
+        val at = Offset(bounds.left + bounds.width * (if (dark) 0.82f else 0.18f), bounds.top + bounds.height * 0.44f)
+        reveal(at) { set(night) }
+    }
+    Surface(Modifier.fillMaxWidth().height(148.dp).onGloballyPositioned { bounds = it.boundsInRoot() }, shape = RoundedCornerShape(Corner.card), color = Color.Transparent) {
         Box(
-            Modifier.pointerInput(dark) { detectTapGestures { set(!dark) } }.pointerInput(dark) { var x = 0f; detectHorizontalDragGestures({ x = 0f }, { set(x > 0) }) { _, d -> x += d } },
+            Modifier.pointerInput(dark) { detectTapGestures { to(!dark) } }.pointerInput(dark) { var x = 0f; detectHorizontalDragGestures({ x = 0f }, { to(x > 0) }) { _, d -> x += d } },
         ) {
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(Brush.verticalGradient(listOf(lerp(Color(0xFF7FA9C8), Color(0xFF070B18), k), lerp(Color(0xFFE9DCC4), Color(0xFF1D2F55), k))))
@@ -308,7 +318,7 @@ fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) {
     Text(title, Modifier.padding(start = 8.dp, top = 26.dp, bottom = 10.dp).semantics { heading() }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column { content() } }
+    Surface(Modifier.fillMaxWidth().ledge("set-$title"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column { content() } }
 }
 
 @Composable
@@ -350,13 +360,15 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
             Surface(Modifier.fillMaxWidth().padding(top = 18.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Cat(62.dp)
-                    Column(Modifier.padding(start = 14.dp)) {
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         val a = annie.account
-                        Text(if (a is Account.SignedIn) a.user.email else "Guest", fontWeight = FontWeight.Black, fontSize = 20.sp)
-                        Text(if (a is Account.SignedIn) "Signed in" else "A guest session lasts a week", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                        // What they asked to be called, never the whole address.
+                        val name = calledMe.ifEmpty { if (a is Account.SignedIn) a.user.email.substringBefore('@') else "Guest" }
+                        Text(name, fontWeight = FontWeight.Black, fontSize = 26.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         TextButton({ naming = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                            Text(if (calledMe.isEmpty()) "What should I call you?" else "I call you $calledMe", fontWeight = FontWeight.ExtraBold)
+                            Text(if (calledMe.isEmpty()) "What should I call you?" else "Change what I call you", fontWeight = FontWeight.ExtraBold)
                         }
+                        EarBadge(if (a is Account.SignedIn) "Signed in" else "Guest for a week", if (a is Account.SignedIn) Color(0xFF4ADE80) else Color(0xFFF2A93B), Modifier.align(Alignment.End))
                     }
                 }
             }
@@ -367,9 +379,9 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                 Row(Modifier.padding(vertical = 8.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Text", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("0.92" to "Small", "1.0" to "Normal", "1.3" to "Large"), Prefs.text.toString().let { s -> listOf("0.92", "1.0", "1.3").minByOrNull { kotlin.math.abs(it.toFloat() - Prefs.text) } ?: s }) { Prefs.text = it.toFloat(); Prefs.save() } } }
             }
             Group("Annie") {
-                Row2("Show the cat", "Turn off for a quieter Annie, with no cat anywhere") { Switch(Prefs.showCat, { Prefs.showCat = it; Prefs.save() }) }
-                Row2("Let her move", "She blinks, waves her tail and gets about") { Switch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
-                Row2("Vibrate", "When you pet her, or you answer her", last = true) { Switch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
+                Row2("Show the cat", "Turn off for a quieter Annie, with no cat anywhere") { CatSwitch(Prefs.showCat, { Prefs.showCat = it; Prefs.save() }) }
+                Row2("Let her move", "She blinks, waves her tail and gets about") { CatSwitch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
+                Row2("Vibrate", "When you pet her, or you answer her", last = true) { CatSwitch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
             }
             Group("Quiet hours") { QuietDial(annie) }
             Group("Your brief") { BriefChips(annie) }
