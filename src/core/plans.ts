@@ -24,7 +24,7 @@ export type Plan = keyof typeof PLANS;
 const WAITLIST_PER_USER = 5;
 
 const ready = new WeakSet<D1Database>();
-async function ensure(db: D1Database): Promise<void> {
+export async function ensurePlanTables(db: D1Database): Promise<void> {
   if (ready.has(db)) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS user_plans (email TEXT PRIMARY KEY, plan TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS usage_days (user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user_id, day))").run();
@@ -34,7 +34,7 @@ async function ensure(db: D1Database): Promise<void> {
 
 /** Plans belong to a signed-in email; guests are always on base. */
 export async function planOf(db: D1Database, userId: string): Promise<{ plan: Plan; owner: boolean }> {
-  await ensure(db);
+  await ensurePlanTables(db);
   const row = await db
     .prepare("SELECT p.plan, p.owner FROM users u JOIN user_plans p ON p.email = lower(u.email) WHERE u.id = ? AND u.is_sandbox = 0")
     .bind(userId)
@@ -78,7 +78,7 @@ export async function spend(db: D1Database, userId: string, now = new Date()): P
 export async function joinWaitlist(db: D1Database, userId: string, email: string, plan: string): Promise<"ok" | "bad" | "full"> {
   const address = email.trim().toLowerCase();
   if (address.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(address) || (plan !== "pro" && plan !== "max")) return "bad";
-  await ensure(db);
+  await ensurePlanTables(db);
   const mine = await db.prepare("SELECT COUNT(*) AS n FROM waitlist WHERE user_id = ? AND email <> ?").bind(userId, address).first<{ n: number }>();
   if (Number(mine?.n ?? 0) >= WAITLIST_PER_USER) return "full";
   // Whoever added an address first keeps it, so nobody can rewrite another person's entry.
@@ -90,7 +90,7 @@ export async function joinWaitlist(db: D1Database, userId: string, email: string
 }
 
 export async function waitlist(db: D1Database): Promise<Array<{ email: string; plan: string; createdAt: string }>> {
-  await ensure(db);
+  await ensurePlanTables(db);
   const rows = await db.prepare("SELECT email, plan, created_at AS createdAt FROM waitlist ORDER BY created_at DESC LIMIT 500").all<{ email: string; plan: string; createdAt: string }>();
   return rows.results ?? [];
 }

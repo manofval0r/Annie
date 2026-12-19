@@ -1,3 +1,4 @@
+import { ensurePlanTables } from "./plans.js";
 /**
  * Export and deletion of one user's data.
  * Export lists only what the person made or owns, with explicit columns, so secrets (tokens, passwords,
@@ -108,6 +109,8 @@ const USER_TABLES = [
   "app_sessions",
   "device_tokens",
   "seen_sessions",
+  "usage_days",
+  "waitlist",
 ];
 
 interface VectorIndex {
@@ -123,6 +126,7 @@ export async function deleteUserAccount(db: AccountDb, userId: string, vectorize
     .then((r) => r.results.map((m) => `mem-${m.id}`))
     .catch(() => [] as string[]);
 
+  await ensurePlanTables(db as unknown as Parameters<typeof ensurePlanTables>[0]); // the batch below fails on a missing table
   await db.batch([
     db.prepare("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE user_id = ?)").bind(userId),
     db.prepare("DELETE FROM kill_flags WHERE run_id IN (SELECT id FROM runs WHERE user_id = ?)").bind(userId),

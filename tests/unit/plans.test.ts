@@ -13,7 +13,8 @@ function makeD1() {
     all: async () => ({ results: sql.prepare(query).all(...(args as never[])) as never[] }),
     run: async () => ({ meta: { changes: Number(sql.prepare(query).run(...(args as never[])).changes) } }),
   });
-  return { sql, prepare: (q: string) => stmt(q) };
+  const batch = async (all: Array<{ run: () => Promise<unknown> }>) => { for (const s of all) await s.run(); };
+  return { sql, prepare: (q: string) => stmt(q), batch };
 }
 
 function setup() {
@@ -92,6 +93,14 @@ describe("waitlist", () => {
     expect(list[0]).toMatchObject({ email: "fan@example.test", plan: "max" });
     // Joining does not raise anyone's plan.
     expect((await call("/api/usage", "usr-b")).body.plan).toBe("base");
+  });
+
+  it("forgets the address when the account is deleted", async () => {
+    const { db, call } = setup();
+    await call("/api/waitlist", "usr-b", { email: "gone@example.test", plan: "pro" });
+    const res = await worker.fetch(new Request("https://annie.test/api/account", { method: "DELETE", headers: { cookie: `annie_session=${signSessionToken("usr-b")}` }, body: JSON.stringify({ confirm: "DELETE MY ACCOUNT" }) }), { DB: db } as never);
+    expect(res.status).toBe(200);
+    expect(db.sql.prepare("SELECT COUNT(*) AS n FROM waitlist").get()).toMatchObject({ n: 0 });
   });
 
   it("stops one person filling the list", async () => {
