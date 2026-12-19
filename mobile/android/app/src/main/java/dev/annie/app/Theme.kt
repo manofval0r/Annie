@@ -77,6 +77,15 @@ fun AnnieTheme(content: @Composable () -> Unit) {
         extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(18.dp),
         large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp),
     )
+    // The phone's clock and battery icons follow the theme chosen here, not the phone's own.
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        (view.context as? android.app.Activity)?.window?.let { w ->
+            val bars = androidx.core.view.WindowCompat.getInsetsController(w, view)
+            bars.isAppearanceLightStatusBars = !dark
+            bars.isAppearanceLightNavigationBars = !dark
+        }
+    }
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.text)) {
         MaterialTheme(if (dark) Dark else Light, shapes = shapes, typography = Type, content = content)
     }
