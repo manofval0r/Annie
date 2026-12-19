@@ -1,3 +1,4 @@
+import { askedEmail } from "../tools/gmail-read.js";
 import * as chrono from "chrono-node";
 import { fromWall, toWall } from "../core/zone.js";
 import { z } from "zod";
@@ -390,6 +391,9 @@ export function parseIntentDeterministic(rawText: string, now = new Date(), tz =
       params: { action, prompt: text },
     };
   }
+
+  const one = askedEmail(text);
+  if (one) return { intent: "gmail_check", confidence: 0.95, params: { open: one.place, query: one.from ? `from:${one.from}` : "" } };
 
   // 6. Gmail / Inbox check (supports specific search queries, inbox summary & Gmail categories)
   if (
@@ -921,6 +925,9 @@ export function enrichIntentParams(
       };
     }
   }
+
+  const one = askedEmail(rawText);
+  if (one) return { intent: "gmail_check", confidence: 0.95, params: { open: one.place, query: one.from ? `from:${one.from}` : "" }, meta: intent.meta };
 
   // Global guard 3: Broad inbox/email summary should always use gmail_check (all unread), not single-email web_search
   if (

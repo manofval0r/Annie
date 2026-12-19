@@ -112,6 +112,7 @@ const USER_TABLES = [
   "usage_days",
   "waitlist",
   "preferred_names",
+  "shown_emails",
 ];
 
 interface VectorIndex {
