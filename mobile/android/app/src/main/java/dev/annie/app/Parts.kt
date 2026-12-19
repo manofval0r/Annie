@@ -136,10 +136,14 @@ private fun whenText(iso: String): String {
 @Composable
 fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
+        Column {
+        val scene = hasScene(card)
+        if (scene) CardScene(card)
         Column(Modifier.padding(16.dp)) {
-            CardHeader(card)
-            if (card.figure.isNotEmpty()) Text(card.figure, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp))
-            if (card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            if (scene && (card.kind == "email_detail" || card.kind == "browser") && card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyLarge)
+            if (!scene) CardHeader(card)
+            if (!scene && card.figure.isNotEmpty()) Text(card.figure, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp))
+            if (!scene && card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             card.tiles.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { tile ->
@@ -157,6 +161,7 @@ fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Uni
                 RowView(row, enabled, onAction)
             }
             if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
+        }
         }
     }
 }
