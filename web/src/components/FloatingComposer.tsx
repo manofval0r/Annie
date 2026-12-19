@@ -17,7 +17,7 @@ import {
   Paperclip,
   Radar,
   Repeat,
-  Search,
+  ScrollText, Search,
   ShieldAlert,
   ChevronDown,
   Sparkles,
@@ -48,7 +48,7 @@ import { setLook } from "../theme";
 
 const ICONS: Record<string, typeof Sparkles> = {
   brief: Sparkles, remind: Bell, automate: Repeat, autopilot: Radar, quiet: Moon, mail: Mail, cal: Calendar,
-  "ask-friend": Users, watch: Radar, browse: Globe, subs: CreditCard, remember: Bookmark, recall: Search,
+  "ask-friend": Users, watch: Radar, browse: Globe, subs: CreditCard, remember: Bookmark, rule: ScrollText, recall: Search,
   cat: Cat, clean: Eraser, stop: ShieldAlert, focus: Target, pause: Pause, undo: Undo2, look: SunMoon,
 };
 const GROUP_TONE: Record<string, string> = { Today: "home", "Get done": "work", Memory: "fam", "Control Annie": "mute" };
