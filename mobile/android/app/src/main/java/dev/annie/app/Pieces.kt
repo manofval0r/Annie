@@ -362,10 +362,8 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                 Row2("Let her move", "She blinks, waves her tail and gets about") { Switch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
                 Row2("Vibrate", "When you pet her, or you answer her", last = true) { Switch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
             }
-            Group("Alerts and brief") {
-                Row2("Quiet hours", "Alerts wait until they end", ) { TextButton(onPreferences) { Text("Change", fontWeight = FontWeight.ExtraBold) } }
-                Row2("Daily brief sections", "Choose weather, email, schedule, holidays and spending", last = true) { TextButton(onPreferences) { Text("Choose", fontWeight = FontWeight.ExtraBold) } }
-            }
+            Group("Quiet hours") { QuietDial(annie) }
+            Group("Your brief") { BriefChips(annie) }
             Group("Devices") {
                 val all = linkedDevices(annie).all
                 all.take(3).forEach { DeviceLine(it) }

@@ -233,7 +233,8 @@ private fun Welcome(annie: Annie) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            StillAnnie(140.dp)
+            // The same cat as the app's icon, not the small sprite blown up.
+            if (Prefs.showCat) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.icon_foreground), "Annie", Modifier.size(240.dp))
             Text("Annie", Modifier.padding(top = 20.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(
                 annie.notice ?: "Reminders, calendar, email and bills, all in one chat.",

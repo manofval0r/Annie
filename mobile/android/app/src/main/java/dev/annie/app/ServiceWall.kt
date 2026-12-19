@@ -194,12 +194,7 @@ private fun Block(t: Tile, wide: Boolean, modifier: Modifier, open: () -> Unit) 
                 Text(t.line, fontSize = 12.sp, color = t.ink.copy(alpha = 0.85f))
             }
             Image(painterResource(t.art), null, Modifier.align(Alignment.BottomEnd).padding(bottom = 44.dp, end = 8.dp).fillMaxWidth(if (wide) 0.48f else 0.62f).heightIn(max = 96.dp))
-            Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), shape = RoundedCornerShape(16.dp), color = if (t.on) Color(0xFF0D0E11) else Color.White, contentColor = if (t.on) Color.White else Color(0xFF0D0E11)) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (t.on) Box(Modifier.padding(end = 7.dp).size(8.dp).background(Color(0xFF4ADE80), RoundedCornerShape(4.dp)))
-                    Text(if (t.on) "Connected" else "Connect", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                }
-            }
+            EarBadge(if (t.on) "Connected" else "Connect", if (t.on) Color(0xFF4ADE80) else null, Modifier.align(Alignment.BottomStart).padding(12.dp))
         }
     }
 }
