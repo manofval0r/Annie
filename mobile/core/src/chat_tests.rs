@@ -213,7 +213,7 @@ const LIST: &str = r#"{"commands":[{"command":"brief","description":"Today at a 
 fn the_menu_opens_from_the_built_in_list_before_anything_is_fetched() {
     let p = signed_in(vec![]);
     let list = p.session.commands();
-    assert_eq!(list.shortcuts.len(), 20);
+    assert_eq!(list.shortcuts.len(), 21);
     let pinned: Vec<_> = list.shortcuts.iter().filter(|s| s.pinned).map(|s| s.command.as_str()).collect();
     assert_eq!(pinned, ["brief", "cal", "mail", "remind", "watch"]);
     assert!(list.shortcuts.iter().find(|s| s.command == "clean").unwrap().screen_action);
@@ -254,7 +254,7 @@ fn an_empty_or_broken_reply_never_empties_the_menu() {
     }
     let p = signed_in(vec![Ok((200, r#"{"commands":[]}"#))]);
     p.session.refresh_commands().unwrap();
-    assert_eq!(p.session.commands().shortcuts.len(), 20, "no good list yet, so the built-in one");
+    assert_eq!(p.session.commands().shortcuts.len(), 21, "no good list yet, so the built-in one");
 }
 
 #[test]
@@ -270,5 +270,5 @@ fn an_older_servers_list_is_ignored() {
     let old = r#"{"commands":[{"command":"brief","description":"x"}],"tags":[{"tag":"urgent"}]}"#;
     let p = signed_in(vec![Ok((200, old))]);
     p.session.refresh_commands().unwrap();
-    assert_eq!(p.session.commands().shortcuts.len(), 20);
+    assert_eq!(p.session.commands().shortcuts.len(), 21);
 }

@@ -135,6 +135,17 @@
    "takes": []
   },
   {
+   "command": "rule",
+   "description": "Something to always keep to",
+   "group": "Memory",
+   "args": "the rule",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Keep to that from now on",
+   "takes": []
+  },
+  {
    "command": "recall",
    "description": "Find a saved note",
    "group": "Memory",

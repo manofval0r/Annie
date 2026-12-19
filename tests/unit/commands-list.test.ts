@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { buildCommandList, parseSlashAndHash, tagFromName, SLASH_COMMANDS, STATIC_HASH_TAGS } from "../../src/core/commands.js";
 
 describe("shortcut and tag list", () => {
-  it("has five pinned shortcuts in the agreed order, and twenty in all", () => {
+  it("has five pinned shortcuts in the agreed order, and twenty-one in all", () => {
     const { commands } = buildCommandList();
-    expect(commands).toHaveLength(20);
+    expect(commands).toHaveLength(21);
     expect(commands.filter((c) => c.pinned).map((c) => c.command)).toEqual(["brief", "cal", "mail", "remind", "watch"]);
   });
 
@@ -30,7 +30,7 @@ describe("shortcut and tag list", () => {
       expect(c.plain.length).toBeGreaterThan(2);
       expect(["Today", "Get done", "Memory", "Control Annie"]).toContain(c.group);
     }
-    expect(SLASH_COMMANDS.filter((c) => c.registerRemote).length).toBe(18);
+    expect(SLASH_COMMANDS.filter((c) => c.registerRemote).length).toBe(19);
   });
 
   it("keeps one developer's places out of the shared list", () => {
