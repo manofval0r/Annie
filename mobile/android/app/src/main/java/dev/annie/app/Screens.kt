@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -415,8 +416,9 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
         if (working != null && working.text.isNotEmpty()) item("working") {
             FormattedText(remember(working.text) { formatText(working.text) }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp))
         }
-        items(rows.asReversed(), { if (it is uniffi.annie_core.Message) it.id else "g-$it-${rows.indexOf(it)}" }) { row ->
-            if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@items }
+        // A topic can come round again, so a heading is keyed by where it sits, counted from the start.
+        itemsIndexed(rows.asReversed(), { i, it -> if (it is uniffi.annie_core.Message) it.id else "g-${rows.size - 1 - i}" }) { _, row ->
+            if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@itemsIndexed }
             val m = row as uniffi.annie_core.Message
             val newest = m === messages.lastOrNull()
             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) {
