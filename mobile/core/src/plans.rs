@@ -27,6 +27,16 @@ pub struct Waiting {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Deserialize, uniffi::Record)]
+pub struct Profile {
+    /// What the person asked to be called, once they have.
+    #[serde(rename = "callMe", default)]
+    pub call_me: Option<String>,
+    /// A first guess from their Google account.
+    #[serde(rename = "suggestedName", default)]
+    pub suggested_name: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct WaitingList {
     entries: Vec<Waiting>,
@@ -34,6 +44,18 @@ struct WaitingList {
 
 #[uniffi::export]
 impl Session {
+    /// What Annie calls this person. Call off the main thread.
+    pub fn profile(&self) -> Result<Profile, AnnieError> {
+        parse(&self.request("GET", "/api/me", None)?)
+    }
+
+    /// Call off the main thread.
+    pub fn set_name(&self, name: String) -> Result<(), AnnieError> {
+        let body = json!({ "name": name }).to_string();
+        parse::<serde_json::Value>(&self.request("POST", "/api/me/name", Some(&body))?)?;
+        Ok(())
+    }
+
     /// How much of the plan is used. Call off the main thread.
     pub fn usage(&self) -> Result<Usage, AnnieError> {
         parse(&self.request("GET", "/api/usage", None)?)
