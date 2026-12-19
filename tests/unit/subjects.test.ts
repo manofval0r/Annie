@@ -66,3 +66,14 @@ describe("assignSubject", () => {
     expect(g.groupId).not.toBe("topic:nigerian-politics");
   });
 });
+
+describe("weather and its short follow-up", () => {
+  it("files both under Weather, not under 'Whats' and 'Lagos'", () => {
+    const now = Date.parse("2026-12-19T13:00:00Z");
+    const first = assignSubject({ text: "Whats the weather like?", intent: "web_search", recent: [], now });
+    expect(first.groupName).toBe("Weather");
+    const next = assignSubject({ text: "In lagos", intent: "web_search", recent: [{ ...first, text: "Whats the weather like?", ts: new Date(now - 60_000).toISOString() }], now });
+    expect(next.groupName).toBe("Weather");
+    expect(assignSubject({ text: "whats a tardigrade", intent: "web_search", recent: [], now }).groupName).toBe("Tardigrade");
+  });
+});
