@@ -1,5 +1,9 @@
 package dev.annie.app
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -71,7 +75,7 @@ import uniffi.annie_core.Style
 
 /** Runs a button's action, after asking first when the button says so. */
 @Composable
-fun Buttons(buttons: List<Button>, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier) {
+fun Buttons(buttons: List<Button>, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) {
     var asking by remember { mutableStateOf<Button?>(null) }
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         buttons.forEach { b ->
@@ -88,7 +92,7 @@ fun Buttons(buttons: List<Button>, enabled: (Action) -> Boolean, onAction: (Acti
                 colors = colors,
                 border = if (primary) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp),
+                modifier = (if (fill) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).padding(vertical = 4.dp),
             ) { Text(b.label) }
         }
     }
@@ -133,14 +137,55 @@ private fun whenText(iso: String): String {
 fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.padding(16.dp)) {
-            if (card.title.isNotEmpty()) Text(card.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            if (card.figure.isNotEmpty()) Text(card.figure, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 4.dp))
+            CardHeader(card)
+            if (card.figure.isNotEmpty()) Text(card.figure, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp))
             if (card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            card.tiles.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { tile ->
+                        Surface(Modifier.weight(1f).heightIn(min = 48.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(tile.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                Text(tile.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
             card.rows.forEachIndexed { i, row ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 RowView(row, enabled, onAction)
             }
-            if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
+            if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
+        }
+    }
+}
+
+/** Icon, title, the small line under it, and where it stands. */
+@Composable
+private fun CardHeader(card: Card) {
+    if (card.title.isEmpty()) return
+    val art = when (card.kind) {
+        "weather", "briefing" -> SUN
+        "calendar", "plan" -> CAL
+        "automation" -> BELL
+        "currency", "subscriptions" -> COIN
+        else -> null
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (art != null) {
+            Surface(Modifier.padding(end = 12.dp).size(36.dp), RoundedCornerShape(10.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Box(contentAlignment = Alignment.Center) { Pixels(art, 20.dp) }
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(card.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+            if (card.meta.isNotEmpty()) Text(card.meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (card.status.isNotEmpty()) {
+            Surface(Modifier.padding(start = 8.dp), CircleShape, MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Text(card.status, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+            }
         }
     }
 }

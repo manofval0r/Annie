@@ -52,6 +52,14 @@ pub struct Section {
 
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
 pub struct Card {
+    /// What sort of card this is, so the screen can give it the right icon.
+    pub kind: String,
+    /// A small line under the title: who it is to, or how fresh it is.
+    pub meta: String,
+    /// A short word on where it stands, shown as a pill.
+    pub status: String,
+    /// Glance facts, two to a line, above the rows.
+    pub tiles: Vec<Row>,
     pub title: String,
     pub note: String,
     /// The one figure worth reading from across the room.
@@ -225,7 +233,7 @@ fn id(v: &Value) -> String {
 
 /// `None` for a card this version doesn't know. The reply's own text still says what happened.
 pub(crate) fn card(v: &Value) -> Option<Card> {
-    let mut c = Card { title: v.text("title"), ..Card::default() };
+    let mut c = Card { kind: v.text("type"), title: v.text("title"), ..Card::default() };
     match v["type"].as_str()? {
         "connect" => {
             c.note = v.text("description");
@@ -262,7 +270,9 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.buttons.extend(v.filled("searchPrompt").map(|p| send("Search the web", p)));
         }
         "email_draft" => {
-            c.title = format!("Send to {}?", v.text("to"));
+            c.title = "Send this email?".into();
+            c.meta = format!("To {}", v.text("to"));
+            c.status = "Needs your OK".into();
             c.rows = vec![row(v.text("subject"), v.text("body"))];
             ask(&mut c, &v.text("approvalId"), "Send");
         }
@@ -336,10 +346,13 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
         }
         "currency" => {
             let (from, to) = (v.text("from"), v.text("to"));
-            c.title = money(v["amount"].as_f64()?, &from);
+            c.title = format!("{from} to {to}");
+            c.meta = v.filled("date").map(|d| format!("Rate from {d}")).unwrap_or_default();
             c.figure = money(v["converted"].as_f64()?, &to);
-            c.note = join(&[format!("1 {from} = {} {to}", v.text("rate")), v.text("date"), v.text("source")]);
+            c.note = format!("for {}", money(v["amount"].as_f64()?, &from));
+            c.rows = vec![row(format!("1 {from} = {} {to}", v.text("rate")), v.text("source"))];
             c.buttons.push(send("Swap", format!("Convert {} {to} to {from}", v.text("amount"))));
+            c.buttons.push(draft("Change amount", "Convert "));
         }
         "search" => {
             c.title = v.text("query");
@@ -359,7 +372,8 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.rows = v.list("items").iter().map(subscription).collect();
         }
         "automation" => {
-            c.note = join(&[words(&v.text("kind")), words(&v.text("status"))]);
+            c.meta = words(&v.text("kind"));
+            c.status = words(&v.text("status"));
             c.rows.extend(v.filled("nextRunAt").map(|at| Row { at: Some(at), ..row("Next run", "") }));
             c.buttons.extend(open("Open map", &v.text("mapsUrl")));
             c.buttons.push(send("All automations", "Show my automations"));
@@ -409,6 +423,7 @@ fn subscription(s: &Value) -> Row {
 
 fn briefing(c: &mut Card, v: &Value) {
     c.title = "Today".into();
+    c.meta = "Your brief".into();
     let weather = &v["weather"];
     if let Some(temp) = weather["tempC"].as_f64() {
         c.figure = format!("{}°C", temp.round());
@@ -416,15 +431,18 @@ fn briefing(c: &mut Card, v: &Value) {
     }
     c.rows = events(v);
     if let Some(n) = v["unreadCount"].as_u64() {
-        c.rows.push(Row { buttons: vec![send("Check", "Check my unread emails")], ..row(format!("{n} unread"), "Gmail") });
+        c.tiles.push(row(format!("{n} unread"), "Gmail"));
+        c.buttons.push(send("Unread", "Check my unread emails"));
     }
     c.rows.extend(v["holiday"].filled("name").map(|name| row(name, v["holiday"].text("date"))));
     if let Some(n) = v["pendingApprovalsCount"].as_u64().filter(|n| *n > 0) {
         c.rows.push(row(format!("{n} waiting for your OK"), "See Autopilot"));
     }
     if let Some(spent) = v["monthlySpendUsd"].as_f64().filter(|s| *s > 0.0) {
-        c.rows.push(Row { buttons: vec![send("See", "My expenses this month")], ..row(money(spent, "USD"), "Spent this month") });
+        c.tiles.push(row(money(spent, "USD"), "Spent this month"));
+        c.buttons.push(send("Spending", "My expenses this month"));
     }
+    c.buttons.insert(0, send("Plan my day", "Plan my day").primary());
 }
 
 // ---- Autopilot ----

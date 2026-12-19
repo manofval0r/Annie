@@ -96,7 +96,7 @@ class InputMenuTest {
     fun everyCommandHasItsOwnIcon() {
         val json = java.io.File("../../core/src/commands.json").readText()
         val names = Regex("\"command\"\\s*:\\s*\"([a-z-]+)\"").findAll(json).map { it.groupValues[1] }.toSet()
-        org.junit.Assert.assertEquals(20, names.size)
+        org.junit.Assert.assertEquals(21, names.size)
         org.junit.Assert.assertEquals(names, MenuIcons.paths.keys)
     }
 }
