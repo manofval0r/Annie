@@ -56,11 +56,11 @@ describe("plans and limits", () => {
     expect(max.week.limit).toBeGreaterThan(max.day.limit);
   });
 
-  it("counts chat messages, not commands, and stops asking the model at the limit", async () => {
-    const { call } = setup();
+  it("counts the model's tokens, not commands, and stops asking the model at the limit", async () => {
+    const { db, call } = setup();
     vi.stubEnv("LLM_PROVIDER", "groq");
     vi.stubEnv("GROQ_API_KEY", "test-key");
-    const model = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ intent: "help", confidence: 0.9, params: {} }) } }] }), { status: 200 }));
+    const model = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ intent: "help", confidence: 0.9, params: {} }) } }], usage: { total_tokens: 1000 } }), { status: 200 }));
     vi.stubGlobal("fetch", model);
     const say = (text: string) => call("/message", "usr-b", { text });
 
@@ -68,15 +68,26 @@ describe("plans and limits", () => {
     expect((await call("/api/usage", "usr-b")).body.day.used).toBe(0);
     await say("tell me something nice");
     const after = (await call("/api/usage", "usr-b")).body;
-    expect(after.day.used).toBe(1);
+    expect(after.day.used).toBe(model.mock.calls.length * 1000);
 
-    for (let i = 1; i < after.day.limit; i++) await say("another one please");
+    db.sql.prepare("UPDATE usage_days SET n = ? WHERE user_id = 'usr-b'").run(after.day.limit);
     model.mockClear();
-    const over = await say("and one more");
-    expect(over.body.reply).toMatch(/limit/i);
+    expect((await say("and one more")).body.reply).toMatch(/limit/i);
     expect(model).not.toHaveBeenCalled();
     // Commands still run.
     expect((await say("/autopilot")).body.intent).toBe("manage_automation");
+  });
+});
+
+describe("what Annie calls you", () => {
+  it("is kept per account, so two people can share a name", async () => {
+    const { call } = setup();
+    expect((await call("/api/me", "usr-b")).body.callMe).toBeNull();
+    expect((await call("/api/me/name", "usr-b", { name: "  Dee\n " })).body.callMe).toBe("Dee");
+    expect((await call("/api/me/name", "usr-own", { name: "Dee" })).status).toBe(200);
+    expect((await call("/api/me", "usr-b")).body).toMatchObject({ callMe: "Dee", name: "Dee" });
+    expect((await call("/api/me/name", "usr-b", { name: "   " })).status).toBe(400);
+    expect((await call("/api/me/name", null, { name: "x" })).status).toBe(401);
   });
 });
 

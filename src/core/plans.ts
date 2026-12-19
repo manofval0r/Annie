@@ -10,13 +10,14 @@ interface D1Database {
 }
 
 /**
- * Messages a day and a week on each plan. A free Groq key carries about 200,000 tokens a day, which
- * is some 65 replies before Gemini's share, so these are small. Commands and buttons are not counted.
+ * Model tokens a day and a week on each plan. A reply costs about 2,000 to 3,000. These are generous
+ * for one person testing: a free Groq key carries about 200,000 a day for everyone, with Gemini
+ * behind it, and built-in rules answer when both run out. Commands that need no model cost nothing.
  */
 export const PLANS = {
-  base: { day: 15, week: 60 },
-  pro: { day: 30, week: 150 },
-  max: { day: 60, week: 300 },
+  base: { day: 80_000, week: 400_000 },
+  pro: { day: 200_000, week: 1_000_000 },
+  max: { day: 500_000, week: 2_500_000 },
 } as const;
 export type Plan = keyof typeof PLANS;
 
@@ -29,6 +30,7 @@ export async function ensurePlanTables(db: D1Database): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS user_plans (email TEXT PRIMARY KEY, plan TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS usage_days (user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user_id, day))").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS waitlist (email TEXT PRIMARY KEY, user_id TEXT NOT NULL, plan TEXT NOT NULL, created_at TEXT NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS preferred_names (user_id TEXT PRIMARY KEY, name TEXT NOT NULL)").run();
   ready.add(db);
 }
 
@@ -63,16 +65,35 @@ export async function usageOf(db: D1Database, userId: string, now = new Date()) 
   };
 }
 
-/** Takes one message from the allowance. Returns why not when there is none left. */
-export async function spend(db: D1Database, userId: string, now = new Date()): Promise<"day" | "week" | null> {
+/** Which limit is used up, if either. */
+export async function spentUp(db: D1Database, userId: string, now = new Date()): Promise<"day" | "week" | null> {
   const u = await usageOf(db, userId, now);
   if (u.week.used >= u.week.limit) return "week";
-  if (u.day.used >= u.day.limit) return "day";
+  return u.day.used >= u.day.limit ? "day" : null;
+}
+
+export async function addTokens(db: D1Database, userId: string, tokens: number, now = new Date()): Promise<void> {
+  if (!(tokens > 0)) return;
+  await ensurePlanTables(db);
   await db
-    .prepare("INSERT INTO usage_days (user_id, day, n) VALUES (?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1")
-    .bind(userId, dayOf(now.getTime()))
+    .prepare("INSERT INTO usage_days (user_id, day, n) VALUES (?, ?, ?) ON CONFLICT (user_id, day) DO UPDATE SET n = n + excluded.n")
+    .bind(userId, dayOf(now.getTime()), Math.round(tokens))
     .run();
-  return null;
+}
+
+/** What Annie calls this person. Kept by account id, so two people may share a name. */
+export async function preferredName(db: D1Database, userId: string): Promise<string | null> {
+  await ensurePlanTables(db);
+  const row = await db.prepare("SELECT name FROM preferred_names WHERE user_id = ?").bind(userId).first<{ name: string }>();
+  return row?.name ?? null;
+}
+
+export async function setPreferredName(db: D1Database, userId: string, raw: string): Promise<string | null> {
+  const name = raw.replace(/[\p{Cc}\s]+/gu, " ").trim().slice(0, 40);
+  if (!name) return null;
+  await ensurePlanTables(db);
+  await db.prepare("INSERT INTO preferred_names (user_id, name) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET name = excluded.name").bind(userId, name).run();
+  return name;
 }
 
 export async function joinWaitlist(db: D1Database, userId: string, email: string, plan: string): Promise<"ok" | "bad" | "full"> {

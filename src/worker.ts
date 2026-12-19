@@ -1,5 +1,5 @@
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
-import { joinWaitlist, planOf, spend, usageOf, waitlist } from "./core/plans.js";
+import { addTokens, joinWaitlist, planOf, preferredName, setPreferredName, spentUp, usageOf, waitlist } from "./core/plans.js";
 import { memoryNote, ruleCommand, searchChat } from "./core/recall.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -978,6 +978,7 @@ async function runD1Pipeline(
     ...buildAgUiEvent("RUN_STARTED", runId, { channel: msg.channel }),
   }).catch(() => {});
 
+  const meter = { tokens: 0 };
   const finish = async (
     intent: string,
     status: string,
@@ -993,6 +994,8 @@ async function runD1Pipeline(
     buttons?: Array<{ label: string; action: string; url?: string }>;
     [k: string]: unknown;
   }> => {
+    await addTokens(db, userId, meter.tokens, now).catch(() => {});
+    meter.tokens = 0;
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
     // The question #ask puts is answered first; #draft applies when the held message then runs.
@@ -1349,6 +1352,7 @@ async function runD1Pipeline(
   const recentSince = oldestShown ?? now.toISOString();
   const conversationCtx = {
     memory: await memoryNote(db, userId, sanitised.clean, recentSince).catch(() => ""),
+    meter,
     lengthHint: tags.length ?? undefined,
     history: recentHistory,
     channel: msg.channel,
@@ -1372,11 +1376,11 @@ async function runD1Pipeline(
 
   // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
   if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && (process.env.LLM_PROVIDER || "mock").toLowerCase() !== "mock") {
-    const spent = await spend(db, userId, now).catch(() => null);
+    const spent = await spentUp(db, userId, now).catch(() => null);
     // Things understood without a model, a reminder for one, still work when the allowance is gone.
     const plain = spent ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
     if (spent && (plain!.confidence < 0.9 || plain!.intent === "help")) {
-      return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} message limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
+      return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} usage limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
     }
   }
 
@@ -5123,10 +5127,19 @@ app.get("/api/me", async (c) => {
   const user = await c.env.DB.prepare("SELECT id, email, name, is_sandbox FROM users WHERE id = ?")
     .bind(userId)
     .first<{ id: string; email: string; name: string | null; is_sandbox: number }>();
+  const callMe = await preferredName(c.env.DB, userId).catch(() => null);
   if (user && !user.is_sandbox) {
-    return c.json({ userId: user.id, authenticated: true, name: user.name || user.email, email: user.email });
+    return c.json({ userId: user.id, authenticated: true, name: callMe || user.name || user.email, email: user.email, callMe, suggestedName: user.name?.split(/[\s(]/)[0] || null });
   }
-  return c.json({ userId, authenticated: false, name: "Guest", email: null });
+  return c.json({ userId, authenticated: false, name: callMe || "Guest", email: null, callMe });
+});
+
+app.post("/api/me/name", async (c) => {
+  const userId = sessionUserId(c);
+  if (!userId || userId === "usr-sandbox") return c.json({ error: "Sign in or continue as a guest first." }, 401);
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+  const saved = await setPreferredName(c.env.DB, userId, typeof body?.name === "string" ? body.name : "");
+  return saved ? c.json({ callMe: saved }) : c.json({ error: "Tell Annie what to call you." }, 400);
 });
 
 app.post("/auth/logout", async (c) => {

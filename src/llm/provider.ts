@@ -640,6 +640,8 @@ export interface ConversationContext {
   activeTurnContext?: TurnContextSnapshot;
   /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
   memory?: string;
+  /** Adds up what this turn's model calls cost. */
+  meter?: { tokens: number };
   /** From #short or #detail. */
   lengthHint?: "short" | "detail";
 }
@@ -1152,6 +1154,11 @@ function buildContextPrefix(ctx?: ConversationContext): string {
   return parts.length > 0 ? `${parts.join("\n")}\n\nCurrent user message: ` : "";
 }
 
+/** The provider's own count where it gives one, and otherwise about four characters to a token. */
+function count(ctx: ConversationContext | undefined, reported: number | undefined, ...texts: string[]): void {
+  if (ctx?.meter) ctx.meter.tokens += reported || Math.ceil(texts.join("").length / 4);
+}
+
 async function callOpenAiCompat(
   provider: "groq" | "ollama",
   rawText: string,
@@ -1203,8 +1210,9 @@ async function callOpenAiCompat(
       if (provider === "groq" && (res.status === 429 || res.status >= 500)) markCooldown("groq");
       return null;
     }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number } };
     content = data.choices?.[0]?.message?.content;
+    count(ctx, data.usage?.total_tokens, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     if (provider === "groq") markCooldown("groq");
@@ -1268,8 +1276,10 @@ async function callGemini(
     }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: { totalTokenCount?: number };
     };
     content = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    count(ctx, data.usageMetadata?.totalTokenCount, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     markCooldown("gemini");
@@ -1481,10 +1491,12 @@ export async function generateQuickReply(
             (d) => (d as { choices?: Array<{ delta?: { content?: string } }> })?.choices?.[0]?.delta?.content,
             onDelta
           );
+          count(ctx, undefined, systemPrompt, userText, streamed ?? "");
           if (streamed) return { text: streamed, provider: "Groq Brain" };
         } else {
-          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number } };
           const text = data.choices?.[0]?.message?.content?.trim();
+          count(ctx, data.usage?.total_tokens, systemPrompt, userText, text ?? "");
           if (text) return { text, provider: "Groq Brain" };
         }
       }
@@ -1527,10 +1539,12 @@ export async function generateQuickReply(
                 ?.content?.parts?.[0]?.text,
             onDelta
           );
+          count(ctx, undefined, systemPrompt, userText, streamed ?? "");
           if (streamed) return { text: streamed, provider: "Gemini Brain" };
         } else {
-          const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+          const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: { totalTokenCount?: number } };
           const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          count(ctx, data.usageMetadata?.totalTokenCount, systemPrompt, userText, text ?? "");
           if (text) return { text, provider: "Gemini Brain" };
         }
       }
