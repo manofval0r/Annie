@@ -120,6 +120,22 @@ private enum class Tab(val label: String, val icon: ImageVector, val parts: List
 fun AnnieApp(annie: Annie) {
     if (annie.account is Account.Nobody) return Welcome(annie)
 
+    // Once for each account: ask what to call them, unless the server already knows.
+    val context = LocalContext.current
+    val who = (annie.account as? Account.SignedIn)?.user?.id ?: "guest"
+    val asked = remember { context.getSharedPreferences("welcome", android.content.Context.MODE_PRIVATE) }
+    var suggestion by remember(who) { mutableStateOf<String?>(null) }
+    LaunchedEffect(who) {
+        if (asked.getBoolean("named:$who", false)) return@LaunchedEffect
+        annie.quietly { profile() }?.let {
+            if (it.callMe == null) suggestion = it.suggestedName.orEmpty()
+            else asked.edit().putBoolean("named:$who", true).apply()
+        }
+    }
+    suggestion?.let { first ->
+        return CallMe(annie, first) { asked.edit().putBoolean("named:$who", true).apply(); suggestion = null }
+    }
+
     var tab by rememberSaveable { mutableStateOf(Tab.Chat) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val drawer = remember { DrawerState() }

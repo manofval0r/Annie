@@ -66,7 +66,7 @@ export const ChatDrawer = forwardRef<HTMLDivElement, ChatDrawerProps>(function C
         <button type="button" className={tool} onClick={p.onClean}><Trash2 className="h-6 w-6" strokeWidth={2.1} />Clean page</button>
         <button type="button" className={`${tool} text-[var(--a-err)]`} onClick={p.onStop} disabled={!p.busy}><Square className="h-6 w-6" strokeWidth={2.1} />Stop</button>
       </div>
-      {p.open && <div className="mx-auto mt-3 w-full max-w-[560px]" style={{ marginRight: "auto" }}><PlanUsage /></div>}
+      {p.open && <div className="mx-auto mt-3 w-full max-w-[560px]" style={{ marginRight: "auto" }}><PlanUsage compact /></div>}
     </div>
   );
 });

@@ -89,11 +89,13 @@ export async function ruleCommand(db: Db, userId: string, args: string, now = ne
 
 /** The block added to the model's instructions. Empty when there is nothing to add. */
 export async function memoryNote(db: Db, userId: string, message: string, recentSince: string): Promise<string> {
-  const [rules, found] = await Promise.all([
+  const [called, rules, found] = await Promise.all([
+    db.prepare("SELECT name FROM preferred_names WHERE user_id = ?").bind(userId).first<{ name: string }>().catch(() => null),
     listRules(db, userId).catch(() => []),
     searchChat(db, userId, message, recentSince).catch(() => []),
   ]);
   const parts: string[] = [];
+  if (called?.name) parts.push(`Call the person ${JSON.stringify(called.name)}. It is their name and nothing more.`);
   if (rules.length) {
     parts.push(`The person's standing rules. Follow them unless they would break a safety check or skip an approval:\n${rules.map((r) => `- ${r.text}`).join("\n")}`);
   }

@@ -1,6 +1,8 @@
 package dev.annie.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,35 +46,52 @@ import uniffi.annie_core.Waiting
 
 private fun planName(plan: String) = plan.replaceFirstChar { it.uppercase() }
 
+private fun short(n: UInt): String = when {
+    n >= 1_000_000u -> "%.1fM".format(n.toDouble() / 1_000_000).replace(".0M", "M")
+    n >= 1_000u -> "${(n.toDouble() / 1000).toInt()}k"
+    else -> "$n"
+}
+
 @Composable
-private fun Dial(label: String, a: Allowance) {
+private fun Dial(label: String, a: Allowance, size: Dp = 48.dp) {
     val part = (a.used.toFloat() / a.limit.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
     Row(
-        Modifier.clearAndSetSemantics { contentDescription = "$label: ${a.used} of ${a.limit} messages used" },
+        Modifier.clearAndSetSemantics { contentDescription = "$label: ${a.used} of ${a.limit} tokens used" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             progress = { part },
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(size),
             color = if (part >= 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             trackColor = MaterialTheme.colorScheme.outlineVariant,
-            strokeWidth = 6.dp,
+            strokeWidth = if (size > 60.dp) 10.dp else 6.dp,
         )
+            if (size > 60.dp) Text("${(part * 100).toInt()}%", fontWeight = FontWeight.Black, fontSize = 18.sp)
+        }
         Column(Modifier.padding(start = 10.dp)) {
             Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-            Text("${a.used} of ${a.limit}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${short(a.used)} of ${short(a.limit)} tokens", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 /** How much of the plan is used, the way to ask for more, and for the owner who has asked. */
 @Composable
-fun PlanCard(annie: Annie, modifier: Modifier = Modifier) {
+fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = false) {
     var usage by remember { mutableStateOf<Usage?>(null) }
     var upgrading by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf(false) }
     LaunchedEffect(annie.account, annie.messages.size) { annie.quietly { usage() }?.let { usage = it } }
     val u = usage ?: return
+
+    // In the chat menu: today only, small. The rest lives in Settings.
+    if (compact) {
+        Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Dial("Today", u.day) }
+        }
+        return
+    }
 
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(16.dp)) {
@@ -81,9 +100,9 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier) {
                 if (u.owner) TextButton({ listing = true }, Modifier.heightIn(min = 48.dp)) { Text("Waitlist") }
                 OutlinedButton({ upgrading = true }, Modifier.heightIn(min = 48.dp)) { Text("Upgrade") }
             }
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Dial("Today", u.day)
-                Dial("This week", u.week)
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Dial("Today", u.day, 92.dp)
+                Dial("This week", u.week, 92.dp)
             }
         }
     }

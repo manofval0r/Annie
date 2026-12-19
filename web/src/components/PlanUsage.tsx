@@ -7,26 +7,28 @@ type Entry = { email: string; plan: string; createdAt: string };
 const NAMES = { base: "Base", pro: "Pro", max: "Max" };
 const pill = "inline-flex min-h-[var(--a-hit)] items-center justify-center rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold hover:bg-[var(--a-ink)]/8 disabled:opacity-50";
 
-function Dial({ label, w }: { label: string; w: Window }) {
+const short = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
+
+function Dial({ label, w, size = 64 }: { label: string; w: Window; size?: number }) {
   const part = Math.min(1, w.used / w.limit);
   const round = 2 * Math.PI * 26;
   return (
-    <div className="flex items-center gap-3" role="img" aria-label={`${label}: ${w.used} of ${w.limit} messages used`}>
-      <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+    <div className="flex items-center gap-3" role="img" aria-label={`${label}: ${w.used} of ${w.limit} tokens used`}>
+      <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
         <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" stroke="var(--a-line)" />
         <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" strokeLinecap="round" stroke={part >= 1 ? "#d64545" : "var(--a-ink)"} strokeDasharray={`${part * round} ${round}`} transform="rotate(-90 32 32)" />
         <text x="32" y="37" textAnchor="middle" fontSize="15" fontWeight="900" fill="var(--a-ink)">{Math.round(part * 100)}%</text>
       </svg>
       <div>
         <div className="text-[15px] font-extrabold">{label}</div>
-        <div className="text-[13px] font-semibold text-[var(--a-mute)]">{w.used} of {w.limit}</div>
+        <div className="text-[13px] font-semibold text-[var(--a-mute)]">{short(w.used)} of {short(w.limit)} tokens</div>
       </div>
     </div>
   );
 }
 
 /** How much of the plan is used, the way to ask for more, and for the owner who has asked. */
-export function PlanUsage({ email }: { email?: string | null }) {
+export function PlanUsage({ email, compact = false }: { email?: string | null; compact?: boolean }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [open, setOpen] = useState<"upgrade" | "list" | null>(null);
   const [address, setAddress] = useState(email ?? "");
@@ -58,6 +60,8 @@ export function PlanUsage({ email }: { email?: string | null }) {
   };
 
   if (!usage?.day) return null;
+  // In the chat menu: today only, small. The rest lives in Settings.
+  if (compact) return <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] px-4 py-2.5 text-[var(--a-ink)]"><Dial label="Today" w={usage.day} size={48} /></div>;
   return (
     <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] px-4 py-4 text-[var(--a-ink)]">
       <div className="flex items-center gap-3">
@@ -66,8 +70,8 @@ export function PlanUsage({ email }: { email?: string | null }) {
         <button type="button" onClick={() => { setNote(""); setOpen("upgrade"); }} className={pill}>Upgrade</button>
       </div>
       <div className="mt-3 flex flex-wrap gap-6">
-        <Dial label="Today" w={usage.day} />
-        <Dial label="This week" w={usage.week} />
+        <Dial label="Today" w={usage.day} size={112} />
+        <Dial label="This week" w={usage.week} size={112} />
       </div>
 
       <dialog ref={dialog} onClose={() => setOpen(null)} className="m-auto w-[min(92vw,440px)] rounded-[var(--a-r-card)] bg-[var(--a-card)] p-5 text-[var(--a-ink)] backdrop:bg-black/50">

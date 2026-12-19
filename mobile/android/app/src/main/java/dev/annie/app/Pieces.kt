@@ -148,7 +148,7 @@ fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int,
                 tool(Modifier.weight(1f), Line.Bin, "Clear", false, true) { sure = true }
             }
         }
-        PlanCard(annie, Modifier.padding(top = 10.dp))
+        PlanCard(annie, Modifier.padding(top = 10.dp), compact = true)
     }
 }
 
@@ -328,6 +328,10 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
     var deleting by remember { mutableStateOf(false) }
     var devicesOpen by rememberSaveable { mutableStateOf(false) }
     if (devicesOpen) return DevicesScreen(annie) { devicesOpen = false }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    var calledMe by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(naming) { if (!naming) annie.quietly { profile() }?.let { calledMe = it.callMe.orEmpty() } }
+    if (naming) return CallMe(annie, calledMe) { naming = false }
     LaunchedEffect(Unit) { annie.load(Screen.INTEGRATIONS) }
     if (deleting) androidx.compose.material3.AlertDialog(
         onDismissRequest = { deleting = false },
@@ -350,6 +354,9 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                         val a = annie.account
                         Text(if (a is Account.SignedIn) a.user.email else "Guest", fontWeight = FontWeight.Black, fontSize = 20.sp)
                         Text(if (a is Account.SignedIn) "Signed in" else "A guest session lasts a week", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                        TextButton({ naming = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                            Text(if (calledMe.isEmpty()) "What should I call you?" else "I call you $calledMe", fontWeight = FontWeight.ExtraBold)
+                        }
                     }
                 }
             }

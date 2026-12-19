@@ -1,3 +1,4 @@
+import { NameAsk } from "./components/NameAsk";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
@@ -367,7 +368,7 @@ export default function App() {
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
-  const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
+  const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null; callMe?: string | null; suggestedName?: string | null } | null>(
     null
   );
 
@@ -2688,6 +2689,9 @@ export default function App() {
           setDrawerOpen(!drawerOpen);
         }} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
       <MenuPanel open={menuOpen && tab !== "chat"} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
+      {me?.authenticated && me.callMe === null && (
+        <NameAsk userId={me.userId} suggestion={me.suggestedName ?? ""} onSaved={(name) => setMe({ ...me, name, callMe: name })} />
+      )}
       <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );

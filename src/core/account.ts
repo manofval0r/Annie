@@ -111,6 +111,7 @@ const USER_TABLES = [
   "seen_sessions",
   "usage_days",
   "waitlist",
+  "preferred_names",
 ];
 
 interface VectorIndex {
@@ -167,4 +168,13 @@ export async function mergeGuestData(db: AccountDb, guestId: string, accountId: 
     ...GUEST_MOVE_TABLES.map((t) => db.prepare(`UPDATE OR IGNORE ${t} SET user_id = ? WHERE user_id = ?`).bind(accountId, guestId)),
     ...GUEST_MOVE_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(guestId)),
   ]);
+  // The name is moved on its own: before anyone has set one, the table is not there.
+  try {
+    await db.batch([
+      db.prepare("UPDATE OR IGNORE preferred_names SET user_id = ? WHERE user_id = ?").bind(accountId, guestId),
+      db.prepare("DELETE FROM preferred_names WHERE user_id = ?").bind(guestId),
+    ]);
+  } catch {
+    /* nothing to move */
+  }
 }
