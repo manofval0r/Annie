@@ -133,7 +133,7 @@ fun CardScene(card: Card) {
             Text(card.title, narrow.semantics { heading() }, color = ink, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (card.meta.isNotEmpty()) Text(card.meta, narrow, color = ink.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (card.status.isNotEmpty()) Box(Modifier.padding(top = 6.dp)) { EarBadge(card.status, Color(0xFFF2A93B)) }
-            if (card.figure.isNotEmpty()) Text(card.figure, Modifier.padding(top = 10.dp), color = ink, fontSize = if (card.figure.length > 12) 28.sp else 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black)
+            if (card.figure.isNotEmpty()) Text(card.figure, Modifier.padding(top = 10.dp), color = ink, fontSize = if (card.figure.length > 11) 26.sp else 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black)
             // A long email excerpt is for reading, so it stays on the plain card below.
             if (card.note.isNotEmpty() && card.kind != "email_detail" && card.kind != "browser") Text(card.note, color = ink.copy(alpha = 0.9f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
