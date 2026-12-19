@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.currentCompositeKeyHash
 import uniffi.annie_core.Action
 import uniffi.annie_core.Section
 import uniffi.annie_core.Row as RowData
@@ -117,7 +118,7 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
                 Text("Telegram", fontWeight = FontWeight.Black, fontSize = 20.sp)
                 Text("Same Annie, same memory", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 chats.rows.forEach { RowLine(it, enabled, onAction) }
-                Buttons(chats.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
+                if (chats.rows.none { it.title.equals("Telegram", true) }) Buttons(chats.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
             }
         }
         find("Places")?.let { places ->
@@ -127,10 +128,6 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
                 places.rows.forEach { RowLine(it, enabled, onAction) }
                 Buttons(places.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
             }
-        }
-        find("Preferences")?.let { prefs ->
-            Title("Preferences")
-            Card { prefs.rows.forEach { RowLine(it, enabled, onAction) } }
         }
     }
     tiles.firstOrNull { it.key == open }?.let { t ->
@@ -153,7 +150,7 @@ private fun Title(text: String, right: String = "") = Row(Modifier.fillMaxWidth(
 
 @Composable
 private fun Card(content: @Composable () -> Unit) =
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column(Modifier.padding(14.dp)) { content() } }
+    Surface(Modifier.fillMaxWidth().ledge("ic-${currentCompositeKeyHash}"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column(Modifier.padding(14.dp)) { content() } }
 
 @Composable
 private fun RowLine(row: RowData, enabled: (Action) -> Boolean, onAction: (Action) -> Unit) = Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +184,7 @@ private fun StreetMap(names: List<String>) {
 
 @Composable
 private fun Block(t: Tile, wide: Boolean, modifier: Modifier, open: () -> Unit) {
-    Surface(open, modifier.heightIn(min = 196.dp), shape = RoundedCornerShape(0.dp), color = t.colour, contentColor = t.ink) {
+    Surface(open, modifier.ledge("w-${t.key}").heightIn(min = 196.dp), shape = RoundedCornerShape(0.dp), color = t.colour, contentColor = t.ink) {
         Box(Modifier.heightIn(min = 196.dp)) {
             Column(Modifier.align(Alignment.TopStart).padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t.name, fontSize = if (wide) 25.sp else 19.sp, fontWeight = FontWeight.Black)

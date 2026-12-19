@@ -16,7 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +66,18 @@ private fun preferences(annie: Annie): List<RowData> =
 private fun clock(hour: Int) = "${if (hour % 12 == 0) 12 else hour % 12}" to if (hour < 12) "AM" else "PM"
 
 /** Quiet hours as one line from noon to noon, so a night is a single unbroken stretch. */
+/** The two ends of the night: the moon where it starts, the sun where it ends. */
+@Composable
+private fun Orb(night: Boolean) = Canvas(Modifier.size(38.dp)) {
+    drawCircle(Color.White)
+    val r = size.width * 0.26f
+    if (night) {
+        drawCircle(Color(0xFF141B3C), r)
+        drawCircle(Color.White, r * 0.85f, center + Offset(r * 0.55f, -r * 0.3f))
+    } else drawCircle(Color(0xFFF2A93B), r)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuietDial(annie: Annie) {
     val form = preferences(annie).firstNotNullOfOrNull { row -> row.buttons.firstNotNullOfOrNull { (it.action as? Action.Form)?.form?.takeIf { f -> f.path.endsWith("quiet-hours") } } }
@@ -92,9 +108,25 @@ fun QuietDial(annie: Annie) {
                 Text(b, fontSize = 34.sp, fontWeight = FontWeight.Black)
                 Text(pm, Modifier.padding(start = 2.dp, bottom = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
             }
-            Switch(on, { on = it; save() }, Modifier.semantics { contentDescription = "Quiet hours" }, enabled = annie.online)
+            CatSwitch(on, { on = it; save() }, Modifier.semantics { contentDescription = "Quiet hours" }, enabled = annie.online)
         }
-        RangeSlider(range, { range = it; moved = true }, valueRange = 0f..23f, steps = 22, enabled = on && annie.online, onValueChangeFinished = { save() })
+        RangeSlider(
+            range, { range = it; moved = true }, Modifier.padding(top = 10.dp), valueRange = 0f..23f, steps = 22, enabled = on && annie.online, onValueChangeFinished = { save() },
+            startThumb = { Orb(night = true) }, endThumb = { Orb(night = false) },
+            track = { state ->
+                val rest = MaterialTheme.colorScheme.outlineVariant
+                Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+                    val a = size.width * state.activeRangeStart / 23f
+                    val b = size.width * state.activeRangeEnd / 23f
+                    for (h in 0..23) {
+                        val x = size.width * h / 23f
+                        val tall = if (h % 6 == 0) 22.dp.toPx() else 12.dp.toPx()
+                        drawRect(rest, Offset(x - 1.dp.toPx(), (size.height - tall) / 2), Size(2.dp.toPx(), tall))
+                    }
+                    if (b > a) drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF0B1430), Color(0xFF3B2A63), Color(0xFFC0604F)), a, b), Offset(a, 0f), Size(b - a, size.height), CornerRadius(size.height / 2), alpha = if (on) 1f else 0.35f)
+                }
+            },
+        )
         Row(Modifier.fillMaxWidth()) {
             listOf("Noon", "6 PM", "Midnight", "6 AM", "11 AM").forEachIndexed { i, label ->
                 if (i > 0) Box(Modifier.weight(1f).height(1.dp).width(1.dp))
