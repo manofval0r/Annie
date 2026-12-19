@@ -30,7 +30,7 @@ export function snap(scene, camera, ctx, w, h) {
 
 /** passes: [{ canvas, scene, camera }] ; update(t, dt) is given seconds since the card was first seen. */
 export class Stage {
-  constructor(el, passes, update, { length = 5, max = 2.5 } = {}) {
+  constructor(el, passes, update, { length = 5, max = 2.25 } = {}) {
     Object.assign(this, { el, passes, update, length, max, seen: 0, start: null, last: 0, drawn: false });
     this.measure();
     this.ro = new ResizeObserver(() => this.measure()); this.ro.observe(el);
@@ -38,7 +38,7 @@ export class Stage {
     hub.stages.push(this);
   }
   measure() {
-    const dpr = Math.min(Math.max(devicePixelRatio || 1, 2), this.max || 2.5) * hub.quality;
+    const dpr = Math.min(Math.max(devicePixelRatio || 1, 2), this.max || 2.25) * hub.quality;
     for (const p of this.passes) {
       const w = p.canvas.clientWidth, h = p.canvas.clientHeight;
       if (!w || !h) continue;
@@ -77,10 +77,12 @@ export function run(before) {
   let lost = 0, prev = 0, last = 0, gaps = [];
   const loop = (real) => {
     requestAnimationFrame(loop);
-    if (hub.dead || document.hidden) return;
+    // Phones refreshing at 120 times a second would draw every scene twice as often as anyone can
+    // tell apart, so every other frame is skipped there.
+    if (hub.dead || document.hidden || real - last < 10) return;
     if (hub.paused) lost += real - prev; prev = real; const now = real - lost;
-    // Slow for a whole second, not just a hiccup? Draw fewer pixels, one step at a time, never below 60%.
-    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { gaps.push(gap); if (gaps.length === 45) { const mid = gaps.sort((a, b) => a - b)[22]; if (mid > 31 && hub.quality > .6) { hub.quality = Math.max(.6, hub.quality - .13); hub.stages.forEach((s) => s.measure()); } gaps = []; } }
+    // Under about 40 a second for a while, not just a hiccup? Draw fewer pixels, one step at a time, never below 60%.
+    const gap = real - last; last = real; if (gap < 200 && hub.frozen === null && !hub.paused) { gaps.push(gap); if (gaps.length === 45) { const mid = gaps.sort((a, b) => a - b)[22]; if (mid > 24 && hub.quality > .6) { hub.quality = Math.max(.6, hub.quality - .13); hub.stages.forEach((s) => s.measure()); } gaps = []; } }
     before?.(now);
     for (const s of hub.stages) if ((s.seen > 0 || hub.frozen !== null) && s.el.offsetParent) if (!(still && s.drawn)) s.frame(now);
   };

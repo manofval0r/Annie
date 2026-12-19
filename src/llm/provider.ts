@@ -1315,6 +1315,31 @@ export async function parseIntent(
     return { ...det, meta: { provider: "deterministic", model: "control-fastpath", latencyMs: 0 } };
   }
 
+  // A slash command says what it means. Bare, it never reaches a model; with words after it, a model
+  // may fill in the details but cannot turn it into something else.
+  const { command, args } = parseSlashAndHash(rawText);
+  if (command) {
+    const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
+    if (det.confidence >= 0.98) {
+      const read = args ? await askModel(provider, rawText, now, signal, ctx) : null;
+      return read?.intent === det.intent ? read : { ...det, meta: { provider: "deterministic", model: "command", latencyMs: 0 } };
+    }
+  }
+
+  const read = await askModel(provider, rawText, now, signal, ctx);
+  if (read) return read;
+  const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
+  return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
+}
+
+/** The configured model's reading of a message, or null if none could give one. */
+async function askModel(
+  provider: string,
+  rawText: string,
+  now: Date,
+  signal?: AbortSignal,
+  ctx?: ConversationContext
+): Promise<ParsedIntent | null> {
   if (provider === "hybrid") {
     const order = selectHybridOrder(rawText);
     for (let i = 0; i < order.length; i++) {
@@ -1329,8 +1354,7 @@ export async function parseIntent(
         return result;
       }
     }
-    const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
-    return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
+    return null;
   }
 
   if (provider === "gemini" && !isCoolingDown("gemini")) {
@@ -1344,8 +1368,7 @@ export async function parseIntent(
     if (res) return res;
   }
 
-  const det = enrichIntentParams(parseIntentDeterministic(rawText, now, ctx?.timeZone), rawText, now, ctx);
-  return { ...det, meta: { provider: "deterministic", model: "fallback", latencyMs: 0, failover: true } };
+  return null;
 }
 
 const CHAT_REPLY_PROMPT =

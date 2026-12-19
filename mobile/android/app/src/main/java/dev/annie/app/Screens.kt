@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -209,11 +210,30 @@ private fun UpdateBar(update: Update, updating: Boolean, install: () -> Unit) {
     }
 }
 
+/** Between the onboarding's choice and the app: one waiting screen, not the same two buttons again. */
+@Composable
+private fun Entering(signingIn: Boolean, onBack: () -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            StillAnnie(140.dp)
+            Text(
+                if (signingIn) "Signing you in…" else "Letting you in…",
+                Modifier.padding(top = 20.dp, bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            CircularProgressIndicator()
+            TextButton(onBack, Modifier.padding(top = 24.dp).heightIn(min = 48.dp)) { Text("Choose another way") }
+        }
+    }
+}
+
 @Composable
 private fun Welcome(annie: Annie) {
     // Someone new meets Annie first. Once, then this screen.
     val store = LocalContext.current.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
     var seen by remember { mutableStateOf(store.getBoolean("seen", false)) }
+    // Set by a choice made in the onboarding: that choice is being carried out, so do not ask again.
+    var chosen by rememberSaveable { mutableStateOf(false) }
     if (!seen) {
         val finish = {
             store.edit().putBoolean("seen", true).apply()
@@ -223,10 +243,14 @@ private fun Welcome(annie: Annie) {
         // remembered, so someone whose page failed to load meets Annie on a later launch.
         Onboarding(onSkip = { seen = true }) { google ->
             finish()
+            chosen = true
+            annie.notice = null
             if (google) annie.startSignIn() else annie.startAsGuest()
         }
         return
     }
+    // A problem brings the two buttons back, with what went wrong.
+    if (chosen && annie.notice == null) return Entering(signingIn = annie.signingIn) { chosen = false }
     Surface(Modifier.fillMaxSize()) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
