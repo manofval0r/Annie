@@ -161,6 +161,7 @@ export type UiCard =
       subject: string;
       body: string;
     }
+  | { type: "reminder"; reminderId: string; title: string; at: string; when: string }
   | { type: "file"; name: string; format: "pdf" | "docx"; url: string }
   | {
       type: "subscriptions";
@@ -995,6 +996,19 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
               </div>
             );
           })}
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "reminder") {
+    const button = "min-h-[48px] flex-1 rounded-full px-4 text-[14.5px] font-extrabold disabled:opacity-50";
+    return (
+      <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
+        <CardTop scene="day" title={card.title} meta={card.when} />
+        <div className="flex gap-2 p-3">
+          <button type="button" disabled={busy} onClick={() => onSendPrompt(`Undo reminder ${card.reminderId}`)} className={`${button} border border-white/20`}>Undo</button>
+          <button type="button" disabled={busy} onClick={() => onAskDraft(`Move "${card.title}" to `)} className={`${button} bg-[#f4f6f8] text-[#14161b]`}>Change</button>
         </div>
       </div>
     );
