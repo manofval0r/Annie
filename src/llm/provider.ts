@@ -1184,7 +1184,8 @@ async function callOpenAiCompat(
   rawText: string,
   now: Date,
   signal?: AbortSignal,
-  ctx?: ConversationContext
+  ctx?: ConversationContext,
+  spare = false
 ): Promise<ParsedIntent | null> {
   if (signal?.aborted) throw new Error("killed_by_user");
   const rawBase =
@@ -1198,9 +1199,12 @@ async function callOpenAiCompat(
   if (provider === "groq" && !apiKey) return null;
 
   // Choosing the right tool is the hardest call here, so it gets the larger model; replies keep GROQ_MODEL.
+  const replyModel = (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim();
   const model =
     provider === "groq"
-      ? (process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b").trim()
+      ? spare
+        ? replyModel
+        : (process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b").trim()
       : (process.env.OLLAMA_MODEL || "qwen3:4b").trim();
 
   const started = Date.now();
@@ -1229,6 +1233,8 @@ async function callOpenAiCompat(
       redirect: "manual",
     });
     if (!res.ok) {
+      // Each model has its own small daily allowance, so a used-up router model hands over to the reply one.
+      if (provider === "groq" && res.status === 429 && !spare && model !== replyModel) return callOpenAiCompat(provider, rawText, now, signal, ctx, true);
       if (provider === "groq" && (res.status === 429 || res.status >= 500)) markCooldown("groq");
       return null;
     }
