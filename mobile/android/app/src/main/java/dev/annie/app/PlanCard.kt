@@ -89,6 +89,13 @@ fun PlanCard(annie: Annie, modifier: Modifier = Modifier, compact: Boolean = fal
             Text("${planName(u.plan)} plan", fontWeight = FontWeight.Black, fontSize = 22.sp)
             Meter("Today", u.day)
             Meter("This week", u.week)
+            Column {
+                Text("Rules Annie always keeps", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text(
+                    if (u.plan == "base") "Part of Pro and Max. Rules you already have still apply." else "In the chat, type /rule and then what she should always do.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                )
+            }
             if (offers(u.plan).isNotEmpty()) Surface({ upgrading = true }, Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = RoundedCornerShape(27.dp), color = Color.Transparent, contentColor = Color.White) {
                 Box(Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF3B2A63), Color(0xFFC0604F)))).heightIn(min = 54.dp), contentAlignment = Alignment.Center) {
                     Text("Upgrade to ${if (u.plan == "pro") "Max" else "Pro"}", fontWeight = FontWeight.Black, fontSize = 16.sp)

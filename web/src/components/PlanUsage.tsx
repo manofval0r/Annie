@@ -73,6 +73,12 @@ export function PlanUsage({ email, compact = false }: { email?: string | null; c
         <Dial label="Today" w={usage.day} size={112} />
         <Dial label="This week" w={usage.week} size={112} />
       </div>
+      <div className="mt-4 border-t border-[var(--a-line)] pt-3">
+        <div className="text-[15.5px] font-extrabold">Rules Annie always keeps</div>
+        <div className="text-[13.5px] font-semibold leading-snug text-[var(--a-mute)]">
+          {usage.plan === "base" ? "Part of Pro and Max. Rules you already have still apply." : "In the chat, type /rule and then what she should always do."}
+        </div>
+      </div>
 
       <dialog ref={dialog} onClose={() => setOpen(null)} className="m-auto w-[min(92vw,440px)] rounded-[var(--a-r-card)] bg-[var(--a-card)] p-5 text-[var(--a-ink)] backdrop:bg-black/50">
         {open === "upgrade" && (
