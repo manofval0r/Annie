@@ -1,6 +1,6 @@
 import { PlanUsage } from "./PlanUsage";
 import { forwardRef, useMemo, useState } from "react";
-import { BookmarkX, Download, Layers, Search, Square, Trash2 } from "lucide-react";
+import { BookmarkX, Download, Layers, Search, Square, Trash2, Copy } from "lucide-react";
 import { ChatDial } from "./ChatDial";
 import type { ChatTurnAnchor } from "./ChatTickNav";
 
@@ -19,6 +19,7 @@ interface ChatDrawerProps {
   onFold: () => void;
   onClean: () => void;
   onExport: () => void;
+  onCopy: () => void;
   onSearch: () => void;
   onStop: () => void;
   busy: boolean;
@@ -54,9 +55,10 @@ export const ChatDrawer = forwardRef<HTMLDivElement, ChatDrawerProps>(function C
       <div className="mt-4">
         <ChatDial key={shown.length + (shown[0]?.id ?? "")} turns={shown} activeId={p.activeId} onJump={p.onJump} />
       </div>
-      <div className="mx-auto mt-1 flex w-full max-w-[560px] gap-1.5">
+      <div className="mx-auto mt-1 grid w-full max-w-[560px] grid-cols-4 gap-1.5 sm:flex">
         <button type="button" className={tool} onClick={p.onSearch}><Search className="h-6 w-6" strokeWidth={2.1} />Jump to</button>
         <button type="button" className={tool} onClick={p.onExport}><Download className="h-6 w-6" strokeWidth={2.1} />Export</button>
+        <button type="button" className={tool} onClick={p.onCopy}><Copy className="h-6 w-6" strokeWidth={2.1} />Copy</button>
         <button type="button" className={`${tool} ${p.group !== "All" ? "!bg-[var(--a-inv)] !text-[var(--a-on)]" : ""}`} onClick={() => p.onGroup(p.group === "All" ? activeGroup : "All")} aria-pressed={p.group !== "All"} title="Show only this subject">
           <Layers className="h-6 w-6" strokeWidth={2.1} />{p.group === "All" ? "Only this" : "Show all"}
         </button>

@@ -207,6 +207,14 @@ class Annie private constructor(private val context: Context) {
 
     // ---- chat ----
 
+    /** The whole chat in one format, or null with the reason shown. */
+    suspend fun chatExport(format: String): String? = try {
+        work { session.exportChat(format, zone()) }
+    } catch (e: AnnieException) {
+        notice = if (e is AnnieException.Offline) "You're offline. Saving the chat needs a connection." else "Annie couldn't put the chat together. Try again."
+        null
+    }
+
     /** The server writes a whole document before it answers, so say what she is doing meanwhile. */
     private fun writingStep(text: String): String? {
         val kind = Regex("\\b(pdf|word (doc|document|file)|docx)\\b", RegexOption.IGNORE_CASE).find(text)?.value ?: return null

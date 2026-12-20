@@ -1,4 +1,5 @@
 import { NameAsk } from "./components/NameAsk";
+import { ChatExport, type ExportMode } from "./components/ChatExport";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
@@ -1531,34 +1532,8 @@ export default function App() {
     return counts;
   }, [structuredTurns]);
 
-  const handleExportChatJson = () => {
-    const payload = {
-      version: "1.0.0",
-      exported_at: new Date().toISOString(),
-      user: me ? { id: me.userId, name: me.name, email: me.email } : { id: "guest" },
-      groups: Object.keys(groupCounts).filter((g) => g !== "All").map((g) => ({
-        group: g,
-        count: groupCounts[g],
-        turns: structuredTurns
-          .filter((t) => t.group === g)
-          .map((t) => ({
-            id: t.id,
-            channel: t.channel,
-            timestamp: t.user.ts,
-            prompt: t.user.text,
-            reply: t.reply?.text ?? "",
-            used_tools: t.reply?.usedTools ?? [],
-          })),
-      })),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `annie-chat-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const [exporting, setExporting] = useState<ExportMode | null>(null);
+  const handleExportChatJson = () => setExporting("export");
 
   const chatTurns = useMemo<ChatTurnAnchor[]>(() => {
     return visibleTurns
@@ -1695,7 +1670,7 @@ export default function App() {
       },
       {
         id: "act-export",
-        label: "Export Chat as JSON",
+        label: "Export chat",
         group: "Actions",
         onSelect: () => handleExportChatJson(),
       },
@@ -1767,7 +1742,7 @@ export default function App() {
   ];
 
   const menuItems: MenuItem[] = [
-    { id: "export", label: "Export chat as JSON", hint: "Every message, in one file", Icon: Download, onSelect: handleExportChatJson, disabled: structuredTurns.length === 0 },
+    { id: "export", label: "Export chat", hint: "Text, Markdown or JSON, with times", Icon: Download, onSelect: handleExportChatJson, disabled: structuredTurns.length === 0 },
     { id: "pair", label: "Pair a device", hint: "Phone, browser or Telegram", Icon: Smartphone, onSelect: () => setTab("devices") },
     { id: "stop", label: "Stop what she's doing", Icon: Square, onSelect: () => void handleKill(), disabled: !busy, danger: true },
   ];
@@ -1803,6 +1778,7 @@ export default function App() {
       {/* Main Content Area */}
       <LayoutGroup>
       <div className="relative min-w-0 flex-1 overflow-hidden bg-[var(--a-bar)]">
+      <ChatExport mode={exporting} onClose={() => setExporting(null)} />
       {tab === "chat" && (
         <ChatDrawer
           ref={drawerRef}
@@ -1819,6 +1795,7 @@ export default function App() {
             setDrawerOpen(false);
           }}
           onExport={handleExportChatJson}
+          onCopy={() => setExporting("copy")}
           onSearch={() => setCmdkOpen(true)}
           onStop={() => void handleKill()}
           busy={busy}
