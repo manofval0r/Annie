@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,7 +91,8 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
         friends?.let { Tile("friends", "Friends’ Annies", if (it.rows.isEmpty()) "Plan together" else it.rows.joinToString(limit = 2) { r -> r.title }, it.rows.isNotEmpty(), R.drawable.svc_friends, Color(0xFF8A3B2A), sheet = it) },
     )
     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
-        Column(Modifier.clip(RoundedCornerShape(Corner.card))) {
+        // Edge to edge: the blocks are the screen.
+        Column {
             // Google across the top, the rest in pairs.
             (tiles.take(1).map { listOf(it) } + tiles.drop(1).chunked(2)).forEach { pair ->
                 Row { pair.forEach { t -> Block(t, pair.size == 1, Modifier.weight(1f)) { open = t.key } } }
@@ -102,9 +104,12 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
                         pair.forEach { (i, row) ->
                             val action = row.buttons.firstOrNull()?.action
                             Surface({ action?.let(onAction) }, Modifier.weight(1f).fillMaxHeight(), enabled = action != null && enabled(action), shape = RoundedCornerShape(0.dp), color = BUILT_COLOURS[i % BUILT_COLOURS.size], contentColor = Color.White) {
-                                Column(Modifier.heightIn(min = 96.dp).padding(14.dp)) {
-                                    Text(row.title, fontWeight = FontWeight.Black, fontSize = 16.sp)
-                                    Text(row.detail, Modifier.padding(top = 2.dp), fontSize = 12.sp, color = Color.White.copy(alpha = 0.82f))
+                                Box(Modifier.heightIn(min = 140.dp)) {
+                                    BuiltArt(row.title, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 4.dp))
+                                    Column(Modifier.padding(14.dp)) {
+                                        Text(row.title, fontWeight = FontWeight.Black, fontSize = 17.sp)
+                                        Text(row.detail, Modifier.padding(top = 2.dp), fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
+                                    }
                                 }
                             }
                         }
@@ -113,20 +118,41 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
             }
         }
         find("Linked chats")?.let { chats ->
+            val linked = { name: String -> chats.rows.firstOrNull { it.title.equals(name, true) } }
             Title("Talk to Annie elsewhere")
-            Card {
-                Text("Telegram", fontWeight = FontWeight.Black, fontSize = 20.sp)
-                Text("Same Annie, same memory", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                chats.rows.forEach { RowLine(it, enabled, onAction) }
-                if (chats.rows.none { it.title.equals("Telegram", true) }) Buttons(chats.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
+            Row(Modifier.padding(horizontal = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Telegram" to "Same Annie, same memory", "Discord" to "In your DMs or a server").forEach { (name, line) ->
+                    Surface(Modifier.weight(1f).fillMaxHeight().ledge("link-$name"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Column(Modifier.padding(10.dp)) {
+                            LinkArt(name == "Discord")
+                            Text(name, Modifier.padding(top = 10.dp, start = 4.dp), fontWeight = FontWeight.Black, fontSize = 18.sp)
+                            Text(line, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            Spacer(Modifier.weight(1f))
+                            val row = linked(name)
+                            if (row != null) {
+                                EarBadge("Linked", Color(0xFF4ADE80), Modifier.padding(top = 8.dp, start = 4.dp))
+                                Buttons(row.buttons, enabled, onAction, Modifier.padding(top = 4.dp))
+                            } else if (name == "Telegram") {
+                                Buttons(chats.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
+                            } else {
+                                Text("Connect it from the Discord block above.", Modifier.padding(start = 4.dp, top = 10.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
+            // Anything else linked, such as a browser extension, still gets its line.
+            val others = chats.rows.filterNot { it.title.equals("Telegram", true) || it.title.equals("Discord", true) }
+            if (others.isNotEmpty()) Box(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) { Card { others.forEach { RowLine(it, enabled, onAction) } } }
         }
         find("Places")?.let { places ->
             Title("Places", if (places.rows.isEmpty()) "" else "${places.rows.size} saved")
-            Card {
-                StreetMap(places.rows.map { it.title })
-                places.rows.forEach { RowLine(it, enabled, onAction) }
-                Buttons(places.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
+            Box(Modifier.padding(horizontal = 10.dp)) {
+                Card {
+                    StreetMap(places.rows.map { it.title to it.detail }, MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+                    places.rows.forEach { RowLine(it, enabled, onAction) }
+                    Buttons(places.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
+                }
             }
         }
     }
@@ -143,7 +169,7 @@ fun IntegrationsWall(sections: List<Section>, enabled: (Action) -> Boolean, onAc
 }
 
 @Composable
-private fun Title(text: String, right: String = "") = Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Title(text: String, right: String = "") = Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(text, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
     Text(right, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -159,27 +185,6 @@ private fun RowLine(row: RowData, enabled: (Action) -> Boolean, onAction: (Actio
         if (row.detail.isNotEmpty()) Text(row.detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Buttons(row.buttons, enabled, onAction)
-}
-
-/** A drawn town, not a real map: land, the lagoon, two roads and a pin for each saved place. */
-@Composable
-private fun StreetMap(names: List<String>) {
-    val pins = listOf(Offset(0.2f, 0.3f), Offset(0.68f, 0.72f), Offset(0.14f, 0.76f), Offset(0.82f, 0.28f))
-    val colours = listOf(Color(0xFFC0602B), Color(0xFF2F6BD6), Color(0xFF7B4FC9), Color(0xFF2E9E6B))
-    Canvas(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF1EDE4))) {
-        val w = size.width
-        val h = size.height
-        fun curve(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) = Path().apply { moveTo(x0 * w, y0 * h); cubicTo(x1 * w, y1 * h, x2 * w, y2 * h, x3 * w, y3 * h) }
-        for (i in 0 until 14) drawRoundRect(Color(0xFFE2DCCD), Offset((i % 7) * w / 7 + w * 0.02f, if (i < 7) h * 0.07f else h * 0.78f), Size(w * 0.09f, h * 0.14f), CornerRadius(6f))
-        drawPath(curve(-0.05f, 0.62f, 0.35f, 0.35f, 0.55f, 0.75f, 1.05f, 0.42f), Color(0xFFBFD8EE), style = Stroke(h * 0.24f))
-        drawPath(curve(-0.05f, 0.24f, 0.4f, 0.3f, 0.6f, 0.1f, 1.05f, 0.2f), Color.White, style = Stroke(h * 0.06f, cap = StrokeCap.Round))
-        drawPath(curve(0.4f, -0.05f, 0.45f, 0.4f, 0.7f, 0.6f, 0.74f, 1.05f), Color.White, style = Stroke(h * 0.06f, cap = StrokeCap.Round))
-        names.take(pins.size).forEachIndexed { i, _ ->
-            val at = Offset(pins[i].x * w, pins[i].y * h)
-            drawCircle(colours[i], h * 0.065f, at)
-            drawCircle(Color.White, h * 0.025f, at)
-        }
-    }
 }
 
 @Composable

@@ -608,10 +608,10 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
             indicator = { PawRefresh(pull, annie.loading == screen, Modifier.align(Alignment.TopCenter).padding(top = 74.dp)) },
         ) {
             // The list runs under the floating controls; the space at the top is only where it starts.
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 76.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = if (screen == Screen.INTEGRATIONS) 0.dp else 10.dp, end = if (screen == Screen.INTEGRATIONS) 0.dp else 10.dp, top = 76.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (groups.size > 1) item {
                     FlowRow(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                        (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name) { only = name } }
+                        (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name, data?.sections?.firstOrNull { it.title == name }?.rows?.size ?: 0) { only = name } }
                     }
                 }
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
