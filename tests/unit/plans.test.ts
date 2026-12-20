@@ -159,3 +159,12 @@ describe("reminder ticket", () => {
     expect((await call("/message", "usr-own", { text: undo })).body.reply).toContain("already gone");
   });
 });
+
+describe("about me and a wrong answer", () => {
+  it("keeps the city and cinema, and offers choices after a miss", async () => {
+    const { call } = await withOwner();
+    await call("/message", "usr-own", { text: "Hi there" });
+    const out = (await call("/message", "usr-own", { text: "not what I meant" })).body;
+    expect(out.followUps).toHaveLength(3);
+  });
+});

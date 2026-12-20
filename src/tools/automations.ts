@@ -422,6 +422,12 @@ export function buildHolidayGreeting(holidayName: string, tone = "simple"): stri
  * Deterministic compiler for high-signal elastic automation prompts so common
  * multi-stage routines work reliably even without LLM tool-calling variance.
  */
+/** "Tell me when Doomsday comes out" names the thing to follow. */
+export function followedRelease(text: string): string | null {
+  const m = text.trim().match(/^(?:please\s+)?(?:tell|alert|ping|notify|let)\s+me(?:\s+know)?\s+when\s+(.{2,60}?)\s+(?:comes?\s+out|is\s+out|is\s+released|releases|opens(?:\s+in\s+cinemas)?|drops)\b/i);
+  return m ? m[1].replace(/^["']|["']$/g, "") : null;
+}
+
 export function compileAutomationFromText(
   rawText: string,
   now = new Date(),
@@ -429,6 +435,28 @@ export function compileAutomationFromText(
 ): Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null {
   const text = rawText.trim();
   const tz = normalizeTimezone(timezone);
+  const release = followedRelease(text);
+  if (release) {
+    const trigger: AutomationTrigger = { type: "cron", expr: "0 9 * * *" };
+    return {
+      kind: "agent_task",
+      title: `Waiting for ${release}`.slice(0, 76),
+      timezone: tz,
+      trigger,
+      preAlerts: [],
+      condition: null,
+      action: {
+        type: "agent_task",
+        prompt: `Search the web: is "${release}" out yet, or does it have a release date? Give the date and any showtimes. If nothing is new, say so in one line.`,
+        allowedTools: ["web_search"],
+        deliverVia: ["push", "telegram"],
+      },
+      status: "active",
+      approvalRequired: false,
+      webhookToken: null,
+      nextRunAt: computeNextRun(trigger, tz, now.getTime(), { isAgentTask: true }),
+    };
+  }
 
   // 1. Public holiday team greeting routine
   if (/\b(?:every|each)\s+(?:major\s+)?public\s+holiday\b/i.test(text) && /\b(?:send|message|greet|greeting|post|text|email)\b/i.test(text)) {
