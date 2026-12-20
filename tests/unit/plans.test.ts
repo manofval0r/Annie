@@ -146,3 +146,16 @@ describe("documents in chat", () => {
     expect((await res.text()).startsWith("%PDF")).toBe(true);
   });
 });
+
+describe("reminder ticket", () => {
+  it("shows the full day, says it is done, and can be undone", async () => {
+    const { call } = await withOwner();
+    const made = (await call("/message", "usr-own", { text: "remind me to call Ada tomorrow at 9am" })).body;
+    expect(made.card).toMatchObject({ type: "reminder" });
+    expect(made.card.when).toMatch(/day,? \d{1,2} \w+ at 9:00/);
+    expect(made.reply).toContain("_Done · Annie reminders_");
+    const undo = `Undo reminder ${made.card.reminderId}`;
+    expect((await call("/message", "usr-own", { text: undo })).body.reply).toContain("Undone");
+    expect((await call("/message", "usr-own", { text: undo })).body.reply).toContain("already gone");
+  });
+});

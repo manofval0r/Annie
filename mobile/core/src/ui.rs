@@ -253,6 +253,12 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             }
             c.buttons.push(draft("Add event", "Add to my Google Calendar: "));
         }
+        "reminder" => {
+            c.title = v.text("title");
+            c.note = v.text("when");
+            c.buttons.push(send("Undo", format!("Undo reminder {}", v.text("reminderId"))));
+            c.buttons.push(draft("Change", format!("Move \"{}\" to ", v.text("title")).as_str()));
+        }
         "file" => {
             c.title = v.text("name");
             c.note = "Ready to download. The link works for 7 days.".into();

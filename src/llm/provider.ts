@@ -760,7 +760,8 @@ const SYSTEM_INTENT_PROMPT =
   " After an email has come up, asking what it says or is about is gmail_check." +
   " A message that only gives a different day or time for something just scheduled is schedule_reminder with params.isUpdate=true." +
   " Asking about weather or rain, or 'what's on' after talk of films or events, is web_search; manage_automation is only for being asked to keep doing something." +
-  " If nothing fits, use 'help' rather than forcing a tool.";
+  " If nothing fits, use 'help' rather than forcing a tool." +
+  " When two or three different actions are equally likely and a wrong guess would matter, do not guess: return 'help' with params.question (one short question) and params.choices (2 or 3 complete requests the person could send, each able to stand alone). Never ask when the meaning is reasonably clear.";
 
 const COMPLEX_PROMPT_RE = /\b(plan|itinerary|budget|renewal|invoice|bill|subscription|insurance|briefing|compare|analy[sz]e|multiple|weekend)\b/i;
 const COOLDOWN_MS = 30_000;

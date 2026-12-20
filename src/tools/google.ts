@@ -93,7 +93,9 @@ export async function createGoogleCalendarEvent(
   title: string,
   eventAtIso: string,
   location?: string | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** Our own id for the event (0-9, a-v), so Undo can find it again. */
+  eventId?: string
 ): Promise<{ created: boolean; htmlLink?: string }> {
   if (!accessToken || accessToken.startsWith("sandbox_") || accessToken.startsWith("sandbox-")) {
     return { created: false };
@@ -113,6 +115,7 @@ export async function createGoogleCalendarEvent(
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({
+        id: eventId,
         summary: title.slice(0, 200),
         location: location || undefined,
         start: { dateTime: eventAtIso },
@@ -215,4 +218,14 @@ export async function completeGoogleOAuthCallback(
     scopes: tokens.scope || "gmail.readonly calendar.events webmasters.readonly",
   });
   return { ok: true, userId: entry.userId };
+}
+
+export async function deleteGoogleCalendarEvent(accessToken: string, eventId: string): Promise<void> {
+  if (!accessToken || /^sandbox[_-]/.test(accessToken)) return;
+  await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8_000),
+    redirect: "manual",
+  }).catch(() => {});
 }
