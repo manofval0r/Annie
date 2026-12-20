@@ -93,7 +93,7 @@ import { runWebBooking } from "./tools/web-booking.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments, sniffKind } from "./tools/attachments.js";
 import { suggestPrompts } from "./core/suggestions.js";
-import { buildWeatherCard, parseWeatherQuestion } from "./tools/weather-card.js";
+import { buildWeatherCard, parseWeatherQuestion, weatherFollowUp } from "./tools/weather-card.js";
 import { buildWatcherFields } from "./tools/watcher-card.js";
 import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
 import {
@@ -3004,7 +3004,9 @@ async function runD1Pipeline(
 
   // A plain weather question gets a weather card from Open-Meteo, not a web search.
   if (parsed.intent === "web_search" || parsed.intent === "lookup_info" || parsed.intent === "help") {
-    const ask = parseWeatherQuestion(sanitised.clean);
+    const ask =
+      parseWeatherQuestion(sanitised.clean) ??
+      weatherFollowUp(sanitised.clean, [...(conversationCtx.history ?? [])].reverse().find((t) => t.role === "user" && t.text !== sanitised.clean)?.text);
     if (ask) {
       let where: { lat: number; lon: number; name: string } | null = null;
       if (ask.place) {

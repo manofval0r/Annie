@@ -82,7 +82,8 @@ describe("prepareAttachments", () => {
   });
 });
 
-describe("POST /api/attachments input checks", () => {
+// The first of these loads the whole Worker, which can take over five seconds while other tests run.
+describe("POST /api/attachments input checks", { timeout: 30_000 }, () => {
   const send = async (form: FormData) => {
     const { default: worker } = await import("../../src/worker.js");
     return worker.fetch(new Request("https://annie.test/api/attachments", { method: "POST", body: form }), { DB: {} } as never);
