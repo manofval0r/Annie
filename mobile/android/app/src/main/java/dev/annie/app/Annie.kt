@@ -205,6 +205,14 @@ class Annie private constructor(private val context: Context) {
         }
     }
 
+    /** City and favourite cinema, or null when they cannot be read. */
+    suspend fun about(): List<String>? = try { work { session.about() } } catch (e: AnnieException) { null }
+
+    fun saveAbout(city: String, cinema: String) = run {
+        work { session.saveAbout(city.trim(), cinema.trim()) }
+        notice = "Saved"
+    }
+
     // ---- chat ----
 
     /** The whole chat in one format, or null with the reason shown. */

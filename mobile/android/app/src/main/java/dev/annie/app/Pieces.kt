@@ -382,6 +382,7 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                     }
                 }
             }
+            AboutMe(annie)
             PlanCard(annie, Modifier.padding(top = 12.dp))
             Group("Look") {
                 SkySwitch(dark) { Prefs.theme = if (it) "dark" else "light"; Prefs.save() }
