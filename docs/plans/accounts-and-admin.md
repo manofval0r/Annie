@@ -1,6 +1,6 @@
 # Accounts, passwords and admin
 
-Asked by the owner on 2026-12-20. **Planned only: nothing here is being built yet.**
+Asked by the owner on 2026-12-20. **Planned only, and set aside by the owner on 2026-12-20.** For email: a domain soon, or Brevo until then (check first that its free tier delivers from a sender without our own domain).
 
 ## Where it stands
 
