@@ -1,3 +1,5 @@
+import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
+import { sendTelegramDocument } from "./channels/telegram.js";
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
 import { addTokens, asksAboutPlan, joinWaitlist, planLine, planOf, preferredName, setPreferredName, spentUp, usageOf, waitlist } from "./core/plans.js";
@@ -1388,6 +1390,38 @@ async function runD1Pipeline(
     if (spent && (plain!.confidence < 0.9 || plain!.intent === "help")) {
       return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} usage limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
     }
+  }
+
+  // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
+  const doc = !extra.forcedIntent ? askedDocument(effectiveInput) : null;
+  if (doc) {
+    const last = doc.fromLast
+      ? await db
+          .prepare("SELECT text FROM chat_messages WHERE user_id = ? AND role = 'annie' AND run_id != ? ORDER BY created_at DESC LIMIT 1")
+          .bind(userId, runId)
+          .first<{ text: string }>()
+      : null;
+    const written =
+      last?.text ??
+      (
+        await generateQuickReply(
+          `Write the document this asks for, and nothing else: no greeting, no comment on it. Start with a "# " title, then use "## " headings, "- " bullets and short paragraphs. Do not invent facts about the person; leave [brackets] where a detail is missing.\nRequest: ${effectiveInput}`,
+          conversationCtx
+        )
+      )?.text;
+    if (!written) return finish("help", "failed", "I couldn't write that just now. Try again in a moment.", { followUps: [] });
+    const title = (written.match(/^#\s+(.+)$/m)?.[1] ?? "From Annie").replace(/[*_`]/g, "").trim().slice(0, 80);
+    const body = written.replace(/^#\s+.+$/m, "");
+    const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${doc.format}`;
+    const data = doc.format === "pdf" ? makePdf(title, body) : makeDocx(title, body);
+    const id = await saveDocument(db, userId, name, doc.format, data, now);
+    const url = `https://anny-bre.pages.dev/files/${id}`;
+    if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[doc.format]);
+    const kind = doc.format === "pdf" ? "PDF" : "Word document";
+    return finish("help", "completed", `Your ${kind} is ready: [${name}](${url})\n\nThe link works for 7 days. Anyone you give it to can open it.`, {
+      followUps: [],
+      uiCard: { type: "file", name, format: doc.format, url },
+    });
   }
 
   const parsed = extra.forcedIntent
@@ -6690,6 +6724,20 @@ app.post("/api/hooks/:token", async (c) => {
     .run()
     .catch(() => {});
   return c.json({ ok: res.ok, automationId: spec.id, summary: res.summary });
+});
+
+app.get("/files/:id", async (c) => {
+  const id = c.req.param("id");
+  const file = /^[a-f0-9]{32}$/.test(id) ? await readDocument(c.env.DB, id) : null;
+  if (!file) return c.json({ error: "That file has gone. Ask Annie to make it again." }, 404);
+  return new Response(file.data, {
+    headers: {
+      "Content-Type": MIME[file.format],
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 });
 
 app.get("/artifacts/:filename", async (c) => {

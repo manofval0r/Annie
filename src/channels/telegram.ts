@@ -165,6 +165,16 @@ export async function setTelegramReaction(chatId: string, messageId: number | st
   }
 }
 
+/** Sends a file into a chat, so it opens in Telegram itself. */
+export async function sendTelegramDocument(chatId: string, name: string, data: Uint8Array<ArrayBuffer>, mime: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return;
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("document", new Blob([data], { type: mime }), name);
+  await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(15_000) }).catch(() => {});
+}
+
 export const telegramAdapter: ChannelAdapter = {
   channel: "telegram",
 

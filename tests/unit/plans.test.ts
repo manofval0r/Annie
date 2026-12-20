@@ -132,3 +132,17 @@ describe("asking about the plan", () => {
     expect((await call("/message", "usr-own", { text: "/rule be brief" })).body.reply).toMatch(/keep that in mind/);
   });
 });
+
+describe("documents in chat", () => {
+  it("gives a link that downloads the file", async () => {
+    const { db, call } = await withOwner();
+    vi.stubEnv("LLM_PROVIDER", "groq");
+    vi.stubEnv("GROQ_API_KEY", "k");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "# Cover letter\n\nDear team," } }] }), { status: 200 })));
+    const out = (await call("/message", "usr-own", { text: "make me a PDF of a cover letter" })).body;
+    expect(out.card).toMatchObject({ type: "file", name: "Cover letter.pdf" });
+    const res = await worker.fetch(new Request(out.card.url), { DB: db } as never);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect((await res.text()).startsWith("%PDF")).toBe(true);
+  });
+});

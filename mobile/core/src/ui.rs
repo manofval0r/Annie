@@ -253,6 +253,11 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             }
             c.buttons.push(draft("Add event", "Add to my Google Calendar: "));
         }
+        "file" => {
+            c.title = v.text("name");
+            c.note = "Ready to download. The link works for 7 days.".into();
+            c.buttons.extend(open("Open", &v.text("url")));
+        }
         "emails" => {
             c.title = v.filled("label").unwrap_or_else(|| "Email".into());
             c.figure = match v["unreadCount"].as_u64() {
