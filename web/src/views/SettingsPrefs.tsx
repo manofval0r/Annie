@@ -97,6 +97,7 @@ export function SettingsPrefs() {
 
   return (
     <>
+      <AboutMe />
       <section aria-labelledby="set-quiet" className="mt-8">
         <h2 id="set-quiet" className="px-2 pb-2.5 text-[19px] font-extrabold">Quiet hours</h2>
         <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-4">
@@ -159,5 +160,36 @@ export function SettingsPrefs() {
         </div>
       </section>
     </>
+  );
+}
+
+/** Where she is and where she likes to watch films. Saves when you leave a field. */
+function AboutMe() {
+  const [about, setAbout] = useState<{ city: string; cinema: string } | null>(null);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    fetch("/api/about")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => b && setAbout({ city: b.city ?? "", cinema: b.cinema ?? "" }))
+      .catch(() => {});
+  }, []);
+  if (!about) return null;
+  const save = () =>
+    fetch("/api/about", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(about) })
+      .then((r) => setSaid(r.ok ? "Saved" : "Couldn't save. Try again."))
+      .catch(() => setSaid("Couldn't reach Annie. Try again."));
+  return (
+    <section aria-labelledby="set-about" className="mt-8">
+      <h2 id="set-about" className="px-2 pb-2.5 text-[19px] font-extrabold">About me</h2>
+      <div className="grid gap-3 rounded-[var(--a-r-card)] bg-[var(--a-card)] p-4 sm:grid-cols-2">
+        {([["city", "City"], ["cinema", "Favourite cinema"]] as const).map(([key, label]) => (
+          <label key={key} className="text-[13.5px] font-extrabold">
+            {label}
+            <input value={about[key]} maxLength={80} onChange={(e) => { setSaid(""); setAbout({ ...about, [key]: e.target.value }); }} onBlur={() => void save()} className="mt-1 min-h-[48px] w-full rounded-full border border-[var(--a-edge)] bg-transparent px-4 text-[16px] font-semibold" />
+          </label>
+        ))}
+        <p role="status" className="min-h-[18px] px-1 text-[13px] font-bold text-[var(--a-mute)] sm:col-span-2">{said}</p>
+      </div>
+    </section>
   );
 }

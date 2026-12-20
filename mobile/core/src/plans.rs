@@ -56,6 +56,18 @@ impl Session {
         Ok(())
     }
 
+    /// Her city and favourite cinema, in that order; empty when not set. Call off the main thread.
+    pub fn about(&self) -> Result<Vec<String>, AnnieError> {
+        let v: serde_json::Value = parse(&self.request("GET", "/api/about", None)?)?;
+        Ok(["city", "cinema"].iter().map(|k| v[*k].as_str().unwrap_or_default().to_string()).collect())
+    }
+
+    pub fn save_about(&self, city: String, cinema: String) -> Result<(), AnnieError> {
+        let body = json!({ "city": city, "cinema": cinema }).to_string();
+        parse::<serde_json::Value>(&self.request("PUT", "/api/about", Some(&body))?)?;
+        Ok(())
+    }
+
     /// How much of the plan is used. Call off the main thread.
     pub fn usage(&self) -> Result<Usage, AnnieError> {
         parse(&self.request("GET", "/api/usage", None)?)
