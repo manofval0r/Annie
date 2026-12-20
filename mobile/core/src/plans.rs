@@ -56,6 +56,28 @@ impl Session {
         Ok(())
     }
 
+    /// The sites she holds a login for. Never the passwords. Call off the main thread.
+    pub fn saved_logins(&self) -> Result<Vec<SavedLogin>, AnnieError> {
+        let v: serde_json::Value = parse(&self.request("GET", "/api/logins", None)?)?;
+        Ok(v["logins"]
+            .as_array()
+            .map(|a| a.iter().map(|l| SavedLogin { site: l["site"].as_str().unwrap_or_default().into(), username: l["username"].as_str().unwrap_or_default().into() }).collect())
+            .unwrap_or_default())
+    }
+
+    /// Hands a login to the vault. The password goes in this one request and is kept nowhere. Call off the main thread.
+    pub fn save_login(&self, site: String, username: String, password: String) -> Result<(), AnnieError> {
+        let body = json!({ "site": site, "username": username, "password": password }).to_string();
+        parse::<serde_json::Value>(&self.request("POST", "/api/logins", Some(&body))?)?;
+        Ok(())
+    }
+
+    pub fn delete_login(&self, site: String) -> Result<(), AnnieError> {
+        let site: String = site.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        parse::<serde_json::Value>(&self.request("DELETE", &format!("/api/logins/{site}"), None)?)?;
+        Ok(())
+    }
+
     /// Her city and favourite cinema, in that order; empty when not set. Call off the main thread.
     pub fn about(&self) -> Result<Vec<String>, AnnieError> {
         let v: serde_json::Value = parse(&self.request("GET", "/api/about", None)?)?;
@@ -84,4 +106,11 @@ impl Session {
     pub fn waitlist(&self) -> Result<Vec<Waiting>, AnnieError> {
         Ok(parse::<WaitingList>(&self.request("GET", "/api/admin/waitlist", None)?)?.entries)
     }
+}
+
+/// A login she holds for a site, without its password.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SavedLogin {
+    pub site: String,
+    pub username: String,
 }

@@ -456,7 +456,8 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
         FormattedText(m.blocks, onSend = if (annie.working == null) annie::send else null)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
-            CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
+            if (card.kind == "secure_login") SecureLoginCard(card.title, card.meta, annie, Modifier.padding(top = 12.dp))
+            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
         }
         if (newest && annie.working == null) TextButton({ annie.send("Not what I meant") }) { Text("Not what I meant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))
