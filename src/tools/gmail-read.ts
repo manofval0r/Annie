@@ -18,6 +18,15 @@ export function askedEmail(text: string): { place: number; from: string } | null
   return m ? { place: PLACE[m[1].toLowerCase()] ?? 0, from: m[2] ?? "" } : null;
 }
 
+/** "Summarise it" or "what does the second one say", straight after talk of email. */
+export function followUpEmail(text: string, previous: string | undefined): { place: number; from: string } | null {
+  if (!previous || !/\be-?mails?\b|\binbox\b|\bgmail\b/i.test(previous)) return null;
+  const m = text
+    .trim()
+    .match(/^(?:please\s+)?(?:summari[sz]e|read|open|tell me (?:more )?about|what does)\s+(?:it|that(?: one)?|this(?: one)?|the (first|second|third|fourth|fifth|sixth|latest|last) one)(?:\s+say)?[.?!]*$/i);
+  return m ? { place: PLACE[(m[1] ?? "").toLowerCase()] ?? 0, from: "" } : null;
+}
+
 function find(part: GmailPart | undefined, type: string): string {
   if (!part) return "";
   if (part.mimeType === type && part.body?.data) return Buffer.from(part.body.data, "base64url").toString("utf8");
