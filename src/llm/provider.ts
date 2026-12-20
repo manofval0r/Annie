@@ -755,6 +755,11 @@ const SYSTEM_INTENT_PROMPT =
   " Pick by what the person wants done, not by words that appear: greetings, thanks, reactions, opinions and questions about something already shown are 'help'. A question about what a term or a page means is 'help', even if it mentions tickets." +
   " 'Open/check/visit <some> website and look for X' is browse_web with params.url set to that site's address. book_venue is ONLY for a clear request to book, hold or reserve seats or a table." +
   " New films, events, prices and news are web_search; put the month, year and the person's city or country into params.query. A correction ('not tomorrow, the 18th', 'no, I meant Lagos') redoes the previous action with the new detail (schedule_reminder with params.isUpdate=true for dates)." +
+  " 'Try X' or 'and X?' repeats the last action with X (after looking on a website, browse_web again)." +
+  " Being asked to check a website is browse_web even when the message also asks what something means." +
+  " After an email has come up, asking what it says or is about is gmail_check." +
+  " A message that only gives a different day or time for something just scheduled is schedule_reminder with params.isUpdate=true." +
+  " Asking about weather or rain, or 'what's on' after talk of films or events, is web_search; manage_automation is only for being asked to keep doing something." +
   " If nothing fits, use 'help' rather than forcing a tool.";
 
 const COMPLEX_PROMPT_RE = /\b(plan|itinerary|budget|renewal|invoice|bill|subscription|insurance|briefing|compare|analy[sz]e|multiple|weekend)\b/i;
