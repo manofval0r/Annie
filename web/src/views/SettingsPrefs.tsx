@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hourLabel, QuietDial } from "../components/QuietDial";
+import { SavedLogins } from "../components/SecureLogin";
 
 /**
  * Quiet hours and what goes in the morning brief. Both save as you change them: no Save button.
@@ -98,6 +99,7 @@ export function SettingsPrefs() {
   return (
     <>
       <AboutMe />
+      <SavedLogins />
       <section aria-labelledby="set-quiet" className="mt-8">
         <h2 id="set-quiet" className="px-2 pb-2.5 text-[19px] font-extrabold">Quiet hours</h2>
         <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-4">

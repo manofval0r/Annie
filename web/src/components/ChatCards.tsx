@@ -1,5 +1,6 @@
 import { BookingCard } from "./BookingCard";
 import { CardTop } from "./CardTop";
+import { SecureLoginCard } from "./SecureLogin";
 import { lazy, Suspense, useState } from "react";
 
 const LivingWeather = lazy(() => import("./LivingWeather"));
@@ -162,6 +163,7 @@ export type UiCard =
       body: string;
     }
   | { type: "reminder"; reminderId: string; title: string; at: string; when: string }
+  | { type: "secure_login"; site: string; then: string }
   | { type: "file"; name: string; format: "pdf" | "docx"; url: string }
   | {
       type: "subscriptions";
@@ -1012,6 +1014,10 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
         </div>
       </div>
     );
+  }
+
+  if (card.type === "secure_login") {
+    return <SecureLoginCard site={card.site} then={card.then} busy={busy} onSend={onSendPrompt} />;
   }
 
   if (card.type === "file") {

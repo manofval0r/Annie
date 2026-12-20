@@ -1,5 +1,6 @@
 import { NameAsk } from "./components/NameAsk";
 import { AnswerActions } from "./components/AnswerActions";
+import { LoginLink } from "./components/SecureLogin";
 import { ChatExport, type ExportMode } from "./components/ChatExport";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -1780,6 +1781,7 @@ export default function App() {
       <LayoutGroup>
       <div className="relative min-w-0 flex-1 overflow-hidden bg-[var(--a-bar)]">
       <ChatExport mode={exporting} onClose={() => setExporting(null)} />
+      <LoginLink />
       {tab === "chat" && (
         <ChatDrawer
           ref={drawerRef}

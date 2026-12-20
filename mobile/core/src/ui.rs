@@ -259,6 +259,11 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.buttons.push(send("Undo", format!("Undo reminder {}", v.text("reminderId"))));
             c.buttons.push(draft("Change", format!("Move \"{}\" to ", v.text("title")).as_str()));
         }
+        // The screen draws the box itself. `title` is the site and `meta` what to carry on with afterwards.
+        "secure_login" => {
+            c.title = v.text("site");
+            c.meta = v.text("then");
+        }
         "file" => {
             c.title = v.text("name");
             c.note = "Ready to download. The link works for 7 days.".into();

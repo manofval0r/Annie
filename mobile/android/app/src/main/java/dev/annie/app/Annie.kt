@@ -213,6 +213,19 @@ class Annie private constructor(private val context: Context) {
         notice = "Saved"
     }
 
+    suspend fun savedLogins(): List<uniffi.annie_core.SavedLogin>? = try { work { session.savedLogins() } } catch (e: AnnieException) { null }
+
+    /** The password is passed straight on and kept nowhere. Returns whether it was saved. */
+    suspend fun saveLogin(site: String, username: String, password: String): Boolean = try {
+        work { session.saveLogin(site.trim(), username.trim(), password) }
+        true
+    } catch (e: AnnieException) {
+        notice = "Couldn't save that login. Try again."
+        false
+    }
+
+    suspend fun deleteLogin(site: String) = try { work { session.deleteLogin(site) } } catch (e: AnnieException) { notice = "Couldn't delete it. Try again." }
+
     // ---- chat ----
 
     /** The whole chat in one format, or null with the reason shown. */
