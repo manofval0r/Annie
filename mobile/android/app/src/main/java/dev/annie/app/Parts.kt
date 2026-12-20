@@ -1,5 +1,10 @@
 package dev.annie.app
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -196,10 +201,25 @@ private fun CardHeader(card: Card) {
 }
 
 @Composable
-fun FormattedText(blocks: List<Block>, modifier: Modifier = Modifier) {
+fun FormattedText(blocks: List<Block>, modifier: Modifier = Modifier, onSend: ((String) -> Unit)? = null) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var chosen by remember { mutableStateOf<Int?>(null) }
     SelectionContainer(modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            blocks.forEach { block ->
+            blocks.forEachIndexed { index, block ->
+              val line = block.spans.joinToString("") { it.text }.trim().take(200)
+              val tap = if (onSend == null || block.kind == BlockKind.CODE) Modifier else Modifier.clickable(onClickLabel = "Act on this line") { chosen = index }
+              Box(tap) {
+                if (chosen == index && onSend != null) DropdownMenu(true, { chosen = null }) {
+                    fun pick(action: () -> Unit) { chosen = null; action() }
+                    DropdownMenuItem({ Text("Remind me") }, { pick { onSend("Remind me about $line") } })
+                    DropdownMenuItem({ Text("Book") }, { pick { onSend("Book $line") } })
+                    block.spans.firstNotNullOfOrNull { it.link }?.let { url ->
+                        DropdownMenuItem({ Text("Open") }, { pick { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } })
+                    }
+                    DropdownMenuItem({ Text("Share as picture") }, { pick { scope.launch { sharePicture(context, blocks.joinToString("\n") { b -> (if (b.marker.isEmpty()) "" else b.marker + " ") + b.spans.joinToString("") { it.text } }) } } })
+                }
                 when (block.kind) {
                     BlockKind.CODE -> Text(
                         block.spans.joinToString("") { it.text },
@@ -217,6 +237,7 @@ fun FormattedText(blocks: List<Block>, modifier: Modifier = Modifier) {
                     BlockKind.HEADING -> Spans(block.spans, MaterialTheme.typography.titleLarge, Modifier.semantics { heading() })
                     BlockKind.TEXT -> Spans(block.spans, MaterialTheme.typography.bodyLarge)
                 }
+              }
             }
         }
     }

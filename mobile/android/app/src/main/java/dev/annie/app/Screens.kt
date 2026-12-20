@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.BackHandler
@@ -452,11 +453,12 @@ private fun Mine(m: Message, takeBack: (Message) -> Unit) {
 @Composable
 private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie, onAction: (Action) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        FormattedText(m.blocks)
+        FormattedText(m.blocks, onSend = if (annie.working == null) annie::send else null)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
             CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
         }
+        if (newest && annie.working == null) TextButton({ annie.send("Not what I meant") }) { Text("Not what I meant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))
     }
 }

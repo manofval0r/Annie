@@ -1,4 +1,5 @@
 import { NameAsk } from "./components/NameAsk";
+import { AnswerActions } from "./components/AnswerActions";
 import { ChatExport, type ExportMode } from "./components/ChatExport";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -2035,7 +2036,9 @@ export default function App() {
                                 turn.group !== "General" ? "border-l-2 border-[var(--a-mute)]/25 pl-4" : "pl-1"
                               }`}
                             >
-                              <MarkdownText content={m.text} />
+                              <AnswerActions answer={m.text} onSend={(t) => void handleSend(t)}>
+                                <MarkdownText content={m.text} />
+                              </AnswerActions>
 
                               {m.uiCard && (
                                 <ChatInlineCard
@@ -2122,6 +2125,12 @@ export default function App() {
                                   {copiedKey === `reply-${m.id}` ? "Copied" : "Copy"}
                                 </button>
                               </div>
+
+                              {turn === visibleTurns[visibleTurns.length - 1] && (
+                                <button type="button" disabled={busy} onClick={() => void handleSend("Not what I meant")} className="mt-1.5 min-h-[30px] text-[12px] font-bold text-[var(--a-mute)] underline underline-offset-2 disabled:opacity-40">
+                                  Not what I meant
+                                </button>
+                              )}
 
                               {/* 3 Context-Aware Suggested Follow-Ups */}
                               {m.followUps && m.followUps.length > 0 && (
