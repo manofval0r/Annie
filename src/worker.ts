@@ -1,3 +1,5 @@
+import { actionReceipt } from "./core/receipts.js";
+import { deleteGoogleCalendarEvent } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
 import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
@@ -385,6 +387,17 @@ function buildSuggestedFollowUps(intent: string, card: any, userText: string): s
     "Check my unread emails",
     shortTopic.length > 6 ? `Search the web for ${shortTopic}` : "Check events and plan my month",
   ];
+}
+
+/** The router's own question when it is unsure, with two or three things the person could have meant. */
+function quickChoices(params: Record<string, unknown>): { question: string; options: string[] } | null {
+  const options = Array.isArray(params.choices) ? params.choices.filter((o): o is string => typeof o === "string" && o.trim().length > 0).map((o) => o.trim().slice(0, 80)).slice(0, 3) : [];
+  return options.length > 1 && typeof params.question === "string" ? { question: params.question.slice(0, 200), options } : null;
+}
+
+function reminderCard(reminderId: string, title: string, at: string, timeZone: string) {
+  const when = new Date(at).toLocaleString("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", hour12: true });
+  return { type: "reminder", reminderId, title, at, when };
 }
 
 function holidayCountryFor(timeZone: string): string {
@@ -1081,6 +1094,15 @@ async function runD1Pipeline(
       }
       if (receipt) reply = `${reply}\n\n_${receipt}_`;
     }
+    const stamp = drafting
+      ? ""
+      : actionReceipt({
+          status,
+          card: uiCard as never,
+          made: intent === "schedule_reminder" || intent === "manage_automation" || intent === "watch_url" ? (madeKind as never) : null,
+          usedTools: extra.usedTools as string[] | undefined,
+        });
+    if (stamp) reply = `${reply}\n\n_${stamp}_`;
     if (tags.private) {
       const note = "Not saved to your history or memory.";
       receipt = receipt ? `${receipt} ${note}` : note;
@@ -1392,6 +1414,16 @@ async function runD1Pipeline(
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
 
+  const undo = !extra.forcedIntent ? effectiveInput.match(/^undo reminder (rem-[a-f0-9]+)$/i) : null;
+  if (undo) {
+    const id = undo[1].toLowerCase();
+    const gone = await db.prepare("UPDATE reminders SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status = 'scheduled'").bind(id, userId).run();
+    if (!gone.meta?.changes) return finish("delete_reminder", "completed", "That reminder is already gone.", { followUps: [] });
+    const token = await getGoogleTokenD1(db, userId, "google_calendar");
+    if (token) await deleteGoogleCalendarEvent(token, id.replace("-", ""));
+    return finish("delete_reminder", "completed", "Undone. The reminder is removed.", { followUps: [] });
+  }
+
   if (!extra.forcedIntent && asksAboutHolidays(effectiveInput, recentHistory)) {
     const holidays = await fetchUpcomingHolidays(holidayCountryFor(timeZone), now);
     const lines = holidays.slice(0, 5).map((h) => `- **${h.name}**: ${new Date(`${h.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}`);
@@ -1470,6 +1502,12 @@ async function runD1Pipeline(
     })`,
     payload: tags.private ? { intent: parsed.intent } : parsed,
   });
+
+  const choices = quickChoices(parsed.params);
+  if (parsed.intent === "help" && choices) {
+    const listed = msg.channel === "telegram" || msg.channel === "discord" ? `\n\n${choices.options.map((o) => `- ${o}`).join("\n")}` : "";
+    return finish("help", "completed", `${choices.question}${listed}`, { followUps: choices.options });
+  }
 
   const decision = evaluatePolicy({
     runId,
@@ -1585,7 +1623,7 @@ async function runD1Pipeline(
           parsed.intent,
           "completed",
           `Updated **${newTitle}** to **${whenText}**.${gcal.created ? " Synced to **Google Calendar**." : ""} Proactive check armed for **${alertText}**.`,
-          { reminderId: latest.id, usedTools: gcal.created ? ["Google Calendar"] : ["Reminders"] }
+          { reminderId: latest.id, usedTools: gcal.created ? ["Google Calendar"] : ["Reminders"], uiCard: reminderCard(latest.id, newTitle, eventAt, timeZone) }
         );
       }
     }
@@ -1631,10 +1669,10 @@ async function runD1Pipeline(
       .run();
 
     const gcalToken = await getGoogleTokenD1(db, userId, "google_calendar");
-    let gcal = gcalToken ? await createGoogleCalendarEvent(gcalToken, title, eventAt, locationLabel) : { created: false };
+    let gcal = gcalToken ? await createGoogleCalendarEvent(gcalToken, title, eventAt, locationLabel, undefined, reminderId.replace("-", "")) : { created: false };
     if (!gcal.created && gcalToken && !gcalToken.startsWith("sandbox")) {
       const refreshed = await refreshGoogleTokenD1(db, userId, "google_calendar");
-      if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, title, eventAt, locationLabel);
+      if (refreshed) gcal = await createGoogleCalendarEvent(refreshed, title, eventAt, locationLabel, undefined, reminderId.replace("-", ""));
     }
     const caldavAcct = await getCaldavAccountD1(db, userId);
     const caldavSync = caldavAcct?.calendarUrl
@@ -1672,7 +1710,7 @@ async function runD1Pipeline(
       parsed.intent,
       "completed",
       `Scheduled **${title}** for **${whenText}**.${syncNote} I'll run a weather and directions check at **${alertText}**.${conflictNote}`,
-      { reminderId, usedTools }
+      { reminderId, usedTools, uiCard: reminderCard(reminderId, title, eventAt, timeZone) }
     );
   }
 
@@ -2176,7 +2214,9 @@ async function runD1Pipeline(
       return finish(
         parsed.intent,
         "completed",
-        `Confirmed via A2A! **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Confirmation code: \`${confCode}\`.`,
+        booking.venue_type === "external"
+          ? `Confirmed via A2A! **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Confirmation code: \`${confCode}\`.`
+          : `Practice booking confirmed: **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Practice code: \`${confCode}\`.\n\n_Practice · no real seat or table is held_`,
         { usedTools: ["A2A Booking", "Policy Approval"] }
       );
     }
