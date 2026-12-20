@@ -40,7 +40,7 @@ fun StillAnnie(height: Dp, asleep: Boolean = false) {
         while (alive) { delay(if (asleep) 500L else 333L); frame = (frame + 1) % 4 }
     }
     val size = with(LocalDensity.current) { Pair((64 * k).toDp(), (70 * k).toDp()) }
-    Canvas(Modifier.size(size.first, size.second).semantics { contentDescription = "Annie" }) {
+    Canvas(Modifier.size(size.first, size.second).otherCat().semantics { contentDescription = "Annie" }) {
         val x = frame * 168 + if (asleep) 56 else 46
         val y = if (asleep) 4 * 124 + 32 else 124 + 28
         drawImage(sheet, IntOffset(x, y), IntSize(64, 70), IntOffset.Zero, IntSize(64 * k, 70 * k), filterQuality = FilterQuality.None)

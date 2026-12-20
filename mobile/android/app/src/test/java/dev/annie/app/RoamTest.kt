@@ -181,17 +181,30 @@ class RoamTest {
 
     private fun brainOn(l: List<Ledge>, seed: Int = 1) = RoamBrain(Random(seed)).also { it.ledges = l; it.ceiling = 0.0 }
 
-    @Test fun shesClimbsToTheTopAndStaysThere() {
+    @Test fun shesClimbsToTheTop() {
         val l = stairs(); val b = brainOn(l)
-        run(b, 90.0)
-        assertEquals("top", b.on?.key)
-        val x0 = b.x
-        run(b, 60.0)
-        assertEquals("top", b.on?.key); assertEquals(x0, b.x, 1e-9)    // changes what she does, not where she is
-        assertEquals(l.last().top, b.y, 1e-9)
+        var reached = false
+        var t = 0.0
+        while (t < 90.0) { b.tick(1.0 / 60); if (b.on?.key == "top") reached = true; t += 1.0 / 60 }
+        assertTrue(reached)
     }
 
-    @Test fun shesChangesWhatSheDoesEveryThirteenSeconds() {
+    @Test fun onceThereSheKeepsMovingAboutAndTurning() {
+        val l = stairs(); val b = brainOn(l)
+        run(b, 90.0)
+        val places = HashSet<Int>(); val sides = HashSet<Boolean>(); var home = 0
+        var t = 0.0
+        while (t < 300.0) {
+            b.tick(1.0 / 60); t += 1.0 / 60
+            places.add((b.x * 2).toInt()); sides.add(b.flip)
+            if (b.on?.key == "top") home++
+        }
+        assertTrue("she went to ${places.size} places", places.size > 3)
+        assertEquals(setOf(true, false), sides)
+        assertTrue("she should still favour the top", home > 0)
+    }
+
+    @Test fun shesChangesWhatSheDoes() {
         val b = brainOn(stairs()); run(b, 90.0)
         val seen = HashSet<Int>()
         var t = 0.0

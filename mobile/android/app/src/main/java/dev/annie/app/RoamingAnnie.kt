@@ -55,6 +55,10 @@ import kotlin.math.roundToInt
 class LedgeBook {
     val all = ArrayList<Ledge>()
     private val byKey = HashMap<String, Ledge>()
+    /** How many other drawings of Annie are on screen. While there are any, this one steps aside. */
+    var others by androidx.compose.runtime.mutableIntStateOf(0)
+    /** The last place a finger tapped, until Annie has taken note. */
+    var tapped: Offset? = null
 
     fun put(key: String, left: Float, top: Float, right: Float) {
         val l = byKey.getOrPut(key) { Ledge(key).also { all.add(it) } }
@@ -81,6 +85,18 @@ fun Modifier.ledge(key: String): Modifier {
     }
 }
 
+/** Marks another drawing of Annie, so there is only ever one of her to see. */
+@Composable
+fun Modifier.otherCat(): Modifier {
+    val book = LocalLedges.current ?: return this
+    var seen by remember { mutableStateOf(false) }
+    DisposableEffect(book) { onDispose { if (seen) { seen = false; book.others-- } } }
+    return this.onGloballyPositioned { c ->
+        val now = c.isAttached && c.boundsInRoot().let { it.width > 0f && it.height > 0f }
+        if (now != seen) { seen = now; book.others += if (now) 1 else -1 }
+    }
+}
+
 /**
  * Annie, climbing the screen. She is drawn over everything and only takes touches on her own body.
  * Tap: she purrs. Hold or drag: she is picked up by the scruff. "Show the cat" off draws nothing; "Let her
@@ -100,7 +116,7 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
         onDispose { lifecycle.removeObserver(watch) }
     }
     val mode = Quiet.mode(Prefs.showCat, Prefs.animate, systemOff)
-    if (mode == Mode.HIDDEN) return
+    if (mode == Mode.HIDDEN || book.others > 0) return
 
     val density = LocalDensity.current
     val sheet = ImageBitmap.imageResource(R.drawable.annie_roam)
@@ -134,6 +150,7 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
                     last = now
                     brain.working = workingNow
                     brain.sync()
+                    book.tapped?.let { brain.pounce((it.x / uPx).toDouble(), (it.y / uPx).toDouble()); book.tapped = null }
                     brain.tick(dt)
                     clock.longValue = now
                 }
