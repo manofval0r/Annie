@@ -1,3 +1,4 @@
+import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
 import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent } from "./tools/google.js";
@@ -1412,7 +1413,10 @@ async function runD1Pipeline(
   const resolvedFollowUp = !extra.forcedIntent
     ? resolveFollowUpReference(sanitised.clean, activeTurnContext)
     : null;
-  const effectiveInput = resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+  // "Yes, use my saved login for netflix.com and continue: <the task>" is the per-use approval for one saved login.
+  const loginYes = sanitised.clean.match(/^yes,?\s+use my saved login for ([a-z0-9.-]+) and continue:\s*([\s\S]+)$/i);
+  const approvedLoginSite = loginYes ? normalizeSite(loginYes[1]) : null;
+  const effectiveInput = loginYes ? loginYes[2].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
@@ -3476,17 +3480,21 @@ async function runD1Pipeline(
       );
       const wantsInteractiveTask =
         Boolean(extra.browserBinding || process.env.BROWSER_CDP_URL) &&
-        /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
+        (Boolean(approvedLoginSite) || /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
           sanitised.clean
-        );
+        ));
 
       if (wantsInteractiveTask) {
+        // Only an approved login for this very site is handed to the browser; the planner sees placeholders only.
+        const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await loginForSite(db, userId, targetDomain) : null;
+        const goal = login ? `${effectiveInput} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : effectiveInput;
         const taskRes = await runInteractiveBrowserTask(rawUrl, {
           browserBinding: extra.browserBinding,
           cdpUrl: process.env.BROWSER_CDP_URL,
           cookies: savedCookies,
-          maxSteps: 5,
-          planNextAction: (obs, trace) => planBrowserAction(sanitised.clean, obs, trace, 5),
+          login: login ?? undefined,
+          maxSteps: login ? 8 : 5,
+          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5),
         });
         await d1AppendAudit(db, {
           runId,
@@ -3498,6 +3506,21 @@ async function runD1Pipeline(
           taskRes.suspicions.length > 0
             ? `\n\n> Quarantined ${taskRes.suspicions.length} prompt-injection pattern(s) on this page.`
             : "";
+        if (taskRes.status === "requires_auth" && !login) {
+          const site = normalizeSite(taskRes.domain) ?? taskRes.domain;
+          const saved = await loginForSite(db, userId, site);
+          const original = effectiveInput.slice(0, 200);
+          if (saved) {
+            return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI have your saved login for **${saved.site}**. Want me to use it? I never see the password, and I ask every time.`, {
+              usedTools: ["Interactive Browser", taskRes.domain],
+              followUps: [`Yes, use my saved login for ${saved.site} and continue: ${original}`],
+            });
+          }
+          return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI need your login for **${site}**. Type it into the secure box and it goes straight to your vault. I never read it. On Telegram or Discord, open https://anny-bre.pages.dev/?login=${site}`, {
+            usedTools: ["Interactive Browser", taskRes.domain],
+            uiCard: { type: "secure_login", site, then: original },
+          });
+        }
         const handoffButtons =
           taskRes.status === "handoff" || taskRes.status === "requires_auth"
             ? [{ label: "Open in Browser", action: "open_handoff", url: taskRes.url }]
@@ -5730,6 +5753,28 @@ app.delete("/api/messages", async (c) => {
     // ignore
   }
   return c.json({ ok: true });
+});
+
+/** Saved logins: the list shows the site and username only. No route ever returns a password. */
+app.get("/api/logins", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  return c.json({ logins: await listLogins(c.env.DB, uid) });
+});
+
+app.post("/api/logins", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  const body = await c.req.json<{ site?: unknown; username?: unknown; password?: unknown }>().catch(() => null);
+  if (!body) return c.json({ error: "Send site, username and password" }, 400);
+  const saved = await saveLogin(c.env.DB, uid, body);
+  return saved.ok ? c.json({ ok: true, site: saved.site }) : c.json({ error: saved.error }, 400);
+});
+
+app.delete("/api/logins/:site", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  return (await deleteLogin(c.env.DB, uid, c.req.param("site"))) ? c.json({ ok: true }) : c.json({ error: "No such login" }, 404);
 });
 
 /** City and favourite cinema, set once and used in every answer. */

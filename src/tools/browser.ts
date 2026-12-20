@@ -1,3 +1,4 @@
+import { siteMatches } from "../core/logins.js";
 import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
@@ -668,7 +669,32 @@ export function validateCdpEndpoint(rawUrl: string): { ok: true; url: string } |
   return { ok: false, reason: `CDP endpoint requires wss:// (or ws://localhost), got ${parsed.protocol}` };
 }
 
+/** A saved login the user approved for this task. Only the browser holds it; the planner sees {{username}} and {{password}}. */
+export interface BrowserLogin {
+  site: string;
+  username: string;
+  password: string;
+}
+
+const LOGIN_PLACEHOLDER_RE = /\{\{(?:username|password)\}\}/;
+
+/** Swaps the placeholders for the real values, only on the login's own site and only into the matching kind of field. */
+export function fillLoginPlaceholders(
+  text: string,
+  el: { type?: string } | undefined,
+  pageHost: string,
+  login: BrowserLogin | undefined
+): string | null {
+  if (!login || !el || !siteMatches(pageHost, login.site)) return null;
+  const isPassword = (el.type || "").toLowerCase() === "password";
+  if (text.includes("{{password}}") && !isPassword) return null;
+  if (text.includes("{{username}}") && isPassword) return null;
+  return text.split("{{username}}").join(login.username).split("{{password}}").join(login.password);
+}
+
 export interface InteractiveTaskOptions {
+  /** The user said yes to using this saved login for this task. */
+  login?: BrowserLogin;
   browserBinding?: unknown;
   /** Optional open-source CDP browser WebSocket endpoint (Steel, Lightpanda, Browserless OSS) for unlimited/overflow browsing. */
   cdpUrl?: string;
@@ -715,7 +741,7 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
     el.setAttribute("data-annie-ref", String(ref));
     const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
     const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
-    const value = tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
+    const value = type === "password" ? "" : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
     elements.push({ ref, role, label: label || tag, tag, type, href, value });
     ref += 1;
   }
@@ -976,9 +1002,37 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        let typedText = action.type === "type" ? action.text : "";
+        let usesLogin = false;
+        if (action.type === "type" && LOGIN_PLACEHOLDER_RE.test(action.text)) {
+          const target = obs.elements.find((e) => e.ref === action.ref);
+          const filled = fillLoginPlaceholders(action.text, target, obs.domain, options.login);
+          if (filled === null) {
+            keepWarm = Boolean(options.keepWarmOnHandoff);
+            trace.push({ step, action: "handoff:login_not_allowed", url: obs.url, title: obs.title });
+            return {
+              status: "handoff",
+              url: obs.url,
+              domain: obs.domain,
+              title: obs.title,
+              handoffReason: "approval_needed",
+              answer: `I won't use a saved login on **${obs.domain}** here. Open the page to sign in yourself.`,
+              screenshotDataUrl: await captureShot(),
+              steps: trace,
+              sessionId: activeSessionId,
+              suspicions: Array.from(allSuspicions),
+              latencyMs: Date.now() - started,
+              mode: "headless-chromium",
+              usedSavedSession,
+            };
+          }
+          typedText = filled;
+          usesLogin = true;
+        }
+
         // Typing personal data and submitting non-payment forms need the user's approval first.
         const needsApproval = (() => {
-          if (options.allowPersonalData) return null;
+          if (options.allowPersonalData || usesLogin) return null;
           if (action.type === "type" || action.type === "select") {
             const el = obs.elements.find((e) => e.ref === action.ref);
             if (el && isPersonalDataField(el)) return `Typing into **"${el.label}"**`;
@@ -1038,7 +1092,7 @@ export async function runInteractiveBrowserTask(
         } else if (action.type === "type") {
           const sel = `[data-annie-ref="${action.ref}"]`;
           await page.click(sel).catch(() => {});
-          const typedOk = await page.type(sel, action.text).then(() => true, () => false);
+          const typedOk = await page.type(sel, typedText).then(() => true, () => false);
           trace.push({ step, action: `type[${action.ref}]${typedOk ? "" : ":failed"}`, url: obs.url, title: obs.title });
           if (action.submit && page.keyboard?.press) {
             await page.keyboard.press("Enter").catch(() => {});
