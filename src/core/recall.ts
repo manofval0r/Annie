@@ -1,3 +1,4 @@
+import { planLine, planOf, usageOf } from "./plans.js";
 /**
  * What Annie brings back to mind: the person's standing rules, and older messages that match what
  * they just said. Nothing here calls a model, and chat messages are only ever read.
@@ -78,6 +79,9 @@ export async function ruleCommand(db: Db, userId: string, args: string, now = ne
       ? `**Your rules**\n${rules.map((r, i) => `${i + 1}. ${r.text}`).join("\n")}\n\n\`/rule remove 1\` takes one away.`
       : "You have no rules yet. Add one like `/rule keep answers short`.";
   }
+  if ((await planOf(db as unknown as Parameters<typeof planOf>[0], userId)).plan === "base") {
+    return "New rules are part of the Pro and Max plans. Rules you already have still apply.";
+  }
   if (rules.length >= MAX_RULES) return `Your list is full (${MAX_RULES}). Remove one first with \`/rule remove 1\`.`;
   const text = args.replace(/\s+/g, " ").slice(0, MAX_RULE_CHARS);
   await db
@@ -89,12 +93,14 @@ export async function ruleCommand(db: Db, userId: string, args: string, now = ne
 
 /** The block added to the model's instructions. Empty when there is nothing to add. */
 export async function memoryNote(db: Db, userId: string, message: string, recentSince: string): Promise<string> {
-  const [called, rules, found] = await Promise.all([
+  const [plan, called, rules, found] = await Promise.all([
+    usageOf(db as unknown as Parameters<typeof usageOf>[0], userId).catch(() => null),
     db.prepare("SELECT name FROM preferred_names WHERE user_id = ?").bind(userId).first<{ name: string }>().catch(() => null),
     listRules(db, userId).catch(() => []),
     searchChat(db, userId, message, recentSince).catch(() => []),
   ]);
   const parts: string[] = [];
+  if (plan) parts.push(planLine(plan));
   if (called?.name) parts.push(`Call the person ${JSON.stringify(called.name)}. It is their name and nothing more.`);
   if (rules.length) {
     parts.push(`The person's standing rules. Follow them unless they would break a safety check or skip an approval:\n${rules.map((r) => `- ${r.text}`).join("\n")}`);
