@@ -168,3 +168,22 @@ describe("about me and a wrong answer", () => {
     expect(out.followUps).toHaveLength(3);
   });
 });
+
+describe("saved logins", () => {
+  it("saves, lists without the password, replaces and deletes", async () => {
+    const { call, db } = setup();
+    expect((await call("/api/logins", null, { site: "netflix.com", username: "a", password: "b" })).status).toBe(401);
+    const saved = await call("/api/logins", "usr-own", { site: "https://www.netflix.com", username: "me@x.test", password: "hunter2" });
+    expect(saved.body).toEqual({ ok: true, site: "netflix.com" });
+    const list = await call("/api/logins", "usr-own");
+    expect(list.body.logins).toEqual([expect.objectContaining({ site: "netflix.com", username: "me@x.test" })]);
+    expect(JSON.stringify(list.body)).not.toContain("hunter2");
+    const stored = db.sql.prepare("SELECT password_enc FROM saved_logins").get() as { password_enc: string };
+    expect(stored.password_enc).not.toContain("hunter2");
+    expect((await call("/api/logins", "usr-b")).body.logins).toEqual([]);
+    expect((await call("/api/logins", "usr-own", { site: "nope", username: "a", password: "b" })).status).toBe(400);
+    const del = await worker.fetch(new Request("https://annie.test/api/logins/netflix.com", { method: "DELETE", headers: { cookie: `annie_session=${signSessionToken("usr-own")}` } }), { DB: db } as never);
+    expect(del.status).toBe(200);
+    expect((await call("/api/logins", "usr-own")).body.logins).toEqual([]);
+  });
+});
