@@ -151,3 +151,16 @@
 .pixel-annie { background: url("/annie_roam.png") no-repeat var(--from); image-rendering: pixelated; animation: annie-sit 1.333s steps(4) infinite; }
 @keyframes annie-sit { from { background-position: var(--from); } to { background-position: var(--to); } }
 @media (prefers-reduced-motion: reduce) { .pixel-annie { animation: none; } }
+
+/* The drawings on card tops move in small loops. */
+.cm-bob { animation: cm-bob 5s ease-in-out infinite; }
+.cm-pulse { animation: cm-pulse 2.5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.cm-look { animation: cm-look 5s steps(1) infinite; }
+.cm-blink { animation: cm-blink 4.6s steps(1) infinite; transform-origin: 50px 50px; }
+.cm-sweep { animation: cm-sweep 5s ease-in-out infinite; }
+@keyframes cm-bob { 50% { transform: translateY(-4px); } }
+@keyframes cm-pulse { 50% { transform: scale(1.25); } }
+@keyframes cm-look { 0% { transform: translateX(0); } 45% { transform: translateX(6px); } 70% { transform: translateX(-6px); } }
+@keyframes cm-blink { 0%, 100% { transform: scaleY(1); } 93% { transform: scaleY(0.08); } 96% { transform: scaleY(1); } }
+@keyframes cm-sweep { 25% { transform: translate(5px, 3px); } 75% { transform: translate(-5px, 3px); } }
+@media (prefers-reduced-motion: reduce) { .cm-bob, .cm-pulse, .cm-look, .cm-blink, .cm-sweep { animation: none; } }
