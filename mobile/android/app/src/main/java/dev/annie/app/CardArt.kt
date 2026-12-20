@@ -154,7 +154,7 @@ private fun sceneFor(card: Card): Scene? = when (card.kind) {
         val wet = Regex("(\\d+)% chance").find(card.note)?.groupValues?.get(1)?.toIntOrNull()?.let { it >= 50 } == true
         if (wet) Scene(0xFF232B3D, 0xFF4A5B7A, { rain(it) }) else Scene(0xFF2F6FB5, 0xFF79B4E8, { sun(it) })
     }
-    "calendar", "plan", "briefing" -> Scene(0xFF7A3B10, 0xFFC0604F, { page(it) })
+    "calendar", "plan", "briefing", "reminder" -> Scene(0xFF7A3B10, 0xFFC0604F, { page(it) })
     "search" -> Scene(0xFF0F4757, 0xFF1D7F95, { lens(it) })
     "file" -> Scene(0xFF163F3A, 0xFF2C7A6B, { document(it) })
     "subscriptions" -> Scene(0xFF5A3A08, 0xFF8A5A0B, { coins(it) })
