@@ -74,3 +74,13 @@ export async function fetchUpcomingHolidays(
     return Number.isFinite(ms) && ms >= startDayMs && ms <= endDayMs;
   });
 }
+
+/** "Any holidays coming up?", or "what about Christmas?" straight after. Not "email me at Christmas". */
+export function asksAboutHolidays(text: string, history: Array<{ role: string; text: string }> = []): boolean {
+  const t = text.trim();
+  if (t.length > 90) return false;
+  if (/\b(?:public|bank|national)\s+holidays?\b|\bholidays?\s+(?:coming|soon|this|next)\b|\bnext\s+holiday\b/i.test(t)) {
+    return !/\b(?:remind|send|message|every|skip|schedule|email)\b/i.test(t);
+  }
+  return /^(?:and\s+|what\s+about\s+|when(?:'s| is)\s+)(?:christmas|new year|easter|boxing day|eid)/i.test(t) && history.slice(-3).some((h) => /holiday/i.test(h.text));
+}

@@ -1,3 +1,5 @@
+import { chatFile, type ChatRow } from "./tools/chat-export.js";
+import { asksAboutHolidays } from "./tools/holidays.js";
 import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
@@ -385,6 +387,18 @@ function buildSuggestedFollowUps(intent: string, card: any, userText: string): s
   ];
 }
 
+function holidayCountryFor(timeZone: string): string {
+  return /Lagos|Nigeria/i.test(timeZone)
+      ? "NG"
+      : /London/i.test(timeZone)
+        ? "GB"
+        : /^America\//i.test(timeZone)
+          ? "US"
+          : /Lisbon/i.test(timeZone)
+            ? "PT"
+            : "NG";
+}
+
 function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -403,7 +417,8 @@ function formatHumanDate(iso: string, now = new Date(), tz = "UTC"): string {
   const tomStr = dayKey(new Date(now.getTime() + 86_400_000));
   const yestStr = dayKey(new Date(now.getTime() - 86_400_000));
   if (dStr === nStr) return `Today at ${time}`;
-  if (dStr === tomStr) return `Tomorrow at ${time}`;
+  // "Tomorrow" alone hides which day was understood, so the date goes with it.
+  if (dStr === tomStr) return `Tomorrow (${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: safeTz })}) at ${time}`;
   if (dStr === yestStr) return `Yesterday at ${time}`;
   const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: safeTz });
   return `${day} at ${time}`;
@@ -1377,6 +1392,12 @@ async function runD1Pipeline(
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
 
+  if (!extra.forcedIntent && asksAboutHolidays(effectiveInput, recentHistory)) {
+    const holidays = await fetchUpcomingHolidays(holidayCountryFor(timeZone), now);
+    const lines = holidays.slice(0, 5).map((h) => `- **${h.name}**: ${new Date(`${h.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}`);
+    if (lines.length) return finish("lookup_info", "completed", `Public holidays coming up:\n${lines.join("\n")}`, { usedTools: ["Public Holidays"] });
+  }
+
   if (!extra.forcedIntent && asksAboutPlan(effectiveInput)) {
     const line = planLine(await usageOf(db, userId, now));
     return finish("help", "completed", line.replace("The person is", "You are").replace(" It is the highest plan, so never suggest upgrading.", " That is the highest plan."), { followUps: [] });
@@ -2292,15 +2313,7 @@ async function runD1Pipeline(
       .catch(() => null);
     const weatherLat = homePlace?.lat ?? 38.7223;
     const weatherLon = homePlace?.lon ?? -9.1393;
-    const holidayCountry = /Lagos|Nigeria/i.test(timeZone)
-      ? "NG"
-      : /London/i.test(timeZone)
-        ? "GB"
-        : /^America\//i.test(timeZone)
-          ? "US"
-          : /Lisbon/i.test(timeZone)
-            ? "PT"
-            : "NG";
+    const holidayCountry = holidayCountryFor(timeZone);
     const [rems, gcalData, weather, holidays, gmailToken, digestPrefsRes, pendingApprRow, spendRow] = await Promise.all([
       db
         .prepare("SELECT id, title, location_label as locationLabel, event_at as eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at ASC LIMIT 5")
@@ -2356,7 +2369,7 @@ async function runD1Pipeline(
           id: r.id,
           title: r.title,
           start: r.eventAt,
-          timeLabel: formatHumanDate(r.eventAt, now),
+          timeLabel: formatHumanDate(r.eventAt, now, timeZone),
           location: r.locationLabel,
           source: "annie",
         });
@@ -3566,7 +3579,7 @@ async function runD1Pipeline(
       }
       const lines = rows.map(
         (r) =>
-          `- **${String(r.title)}** (${String(r.kind)}, ${String(r.status)})${r.next_run_at ? ` · next: ${formatHumanDate(String(r.next_run_at), now)}` : ""}`
+          `- **${String(r.title)}** (${String(r.kind)}, ${String(r.status)})${r.next_run_at ? ` · next: ${formatHumanDate(String(r.next_run_at), now, timeZone)}` : ""}`
       );
       return finish(parsed.intent, "completed", `Your **Autopilot** automations (${rows.length}):\n${lines.join("\n")}`, {
         usedTools: ["Autopilot"],
@@ -3610,7 +3623,7 @@ async function runD1Pipeline(
       return finish(
         parsed.intent,
         "completed",
-        `Updated **${u.title}** (${patched.summary}).${u.nextRunAt ? ` Next run: ${formatHumanDate(u.nextRunAt, now)}.` : ""}`,
+        `Updated **${u.title}** (${patched.summary}).${u.nextRunAt ? ` Next run: ${formatHumanDate(u.nextRunAt, now, timeZone)}.` : ""}`,
         { usedTools: ["Autopilot"] }
       );
     }
@@ -3755,7 +3768,7 @@ async function runD1Pipeline(
       specBase.preAlerts.length > 0 ? `\n- **Heads-Up:** ${specBase.preAlerts.map((p) => `${p.offsetMinutes}m before via ${p.channels.join(" + ")}`).join(", ")}` : "";
     const webhookLine =
       specBase.webhookToken && extra.origin ? `\n- **Inbound Webhook:** \`POST ${extra.origin}/api/hooks/${specBase.webhookToken}\`` : "";
-    const nextLine = specBase.nextRunAt ? `\n- **Next Run:** ${formatHumanDate(specBase.nextRunAt, now)}` : "";
+    const nextLine = specBase.nextRunAt ? `\n- **Next Run:** ${formatHumanDate(specBase.nextRunAt, now, timeZone)}` : "";
     const reply = `Added to **Autopilot**: **${specBase.title}** (\`${specBase.kind}\`).${nextLine}${preLine}${mapsLine}${webhookLine}`;
 
     return finish(parsed.intent, "completed", reply, {
@@ -3881,7 +3894,7 @@ async function runD1Pipeline(
       .bind(proposalId, userId, matched.id, matched.friend_name, title, mutual.start, mutual.end, "Cinema A2A", ticketsCount, holdId, now.toISOString())
       .run();
 
-    const slotHuman = formatHumanDate(mutual.start, now);
+    const slotHuman = formatHumanDate(mutual.start, now, timeZone);
     const reply = `Spoke with **${matched.friend_name}'s Annie** (free/busy only) and found a mutual slot: **${slotHuman}**.\n\n- **Ticket Hold:** \`${holdId}\` (${ticketsCount} tickets)\n- **Status:** \`waiting_for_authorization\` (dual consent required)\n\nApprove in **Autopilot** (both you and ${matched.friend_name} must confirm before tickets finalize and both calendars update).`;
     return finish(parsed.intent, "completed", reply, { usedTools: ["Peer A2A", "Calendar"], peerProposalId: proposalId });
   }
@@ -4275,7 +4288,7 @@ async function runD1Pipeline(
       return finish(
         parsed.intent,
         "awaiting_approval",
-        `Negotiated via **A2A v1.0** with **${neg.agentName}** and placed a 10-minute hold on **${neg.venueName}** — **${neg.slotLabel}** (${neg.seatsOrParty}).${conflictLine}\n\nReply \`YES ${approvalId}\` (or tap Confirm below) to lock it in.`,
+        `${neg.simulated ? "**Practice booking only.** No real cinema or restaurant is connected, so no real seat or table is held.\n\n" : ""}Negotiated via **A2A v1.0** with **${neg.agentName}** and placed a 10-minute hold on **${neg.venueName}** — **${neg.slotLabel}** (${neg.seatsOrParty}).${conflictLine}\n\nReply \`YES ${approvalId}\` (or tap Confirm below) to lock it in.`,
         {
           usedTools: ["A2A v1.0", neg.agentName, "Policy Guard"],
           card: {
@@ -4589,7 +4602,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       : "";
     const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km). Leave by ${leaveBy}.` : "Live ETA unavailable.";
     const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
-    const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now)}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
+    const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now, await resolveTimeZone(db, rem.user_id, "Africa/Lagos"))}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
     const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
 
@@ -4690,7 +4703,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
     .catch(() => ({ results: [] }));
 
   for (const sub of dueSubs.results) {
-    const body = `Renewal heads-up: **${sub.vendor}** (${sub.amount} ${sub.currency}/${sub.cadence}) renews on **${formatHumanDate(sub.next_renewal_at, now)}**.`;
+    const body = `Renewal heads-up: **${sub.vendor}** (${sub.amount} ${sub.currency}/${sub.cadence}) renews on **${formatHumanDate(sub.next_renewal_at, now, await resolveTimeZone(db, sub.user_id, "Africa/Lagos"))}**.`;
     const subPrefs = await db
       .prepare("SELECT timezone, quiet_enabled, quiet_start, quiet_end FROM user_preferences WHERE user_id = ?")
       .bind(sub.user_id)
@@ -5667,6 +5680,27 @@ app.delete("/api/messages", async (c) => {
     // ignore
   }
   return c.json({ ok: true });
+});
+
+/** The chat alone, as a file to keep or share: ?format=md|txt|json&tz=Africa/Lagos */
+app.get("/api/chat/export", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  const format = c.req.query("format") ?? "md";
+  if (format !== "md" && format !== "txt" && format !== "json") return c.json({ error: "format is md, txt or json" }, 400);
+  await ensureChatTable(c.env.DB);
+  // shortcut: the newest 5000 messages in one file; page it if anyone gets near that.
+  const rows = await c.env.DB.prepare("SELECT role, text, channel, created_at AS ts FROM chat_messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 5000")
+    .bind(uid)
+    .all<ChatRow>();
+  const tz = c.req.query("tz") || (await resolveTimeZone(c.env.DB, uid, "Africa/Lagos"));
+  const file = chatFile(rows.results.reverse(), format, tz);
+  return c.body(file.body, 200, {
+    "Content-Type": file.type,
+    "Content-Disposition": `attachment; filename="${file.name}"`,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
 });
 
 /** Everything Annie holds for the signed-in person, as a JSON download. No tokens or secrets. */
