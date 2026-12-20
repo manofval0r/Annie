@@ -10,10 +10,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import uniffi.annie_core.Screen
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -102,13 +98,12 @@ class DrawerState {
     var query by mutableStateOf("")
 }
 
-private fun transcript(messages: List<Message>): String = messages.joinToString("\n\n") { (if (it.mine) "You: " else "Annie: ") + it.text }
 
 @Composable
 fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int, onIndex: (Int) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var sure by remember { mutableStateOf(false) }
-    var said by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<Boolean?>(null) }
     val tool = @Composable { m: Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, danger: Boolean, go: () -> Unit ->
         Surface(
             go, m.heightIn(min = 74.dp), shape = RoundedCornerShape(Corner.card),
@@ -143,19 +138,15 @@ fun ChatDrawer(annie: Annie, state: DrawerState, grouping: Grouping, index: Int,
                 Button({ annie.clearMessages(); sure = false; state.open = false }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) { Text("Clear") }
                 OutlinedButton({ sure = false }) { Text("Keep") }
             } else {
-                tool(Modifier.weight(1f), Line.Json, said ?: "Export", said != null, false) {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, transcript(annie.messages)).putExtra(Intent.EXTRA_SUBJECT, "Annie chat"), "Export this chat"))
-                }
-                tool(Modifier.weight(1f), Line.Copy, "Copy", false, false) {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Annie chat", transcript(annie.messages)))
-                    annie.notice = "Chat copied"
-                }
+                tool(Modifier.weight(1f), Line.Json, "Export", false, false) { saving = false }
+                tool(Modifier.weight(1f), Line.Copy, "Copy", false, false) { saving = true }
                 tool(Modifier.weight(1f), Line.Fold, "Fold", state.fold, false) { state.fold = !state.fold }
                 tool(Modifier.weight(1f), Line.Page, "New", false, false) { state.blank = true; state.open = false }
                 tool(Modifier.weight(1f), Line.Bin, "Clear", false, true) { sure = true }
             }
         }
         PlanCard(annie, Modifier.padding(top = 10.dp), compact = true)
+        saving?.let { copying -> ChatExportSheet(annie, copying) { saving = null } }
     }
 }
 

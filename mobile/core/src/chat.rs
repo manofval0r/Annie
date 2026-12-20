@@ -302,6 +302,17 @@ impl Session {
         Ok(())
     }
 
+    /// The whole chat as the server writes it, with times. `format` is txt, md or json. Call off the main thread.
+    pub fn export_chat(&self, format: String, time_zone: String) -> Result<String, AnnieError> {
+        let zone: String = time_zone.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/_-".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let format = if matches!(format.as_str(), "md" | "json") { format.as_str() } else { "txt" };
+        let res = self.request("GET", &format!("/api/chat/export?format={format}&tz={zone}"), None)?;
+        match res.status {
+            200 => Ok(res.body),
+            status => Err(AnnieError::Server { status }),
+        }
+    }
+
     /// Does what a button on a screen says. Call off the main thread.
     pub fn call(&self, method: String, path: String, body: Option<String>, done: String) -> Result<Outcome, AnnieError> {
         let res: Value = parse(&self.request(&method, &path, body.as_deref())?)?;
