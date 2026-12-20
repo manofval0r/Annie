@@ -1104,6 +1104,10 @@ export default function App() {
       }
       return;
     }
+    if (/\.docx$/i.test(file.name)) {
+      pushMsg({ role: "annie", text: "Sign in to send Word files." });
+      return;
+    }
     const content = await file.slice(0, 8192).text();
     await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
   };

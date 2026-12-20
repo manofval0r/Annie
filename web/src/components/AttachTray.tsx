@@ -18,7 +18,7 @@ export interface Pick {
 }
 
 const kindOf = (f: File): "image" | "pdf" | "text" | null =>
-  f.type.startsWith("image/") ? "image" : f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? "pdf" : TEXTY.test(f.name) || f.type.startsWith("text/") ? "text" : null;
+  f.type.startsWith("image/") ? "image" : f.type === "application/pdf" || /\.(pdf|docx)$/i.test(f.name) ? "pdf" : TEXTY.test(f.name) || f.type.startsWith("text/") ? "text" : null;
 
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -28,7 +28,7 @@ export function accept(offered: File[], have: number): { ok: Pick[]; note: strin
   const notes: string[] = [];
   for (const f of offered) {
     const k = kindOf(f);
-    if (!k) notes.push(`${f.name} isn’t a photo, PDF or text file.`);
+    if (!k) notes.push(`${f.name} isn’t a photo, PDF, Word or text file.`);
     else if (f.size > LIMITS[k]) notes.push(`${f.name} is ${size(f.size)}. The limit is ${size(LIMITS[k])}.`);
     else if (have + ok.length >= MAX_FILES) notes.push(`Four at a time. ${f.name} was left out.`);
     else ok.push({ id: `${f.name}-${f.size}-${Math.random().toString(36).slice(2, 6)}`, file: f, url: k === "image" ? URL.createObjectURL(f) : undefined });
@@ -131,7 +131,7 @@ export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean;
     <div ref={wrap} className="pointer-events-auto relative">
       {input(photo, "image/*")}
       {input(cam, "image/*", "environment")}
-      {input(file, ".pdf,.txt,.eml,.json,.ics")}
+      {input(file, ".pdf,.docx,.txt,.eml,.json,.ics")}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
