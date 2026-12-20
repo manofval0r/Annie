@@ -122,7 +122,7 @@ fun RunningHero(sections: List<Section>) {
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)) { StillAnnie(96.dp) }
         Column(Modifier.heightIn(min = 160.dp).padding(16.dp)) {
-            Text(if (rows.size == 1) "1 thing running" else "${rows.size} things running", Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
+            Text(when (rows.size) { 0 -> "Nothing running yet"; 1 -> "1 thing running"; else -> "${rows.size} things running" }, Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
             next?.let { Text("Next, ${it.title}", Modifier.widthIn(max = 220.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
         }
     }

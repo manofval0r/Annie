@@ -100,6 +100,16 @@ private fun DrawScope.art(name: String, t: Float) {
             drawCircle(SOFT, 5 * u, at(72f, 32f - 3 * wave(t)))
         }
         "memory" in n -> for (i in 2 downTo 0) box(18f + i * 9, 34f - i * 9 + 3 * wave(t + i * 0.2f), 58f, 46f, if (i == 0) HARD else SOFT, 9f)
+        "watch" in n -> {
+            val look = 7 * wave(t)
+            drawPath(Path().apply { moveTo(12 * u, 56 * u); quadraticTo(52 * u, 14 * u, 92 * u, 56 * u); quadraticTo(52 * u, 98 * u, 12 * u, 56 * u); close() }, SOFT)
+            drawCircle(HARD, 18 * u, at(52 + look, 56f))
+            box(48 + look, 40f, 8f, 32f, Color(0x99000000), 4f)
+        }
+        "subscri" in n -> rotate(360 * t, at(56f, 56f)) {
+            drawArc(HARD, 20f, 290f, false, at(28f, 28f), Size(56 * u, 56 * u), style = Stroke(8 * u, cap = StrokeCap.Round))
+            drawCircle(HARD, 8 * u, at(82f, 45f))
+        }
         else -> {
             fun spark(x: Float, y: Float, r: Float) {
                 drawPath(Path().apply { moveTo(x * u, (y - r) * u); quadraticTo(x * u, y * u, (x + r) * u, y * u); quadraticTo(x * u, y * u, x * u, (y + r) * u); quadraticTo(x * u, y * u, (x - r) * u, y * u); quadraticTo(x * u, y * u, x * u, (y - r) * u); close() }, HARD)

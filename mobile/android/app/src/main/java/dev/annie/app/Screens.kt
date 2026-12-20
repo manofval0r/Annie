@@ -618,7 +618,7 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
                 val sections = data?.sections.orEmpty()
-                if (screen == Screen.AUTOPILOT && only.isEmpty() && sections.any { it.rows.isNotEmpty() }) item { RunningHero(sections) }
+                if (screen == Screen.AUTOPILOT && only.isEmpty() && data != null) item { RunningHero(sections) }
                 if (screen == Screen.INTEGRATIONS) item { IntegrationsWall(sections, enabled, onAction) }
                 else items(sections.filter { only.isEmpty() || it.title == only }) {
                     if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction)
