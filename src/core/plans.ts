@@ -33,6 +33,7 @@ export async function ensurePlanTables(db: D1Database): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS preferred_names (user_id TEXT PRIMARY KEY, name TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS shown_emails (user_id TEXT PRIMARY KEY, ids TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS about_me (user_id TEXT PRIMARY KEY, city TEXT NOT NULL, cinema TEXT NOT NULL)").run();
   ready.add(db);
 }
 
@@ -129,4 +130,18 @@ export async function waitlist(db: D1Database): Promise<Array<{ email: string; p
   await ensurePlanTables(db);
   const rows = await db.prepare("SELECT email, plan, created_at AS createdAt FROM waitlist ORDER BY created_at DESC LIMIT 500").all<{ email: string; plan: string; createdAt: string }>();
   return rows.results ?? [];
+}
+
+export async function aboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string): Promise<{ city: string; cinema: string }> {
+  await ensurePlanTables(db);
+  const row = await db.prepare("SELECT city, cinema FROM about_me WHERE user_id = ?").bind(userId).first<{ city: string; cinema: string }>();
+  return row ?? { city: "", cinema: "" };
+}
+
+export async function saveAboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string, about: { city?: unknown; cinema?: unknown }): Promise<{ city: string; cinema: string }> {
+  const was = await aboutMe(db, userId);
+  const clean = (v: unknown, old: string) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 60) : old);
+  const next = { city: clean(about.city, was.city), cinema: clean(about.cinema, was.cinema) };
+  await db.prepare("INSERT INTO about_me (user_id, city, cinema) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET city = excluded.city, cinema = excluded.cinema").bind(userId, next.city, next.cinema).run();
+  return next;
 }

@@ -112,6 +112,7 @@ const USER_TABLES = [
   "usage_days",
   "waitlist",
   "preferred_names",
+  "about_me",
   "shown_emails",
   "documents",
 ];
@@ -175,6 +176,8 @@ export async function mergeGuestData(db: AccountDb, guestId: string, accountId: 
     await db.batch([
       db.prepare("UPDATE OR IGNORE preferred_names SET user_id = ? WHERE user_id = ?").bind(accountId, guestId),
       db.prepare("DELETE FROM preferred_names WHERE user_id = ?").bind(guestId),
+      db.prepare("UPDATE OR IGNORE about_me SET user_id = ? WHERE user_id = ?").bind(accountId, guestId),
+      db.prepare("DELETE FROM about_me WHERE user_id = ?").bind(guestId),
     ]);
   } catch {
     /* nothing to move */

@@ -1,3 +1,4 @@
+import { followedRelease } from "../tools/automations.js";
 import { askedEmail, followUpEmail } from "../tools/gmail-read.js";
 import * as chrono from "chrono-node";
 import { fromWall, toWall } from "../core/zone.js";
@@ -915,6 +916,8 @@ export function enrichIntentParams(
       };
     }
   }
+
+  if (followedRelease(rawText)) return { intent: "manage_automation", confidence: 0.97, params: { action: "create", rawText }, meta: intent.meta };
 
   // Global guard 2: Rename / change label of recent reminder/event even if LLM routed to help
   if (intent.intent === "help" || intent.intent === "schedule_reminder") {

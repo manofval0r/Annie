@@ -1,3 +1,4 @@
+import { aboutMe, saveAboutMe } from "./core/plans.js";
 import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
@@ -1389,6 +1390,8 @@ async function runD1Pipeline(
     // non-fatal
   }
   // Messages older than what the model is already shown are searched for this one's words.
+  const about = await aboutMe(db, userId).catch(() => ({ city: "", cinema: "" }));
+  if (about.city) homeLocation = about.city;
   const recentSince = oldestShown ?? now.toISOString();
   const conversationCtx = {
     memory: await memoryNote(db, userId, sanitised.clean, recentSince).catch(() => ""),
@@ -1399,7 +1402,7 @@ async function runD1Pipeline(
     connectedProviders,
     activeWatchers,
     upcomingReminders,
-    location: homeLocation,
+    location: about.cinema ? `${homeLocation ?? "unknown"}; usual cinema ${about.cinema}` : homeLocation,
     currentDate: now.toISOString().slice(0, 10),
     timeZone,
     activeTurnContext,
@@ -1422,6 +1425,12 @@ async function runD1Pipeline(
     const token = await getGoogleTokenD1(db, userId, "google_calendar");
     if (token) await deleteGoogleCalendarEvent(token, id.replace("-", ""));
     return finish("delete_reminder", "completed", "Undone. The reminder is removed.", { followUps: [] });
+  }
+
+  if (!extra.forcedIntent && /^(?:no,?\s+)?(?:that(?:'s| is)?\s+)?not what i (?:meant|asked|wanted)[.!]?$/i.test(effectiveInput)) {
+    const asked = [...recentHistory].reverse().find((t) => t.role === "user" && t.text !== sanitised.clean && !/not what i/i.test(t.text))?.text.slice(0, 60);
+    const options = asked ? [`Search the web for ${asked}`, `Remind me: ${asked}`, `Just talk me through: ${asked}`] : [];
+    return finish("help", "completed", asked ? `Sorry. What did you want with “${asked}”?` : "Sorry. Tell me what you wanted, in your own words.", { followUps: options });
   }
 
   if (!extra.forcedIntent && asksAboutHolidays(effectiveInput, recentHistory)) {
@@ -3493,7 +3502,7 @@ async function runD1Pipeline(
           taskRes.status === "handoff" || taskRes.status === "requires_auth"
             ? [{ label: "Open in Browser", action: "open_handoff", url: taskRes.url }]
             : undefined;
-        return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}`, {
+        return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\n_Read from ${taskRes.url}_`, {
           usedTools: ["Interactive Browser", taskRes.domain],
           ...(handoffButtons ? { buttons: handoffButtons } : {}),
           uiCard: {
@@ -3549,6 +3558,7 @@ async function runD1Pipeline(
           `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`;
       }
 
+      if (!replyText.includes(browsed.url)) replyText = `${replyText}\n\n_Read from ${browsed.url}_`;
       return finish(parsed.intent, "completed", replyText, {
         usedTools: browsed.usedSavedSession ? [modeLabel, "Encrypted Session", browsed.domain] : [modeLabel, browsed.domain],
         uiCard: {
@@ -5720,6 +5730,21 @@ app.delete("/api/messages", async (c) => {
     // ignore
   }
   return c.json({ ok: true });
+});
+
+/** City and favourite cinema, set once and used in every answer. */
+app.get("/api/about", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  return c.json(await aboutMe(c.env.DB, uid));
+});
+
+app.put("/api/about", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  const body = await c.req.json<{ city?: unknown; cinema?: unknown }>().catch(() => null);
+  if (!body) return c.json({ error: "Send city or cinema" }, 400);
+  return c.json(await saveAboutMe(c.env.DB, uid, body));
 });
 
 /** The chat alone, as a file to keep or share: ?format=md|txt|json&tz=Africa/Lagos */
