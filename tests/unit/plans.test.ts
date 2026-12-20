@@ -121,3 +121,14 @@ describe("waitlist", () => {
     expect((await call("/api/waitlist", null, { email: "x@example.test", plan: "pro" })).status).toBe(401);
   });
 });
+
+describe("asking about the plan", () => {
+  it("answers from the record and never pushes Max to upgrade", async () => {
+    const { call } = await withOwner();
+    const reply = (await call("/message", "usr-own", { text: "What plan am I on?" })).body.reply;
+    expect(reply).toMatch(/Max plan/);
+    expect(reply).toMatch(/highest/);
+    expect((await call("/message", "usr-b", { text: "/rule be brief" })).body.reply).toMatch(/Pro and Max/);
+    expect((await call("/message", "usr-own", { text: "/rule be brief" })).body.reply).toMatch(/keep that in mind/);
+  });
+});

@@ -19,6 +19,8 @@ function makeD1() {
 function setup() {
   const db = makeD1();
   db.sql.exec("INSERT INTO users (id, email, name, created_at) VALUES ('usr-a', 'a@example.test', 'A', '2026-01-01')");
+  // New rules need a paid plan.
+  db.sql.exec("CREATE TABLE IF NOT EXISTS user_plans (email TEXT PRIMARY KEY, plan TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0); INSERT INTO user_plans (email, plan) VALUES ('a@example.test', 'pro')");
   const say = async (text: string) => {
     const res = await worker.fetch(
       new Request("https://annie.test/message", { method: "POST", headers: { "content-type": "application/json", cookie: `annie_session=${signSessionToken("usr-a")}` }, body: JSON.stringify({ text }) }),

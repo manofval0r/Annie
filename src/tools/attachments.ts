@@ -11,7 +11,61 @@ const MAX_PDF_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_BYTES = 200 * 1024;
 const TEXT_EXTENSIONS = /\.(?:txt|md|csv|json|log)$/i;
 
-export type AttachmentKind = "image" | "pdf" | "text";
+export type AttachmentKind = "image" | "pdf" | "docx" | "text";
+const MAX_DOCX_XML = 4 * 1024 * 1024;
+
+/** One file out of a zip, unpacked, or null. Stops at `limit` bytes whatever the zip claims. */
+async function unzipOne(data: Uint8Array, wanted: string, limit: number): Promise<Uint8Array | null> {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let end = data.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) return null;
+  let at = view.getUint32(end + 16, true);
+  for (let n = view.getUint16(end + 10, true); n > 0 && at + 46 <= data.length; n--) {
+    const nameLength = view.getUint16(at + 28, true);
+    const name = new TextDecoder().decode(data.subarray(at + 46, at + 46 + nameLength));
+    if (name === wanted) {
+      const local = view.getUint32(at + 42, true);
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      const packed = data.slice(start, start + view.getUint32(at + 20, true));
+      if (view.getUint16(at + 10, true) === 0) return packed.length <= limit ? packed : null;
+      const reader = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+      const out: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > limit) {
+          await reader.cancel();
+          return null;
+        }
+        out.push(value);
+      }
+      return new Uint8Array(await new Blob(out as BlobPart[]).arrayBuffer());
+    }
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return null;
+}
+
+/** The words of a Word document, a line to a paragraph. Null if it cannot be read. */
+export async function docxText(data: Uint8Array): Promise<string | null> {
+  try {
+    const xml = await unzipOne(data, "word/document.xml", MAX_DOCX_XML);
+    if (!xml) return null;
+    const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&" };
+    return new TextDecoder()
+      .decode(xml)
+      .replace(/<\/w:p>/g, "\n")
+      .replace(/<w:(?:tab|br)\b[^>]*>/g, " ")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&(?:lt|gt|quot|apos|amp);/g, (e) => entities[e])
+      .trim();
+  } catch {
+    return null;
+  }
+}
 
 export function sniffKind(data: Uint8Array, name: string): { kind: AttachmentKind; mime: string } | null {
   if (data.length < 1) return null;
@@ -22,6 +76,10 @@ export function sniffKind(data: Uint8Array, name: string): { kind: AttachmentKin
     return { kind: "image", mime: "image/webp" };
   }
   if (startsWith(0x25, 0x50, 0x44, 0x46)) return { kind: "pdf", mime: "application/pdf" };
+  // A Word file is a zip; its name says which sort, and reading it checks the rest.
+  if (startsWith(0x50, 0x4b, 0x03, 0x04) && /\.docx$/i.test(name)) {
+    return { kind: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+  }
   if (TEXT_EXTENSIONS.test(name)) {
     // Plain text only: valid UTF-8 with no control bytes other than tab, newline and carriage return.
     const sample = data.subarray(0, 4096);
@@ -66,10 +124,10 @@ export async function prepareAttachments(
     const name = safeName(f.name);
     const sniffed = sniffKind(f.bytes, f.name);
     if (!sniffed) {
-      errors.push(`${name}: I can only read photos, PDFs and plain text files.`);
+      errors.push(`${name}: I can only read photos, PDFs, Word (.docx) and plain text files.`);
       continue;
     }
-    const limit = sniffed.kind === "image" ? MAX_IMAGE_BYTES : sniffed.kind === "pdf" ? MAX_PDF_BYTES : MAX_TEXT_BYTES;
+    const limit = sniffed.kind === "image" ? MAX_IMAGE_BYTES : sniffed.kind === "pdf" || sniffed.kind === "docx" ? MAX_PDF_BYTES : MAX_TEXT_BYTES;
     if (f.bytes.length > limit) {
       errors.push(`${name}: too large (the limit is ${limit >= 1024 * 1024 ? `${limit / 1024 / 1024} MB` : `${Math.round(limit / 1024)} KB`} for ${sniffed.kind} files).`);
       continue;
@@ -78,6 +136,13 @@ export async function prepareAttachments(
     if (sniffed.kind === "text") {
       const raw = new TextDecoder().decode(f.bytes).slice(0, 4000);
       items.push({ name, kind: "text", text: sanitiseExternalData(raw).clean.slice(0, 3000) });
+    } else if (sniffed.kind === "docx") {
+      const words = await docxText(f.bytes);
+      if (!words) {
+        errors.push(`${name}: I could not read this Word file.`);
+        continue;
+      }
+      items.push({ name, kind: "docx", text: sanitiseExternalData(words.slice(0, 4000)).clean.slice(0, 3000) });
     } else if (sniffed.kind === "pdf") {
       const out = await deps.extractPdf(f.bytes);
       if (!out.ok) {

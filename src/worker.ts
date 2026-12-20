@@ -1,6 +1,6 @@
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
-import { addTokens, joinWaitlist, planOf, preferredName, setPreferredName, spentUp, usageOf, waitlist } from "./core/plans.js";
+import { addTokens, asksAboutPlan, joinWaitlist, planLine, planOf, preferredName, setPreferredName, spentUp, usageOf, waitlist } from "./core/plans.js";
 import { memoryNote, ruleCommand, searchChat } from "./core/recall.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -1374,6 +1374,11 @@ async function runD1Pipeline(
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
+
+  if (!extra.forcedIntent && asksAboutPlan(effectiveInput)) {
+    const line = planLine(await usageOf(db, userId, now));
+    return finish("help", "completed", line.replace("The person is", "You are").replace(" It is the highest plan, so never suggest upgrading.", " That is the highest plan."), { followUps: [] });
+  }
 
   // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
   if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && (process.env.LLM_PROVIDER || "mock").toLowerCase() !== "mock") {

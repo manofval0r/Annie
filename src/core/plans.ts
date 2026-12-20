@@ -97,6 +97,19 @@ export async function setPreferredName(db: D1Database, userId: string, raw: stri
   return name;
 }
 
+const PLAN_NAMES: Record<Plan, string> = { base: "Base", pro: "Pro", max: "Max" };
+
+/** The plan and how much of it is left, in words. */
+export function planLine(u: Awaited<ReturnType<typeof usageOf>>): string {
+  const left = (a: { used: number; limit: number }) => `${Math.max(0, Math.round((1 - a.used / a.limit) * 100))}%`;
+  const top = u.plan === "max" ? " It is the highest plan, so never suggest upgrading." : "";
+  return `The person is on the ${PLAN_NAMES[u.plan]} plan, with ${left(u.day)} of today's usage and ${left(u.week)} of this week's left.${top}`;
+}
+
+/** "What plan am I on?" and the like, answered from the record rather than by a model. */
+export const asksAboutPlan = (text: string) =>
+  /^(?:(?:what|which) plan (?:am i on|do i have|is this)|what(?:'s| is) my (?:plan|usage)|how much (?:usage|of my (?:plan|limit)) (?:do i have |is )?left)\s*[?.!]*$/i.test(text.trim());
+
 export async function joinWaitlist(db: D1Database, userId: string, email: string, plan: string): Promise<"ok" | "bad" | "full"> {
   const address = email.trim().toLowerCase();
   if (address.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(address) || (plan !== "pro" && plan !== "max")) return "bad";
