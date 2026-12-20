@@ -41,6 +41,24 @@ import uniffi.annie_core.Action
 import uniffi.annie_core.Screen
 import uniffi.annie_core.Row as RowData
 
+/** Two square eyes that glance about and blink; her state is their colour. */
+@Composable
+private fun BadgeEyes(colour: Color) {
+    val t = loop(5000)
+    Canvas(Modifier.padding(end = 7.dp).size(17.dp, 7.dp)) {
+        val u = size.height / 8f
+        val shut = t.value in 0.93f..0.97f
+        val look = when { t.value < 0.45f -> 0f; t.value < 0.7f -> 1.5f; else -> -1.5f }
+        for (x in listOf(0f, 12f)) {
+            if (shut) drawRect(colour, Offset(x * u, 4 * u), Size(8 * u, 2 * u))
+            else {
+                drawRect(colour, Offset(x * u, 0f), Size(8 * u, 8 * u))
+                drawRect(Color(0xFF0D0E11), Offset((x + 2.5f + look) * u, 2 * u), Size(3 * u, 5 * u))
+            }
+        }
+    }
+}
+
 /** The mockup's status badge: a dark tag with two ears. */
 @Composable
 fun EarBadge(text: String, dot: Color? = null, modifier: Modifier = Modifier) {
@@ -53,7 +71,7 @@ fun EarBadge(text: String, dot: Color? = null, modifier: Modifier = Modifier) {
         }
         Surface(shape = RoundedCornerShape(10.dp), color = tag, contentColor = Color.White) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (dot != null) Surface(Modifier.padding(end = 7.dp).size(8.dp), shape = RoundedCornerShape(4.dp), color = dot) {}
+                BadgeEyes(dot ?: Color(0xFFF4F6F8))
                 Text(text, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
             }
         }

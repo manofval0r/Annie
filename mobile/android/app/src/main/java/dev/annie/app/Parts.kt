@@ -158,7 +158,7 @@ fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Uni
             }
             card.rows.forEachIndexed { i, row ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                RowView(row, enabled, onAction)
+                if (card.kind == "emails") MailRow(row, enabled, onAction) else RowView(row, enabled, onAction)
             }
             if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
         }

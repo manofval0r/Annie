@@ -82,7 +82,8 @@ fun Cat(height: Dp, modifier: Modifier = Modifier, busy: Boolean = false, asleep
     }
 
     Canvas(
-        modifier
+        // A working Annie does not count: the roaming one is busy with her.
+        (if (busy) modifier else modifier.otherCat())
             .size(with(density) { (WIDTH * scale).toDp() }, with(density) { (HEIGHT * scale).toDp() })
             .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Pet Annie") {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)

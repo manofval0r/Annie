@@ -162,7 +162,7 @@ fun AnnieApp(annie: Annie) {
     val ledges = remember { LedgeBook() }
     androidx.compose.runtime.CompositionLocalProvider(LocalLedges provides ledges) {
     Surface(Modifier.fillMaxSize()) {
-      Box {
+      Box(Modifier.watchTaps(ledges)) {
         Row {
             if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 Spacer(Modifier.weight(1f))
@@ -172,7 +172,7 @@ fun AnnieApp(annie: Annie) {
             Column(Modifier.weight(1f)) {
                 val bar = annie.downloading != null || annie.update != null
                 annie.downloading?.let { UpdateProgress(it) } ?: annie.update?.let { UpdateBar(it, annie.updating, annie::installUpdate) }
-                Box(Modifier.weight(1f).then(if (!bar) Modifier.statusBarsPadding() else Modifier)) {
+                Box(Modifier.weight(1f).then(if (!bar) Modifier.statusBarsPadding() else Modifier).arrive(tab.ordinal)) {
                     when (tab) {
                         Tab.Chat -> ChatScreen(annie, drawer, if (wide || typing) Modifier.imePadding() else Modifier)
                         else -> ListScreen(annie, tab.parts, toChat)
@@ -183,8 +183,12 @@ fun AnnieApp(annie: Annie) {
             }
         }
         UndoBar(annie.clearing, annie.clearingEndsAt, annie::undoClear, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 132.dp, start = 16.dp, end = 16.dp))
-        if (settings) SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot })
-        else TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
+        androidx.compose.animation.AnimatedVisibility(
+            settings,
+            enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(340)) { it / 6 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(340)),
+            exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(240)) { it / 6 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240)),
+        ) { SettingsScreen(annie, { settings = false }, { settings = false; tab = Tab.Autopilot }) }
+        if (!settings) TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
         // Above Settings too, so what a tap there did is always said.
         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().widthIn(max = 560.dp))
         // Roaming Annie, over everything and on every screen. Not over the empty chat, where she already sits large.
@@ -597,19 +601,24 @@ private fun ListScreen(annie: Annie, parts: List<Pair<String, Screen>>, toChat: 
     val groups = if (screen == Screen.AUTOPILOT) data?.sections.orEmpty().map { it.title } else emptyList()
     if (only.isNotEmpty() && only !in groups) only = ""
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        PullToRefreshBox(annie.loading == screen, { annie.load(screen) }, Modifier.fillMaxSize()) {
+        val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+        PullToRefreshBox(
+            annie.loading == screen, { annie.load(screen) }, Modifier.fillMaxSize().arrive(part), pull,
+            // Below the floating pills, where it can be seen.
+            indicator = { PawRefresh(pull, annie.loading == screen, Modifier.align(Alignment.TopCenter).padding(top = 74.dp)) },
+        ) {
             // The list runs under the floating controls; the space at the top is only where it starts.
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 76.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = if (screen == Screen.INTEGRATIONS) 0.dp else 10.dp, end = if (screen == Screen.INTEGRATIONS) 0.dp else 10.dp, top = 76.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (groups.size > 1) item {
                     FlowRow(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                        (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name) { only = name } }
+                        (listOf("") + groups).forEach { name -> Pill(name.ifEmpty { "All" }, only == name, data?.sections?.firstOrNull { it.title == name }?.rows?.size ?: 0) { only = name } }
                     }
                 }
                 if (data?.old == true) item { Text("You're offline. This was saved earlier.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 // Changing things needs a connection; looking and opening doesn't.
                 val enabled: (Action) -> Boolean = { annie.online || it is Action.Open || it is Action.Draft }
                 val sections = data?.sections.orEmpty()
-                if (screen == Screen.AUTOPILOT && only.isEmpty() && sections.any { it.rows.isNotEmpty() }) item { RunningHero(sections) }
+                if (screen == Screen.AUTOPILOT && only.isEmpty() && data != null) item { RunningHero(sections) }
                 if (screen == Screen.INTEGRATIONS) item { IntegrationsWall(sections, enabled, onAction) }
                 else items(sections.filter { only.isEmpty() || it.title == only }) {
                     if (jobs) JobSection(it, screen == Screen.SPENDING, enabled, onAction)

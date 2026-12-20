@@ -1,5 +1,7 @@
 package dev.annie.app
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,9 +92,9 @@ private fun Job(row: RowData, section: String, enabled: (Action) -> Boolean, onA
 
 /** The mockup's filter pill: filled when it is the one showing. */
 @Composable
-fun Pill(label: String, on: Boolean, pick: () -> Unit) {
+fun Pill(label: String, on: Boolean, count: Int = 0, pick: () -> Unit) {
     Surface(pick, Modifier.padding(vertical = 4.dp).ledge("pill-$label").heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
-        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp) }
+        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(if (count > 0) "$label  $count" else label, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp) }
     }
 }
 
@@ -105,11 +107,56 @@ fun RunningHero(sections: List<Section>) {
         Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 20.dp).ledge("hero").clip(RoundedCornerShape(Corner.card))
             .background(Brush.verticalGradient(listOf(Color(0xFF3B2A63), Color(0xFFC0604F), Color(0xFFE9A24A), Color(0xFF5A4A22), Color(0xFF2A2714)))),
     ) {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 70.dp).size(34.dp).background(Color(0xFFFFE3A3), RoundedCornerShape(17.dp)))
+        // Evening: the sun settles and lifts, fireflies come and go.
+        val t = loop(8000)
+        Canvas(Modifier.matchParentSize()) {
+            val u = 1.dp.toPx()
+            val swell = kotlin.math.sin(t.value * 2 * Math.PI).toFloat()
+            drawCircle(Color(0x33FFE3A3), (25 + 4 * swell) * u, Offset(size.width - 87 * u, (52 + 4 * swell) * u))
+            drawCircle(Color(0xFFFFE3A3), 17 * u, Offset(size.width - 87 * u, (52 + 4 * swell) * u))
+            for (i in 0 until 7) {
+                val at = (t.value + i * 0.143f) % 1f
+                val glow = kotlin.math.sin(at * Math.PI).toFloat()
+                drawCircle(Color(0xFFFFF1B8).copy(alpha = glow), 2 * u, Offset(size.width * (0.08f + 0.13f * i) + 8 * u * swell, size.height - (10 + 46 * at + (i % 3) * 8) * u))
+            }
+        }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)) { StillAnnie(96.dp) }
         Column(Modifier.heightIn(min = 160.dp).padding(16.dp)) {
-            Text(if (rows.size == 1) "1 thing running" else "${rows.size} things running", Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
+            Text(when (rows.size) { 0 -> "Nothing running yet"; 1 -> "1 thing running"; else -> "${rows.size} things running" }, Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
             next?.let { Text("Next, ${it.title}", Modifier.widthIn(max = 220.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
+        }
+    }
+}
+
+private fun daysUntil(iso: String?): Long = runCatching {
+    java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate())
+}.getOrDefault(0L)
+
+/** What a group says about itself, in her eyes' colour. */
+private fun say(section: Section): Pair<String, Color?>? = when {
+    section.title.startsWith("Waiting") || section.title.startsWith("Plans") -> "Waiting for your answer" to Color(0xFFF2A93B)
+    section.title == "Watching" -> "On the lookout" to Color(0xFF8FB8FF)
+    section.title == "Automations" -> "Runs by itself" to Color(0xFF4ADE80)
+    section.title == "Reminders" -> "Keeping time" to null
+    else -> null
+}
+
+/** The mockup's countdown tile: the days left, large, over ten pips that run out. */
+@Composable
+private fun Countdown(row: RowData, hue: Color, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier) {
+    var open by rememberSaveable("count", row.title) { mutableStateOf(false) }
+    val days = daysUntil(row.at)
+    Surface({ open = !open }, modifier.ledge("count-${row.title}"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.padding(14.dp)) {
+            Text("$days", fontSize = 46.sp, lineHeight = 48.sp, fontWeight = FontWeight.Black, color = hue)
+            Text("days", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.title, Modifier.padding(top = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+            row.at?.let { Text(shortWhen(it), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val left = (days * 10 / 14).toInt().coerceIn(1, 10)
+                for (i in 0 until 10) Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(if (i < left) hue else MaterialTheme.colorScheme.outlineVariant))
+            }
+            if (open && row.buttons.isNotEmpty()) Buttons(row.buttons, enabled, onAction, Modifier.padding(top = 6.dp))
         }
     }
 }
@@ -140,9 +187,19 @@ fun JobSection(section: Section, money: Boolean, enabled: (Action) -> Boolean, o
             Text("This is what you tell Annie you spent, plus receipts she finds in Gmail. She never sees your bank.", Modifier.padding(top = 10.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }
-        if (section.title.isNotEmpty()) Text(section.title, Modifier.semantics { heading() }, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (section.note.isNotEmpty()) Text(section.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        section.rows.forEach { Job(it, if (money) "Renewals" else section.title, enabled, onAction) }
+        if (section.title.isNotEmpty()) Text(section.title, Modifier.padding(start = 8.dp).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+        if (section.note.isNotEmpty()) Text(section.note, Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!money && section.rows.isNotEmpty()) say(section)?.let { (text, colour) -> EarBadge(text, colour, Modifier.padding(start = 8.dp, top = 6.dp)) }
+        // Things with a day ahead of them count down, two to a line; the rest are cards.
+        val name = if (money) "Renewals" else section.title
+        val (counting, cards) = section.rows.partition { name == "Reminders" && daysUntil(it.at) >= 2 }
+        cards.forEach { Job(it, name, enabled, onAction) }
+        counting.chunked(2).forEach { pair ->
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { i, row -> Countdown(row, HUES[(counting.indexOf(row)) % HUES.size], enabled, onAction, Modifier.weight(1f)) }
+                if (pair.size == 1) Box(Modifier.weight(1f))
+            }
+        }
         if (section.buttons.isNotEmpty()) Buttons(section.buttons, enabled, onAction, Modifier.padding(top = 8.dp))
     }
 }

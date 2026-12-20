@@ -1,5 +1,10 @@
 package dev.annie.app
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import uniffi.annie_core.Screen
@@ -304,10 +309,24 @@ private fun SkySwitch(dark: Boolean, set: (Boolean) -> Unit) {
 @Composable
 fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        Row(Modifier.padding(4.dp)) {
+        // One marker that moves, so the eye can follow it. Its leading edge arrives first and the
+        // trailing edge catches up, which stretches it like a cat as it goes.
+        val at = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
+        var was by remember { mutableIntStateOf(at) }
+        val forward = at >= was
+        SideEffect { was = at }
+        val quick = tween<Float>(260, easing = CubicBezierEasing(0.3f, 0.9f, 0.4f, 1f))
+        val slow = tween<Float>(440, easing = CubicBezierEasing(0.3f, 1.1f, 0.4f, 1f))
+        val left by animateFloatAsState(at.toFloat(), if (forward) slow else quick, label = "left")
+        val right by animateFloatAsState(at + 1f, if (forward) quick else slow, label = "right")
+        val mark = MaterialTheme.colorScheme.primary
+        Row(Modifier.padding(4.dp).drawBehind {
+            val w = size.width / options.size
+            drawRoundRect(mark, Offset(left * w, 0f), Size((right - left) * w, size.height), CornerRadius(20.dp.toPx()))
+        }) {
             options.forEach { (v, label) ->
                 val on = v == current
-                Surface({ set(v) }, Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(20.dp), color = if (on) MaterialTheme.colorScheme.primary else Color.Transparent, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                Surface({ set(v) }, Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(20.dp), color = Color.Transparent, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
                     Box(contentAlignment = Alignment.Center) { Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
                 }
             }
