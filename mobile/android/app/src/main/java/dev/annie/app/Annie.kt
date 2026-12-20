@@ -215,6 +215,13 @@ class Annie private constructor(private val context: Context) {
         null
     }
 
+    /** The server writes a whole document before it answers, so say what she is doing meanwhile. */
+    private fun writingStep(text: String): String? {
+        val kind = Regex("\\b(pdf|word (doc|document|file)|docx)\\b", RegexOption.IGNORE_CASE).find(text)?.value ?: return null
+        if (!Regex("\\b(make|create|write|put|turn|save|export|draft|give|send)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
+        return if (kind.equals("pdf", true)) "Writing your PDF" else "Writing your Word file"
+    }
+
     fun send(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -223,7 +230,7 @@ class Annie private constructor(private val context: Context) {
             finishClear()
             work { session.write(clean, now(), zone()) }
             messages = shown()
-            if (working == null) deliver()
+            if (working == null) withProgress(writingStep(clean) ?: "Thinking") { session.deliver(it) }
         }
     }
 
@@ -262,7 +269,7 @@ class Annie private constructor(private val context: Context) {
         }
     }
 
-    private suspend fun deliver() = withProgress { session.deliver(it) }
+    private suspend fun deliver() = withProgress(block = session::deliver)
 
     private fun decide(text: String) {
         if (!online) {
@@ -276,8 +283,8 @@ class Annie private constructor(private val context: Context) {
         run { withProgress { session.decide(text, now(), zone(), it) } }
     }
 
-    private suspend fun withProgress(block: (Progress) -> Unit) {
-        working = Working()
+    private suspend fun withProgress(step: String = "Thinking", block: (Progress) -> Unit) {
+        working = Working(step)
         try {
             work { block(Report()) }
         } catch (e: AnnieException.Offline) {
@@ -287,11 +294,11 @@ class Annie private constructor(private val context: Context) {
             messages = shown()
         }
         // Written while that was sending, so the sender may already have looked.
-        if (online && messages.any { it.waiting }) withProgress(block)
+        if (online && messages.any { it.waiting }) withProgress(block = block)
     }
 
     private inner class Report : Progress {
-        override fun started(runId: String) = onMain { working = working?.copy(runId = runId, step = "Thinking", text = "") }
+        override fun started(runId: String) = onMain { working = working?.copy(runId = runId, text = "") }
         override fun step(text: String) = onMain { working = working?.copy(step = text) }
         override fun text(more: String) = onMain { working = working?.let { it.copy(text = it.text + more) } }
     }

@@ -62,6 +62,15 @@ private fun DrawScope.coins(t: Float) {
     drawLine(Color(0xFFB97F14), Offset(74 * u, (y - 10) * u), Offset(74 * u, (y + 10) * u), 3.5f * u, StrokeCap.Round)
 }
 
+private fun DrawScope.document(t: Float) {
+    val u = u()
+    translate(top = 2.5f * u * wave(t)) {
+        drawPath(Path().apply { moveTo(24 * u, 10 * u); lineTo(62 * u, 10 * u); lineTo(80 * u, 28 * u); lineTo(80 * u, 90 * u); lineTo(24 * u, 90 * u); close() }, CREAM)
+        drawPath(Path().apply { moveTo(62 * u, 10 * u); lineTo(62 * u, 28 * u); lineTo(80 * u, 28 * u); close() }, Color(0xFFFFC24D))
+        for (i in 0..2) drawLine(Color(0xFF14161B), Offset(34 * u, (42 + i * 12) * u), Offset((if (i == 2) 56f else 68f) * u, (42 + i * 12) * u), 5 * u, StrokeCap.Round)
+    }
+}
+
 private fun DrawScope.envelope(t: Float) {
     val u = u()
     translate(top = 2.5f * u * wave(t)) {
@@ -147,6 +156,7 @@ private fun sceneFor(card: Card): Scene? = when (card.kind) {
     }
     "calendar", "plan", "briefing" -> Scene(0xFF7A3B10, 0xFFC0604F, { page(it) })
     "search" -> Scene(0xFF0F4757, 0xFF1D7F95, { lens(it) })
+    "file" -> Scene(0xFF163F3A, 0xFF2C7A6B, { document(it) })
     "subscriptions" -> Scene(0xFF5A3A08, 0xFF8A5A0B, { coins(it) })
     else -> null
 }

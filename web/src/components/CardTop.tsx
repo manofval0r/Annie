@@ -23,6 +23,18 @@ const coins = (
 );
 
 const SCENES = {
+  file: {
+    from: "#163F3A",
+    to: "#2C7A6B",
+    art: (
+      <g className="cm-bob">
+        <path d="M24 10h38l18 18v62H24Z" fill={CREAM} />
+        <path d="M62 10v18h18Z" fill={GOLD} />
+        <path d="M34 42h34M34 54h34M34 66h22" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+        <circle className="cm-pulse" cx="72" cy="74" r="7" fill="#E0533F" />
+      </g>
+    ),
+  },
   money: { from: "#0F3D2E", to: "#1F6B45", art: coins },
   spend: { from: "#5A3A08", to: "#8A5A0B", art: coins },
   mail: {

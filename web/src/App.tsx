@@ -130,6 +130,9 @@ function isQuickFillerTurn(prompt: string, reply?: ChatMessage): boolean {
 
 function inferWorkingStatus(text: string): string {
   const lower = text.toLowerCase();
+  // The server writes a whole document before it answers, so say what she is doing meanwhile.
+  const document = /\b(pdf|word (doc|document|file)|docx)\b/.exec(lower);
+  if (document && /\b(make|create|write|put|turn|save|export|draft|give|send)\b/.test(lower)) return document[1] === "pdf" ? "Writing your PDF..." : "Writing your Word file...";
   if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Arming background watcher...";
   if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening headless Chromium...";
   if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Negotiating via A2A v1.0...";
