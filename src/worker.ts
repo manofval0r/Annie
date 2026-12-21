@@ -1673,6 +1673,19 @@ async function runD1Pipeline(
       // non-fatal conflict check
     }
 
+    const duplicate = await db
+      .prepare("SELECT id FROM reminders WHERE user_id = ? AND lower(title) = lower(?) AND event_at = ? AND status = 'scheduled' LIMIT 1")
+      .bind(userId, title, eventAt)
+      .first<{ id: string }>()
+      .catch(() => null);
+    if (duplicate) {
+      return finish(parsed.intent, "completed", `**${title}** is already set for **${formatHumanDate(eventAt, now, timeZone)}**. I did not add another.`, {
+        reminderId: duplicate.id,
+        usedTools: ["Reminders"],
+        uiCard: reminderCard(duplicate.id, title, eventAt, timeZone),
+      });
+    }
+
     await db
       .prepare(
         `INSERT INTO reminders (id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id, ics_artifact_id, status)
@@ -3118,7 +3131,10 @@ async function runD1Pipeline(
         const coords = await resolvePlaceCoordsD1(db, ask.place);
         if (coords) where = { lat: coords.lat, lon: coords.lon, name: ask.place };
       } else {
-        const home = await db
+        const aboutCity = (await aboutMe(db, userId).catch(() => ({ city: "" }))).city;
+        const cityCoords = aboutCity ? await resolvePlaceCoordsD1(db, aboutCity) : null;
+        if (cityCoords) where = { lat: cityCoords.lat, lon: cityCoords.lon, name: aboutCity };
+        const home = where ? null : await db
           .prepare("SELECT lat, lon, address FROM saved_places WHERE user_id = ? AND label = 'home'")
           .bind(userId)
           .first<{ lat: number; lon: number; address: string }>()
@@ -3573,8 +3589,8 @@ async function runD1Pipeline(
             : `I opened **[${browsed.title}](${browsed.url})** in my cloud browser, but it's on the **Sign In** page — Cloudflare's headless browser doesn't share your local Chrome cookies.\n\nUse **Sign In & Save Session** in the card below once for **${targetDomain}**. I'll encrypt your session with AES-256-GCM and reuse it automatically on future tasks.${qNote}`;
       } else {
         const synth = await generateQuickReply(
-          `The user asked: "${sanitised.clean}".\nI just visited ${browsed.url} (${browsed.title}) via ${modeLabel}${browsed.usedSavedSession ? " using their saved signed-in session" : ""}.\nExtracted page text:\n${browsed.summary}\n\nAnswer the user's request directly using the conversation context and what was found on this page (do not dump raw navbar links).`,
-          conversationCtx
+          `The user asked: "${sanitised.clean}".\nI just visited ${browsed.url} (${browsed.title}) via ${modeLabel}${browsed.usedSavedSession ? " using their saved signed-in session" : ""}.\nExtracted page text:\n${browsed.summary}\n\nAnswer the user's request using ONLY the page text above. If the page does not say it, say you cannot see it on the page. Do not use anything said earlier in the chat, and do not add facts from memory (do not dump raw navbar links).`,
+          { ...conversationCtx, history: [] }
         );
         replyText =
           synth?.text ||

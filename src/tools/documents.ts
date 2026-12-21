@@ -28,7 +28,8 @@ export function askedDocument(text: string): { format: DocFormat; fromLast: bool
   if (!makes || (word === "word" && !/\b(?:as|in|into|to)\s+word\b/i.test(t))) return null;
   return {
     format: word === "pdf" ? "pdf" : "docx",
-    fromLast: /\b(?:that|this|it|your (?:last )?(?:answer|reply))\b(?!\s+(?:is|about)\b)/i.test(t) && /\b(?:as|into|in|to)\b/i.test(t),
+    // Only a short "put that in a PDF" points at the last answer. A long request carries its own content.
+    fromLast: t.split(/\s+/).length <= 10 && /\b(?:that|this|it|your (?:last )?(?:answer|reply))\b(?!\s+(?:is|about)\b)/i.test(t) && /\b(?:as|into|in|to)\b/i.test(t),
   };
 }
 
