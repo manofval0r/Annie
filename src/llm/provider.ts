@@ -1,3 +1,4 @@
+import { answeredBy, chatFetch, forgetRests } from "./switch.js";
 import { followedRelease } from "../tools/automations.js";
 import { askedEmail, followUpEmail } from "../tools/gmail-read.js";
 import * as chrono from "chrono-node";
@@ -770,6 +771,7 @@ const providerCooldownUntil = new Map<"groq" | "gemini", number>();
 
 export function resetProviderCooldowns(): void {
   providerCooldownUntil.clear();
+  forgetRests();
 }
 
 function isCoolingDown(provider: "groq" | "gemini", nowMs = Date.now()): boolean {
@@ -1195,8 +1197,7 @@ async function callOpenAiCompat(
   rawText: string,
   now: Date,
   signal?: AbortSignal,
-  ctx?: ConversationContext,
-  spare = false
+  ctx?: ConversationContext
 ): Promise<ParsedIntent | null> {
   if (signal?.aborted) throw new Error("killed_by_user");
   const rawBase =
@@ -1210,12 +1211,9 @@ async function callOpenAiCompat(
   if (provider === "groq" && !apiKey) return null;
 
   // Choosing the right tool is the hardest call here, so it gets the larger model; replies keep GROQ_MODEL.
-  const replyModel = (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim();
-  const model =
+  let model =
     provider === "groq"
-      ? spare
-        ? replyModel
-        : (process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b").trim()
+      ? (process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b").trim()
       : (process.env.OLLAMA_MODEL || "qwen3:4b").trim();
 
   const started = Date.now();
@@ -1224,7 +1222,7 @@ async function callOpenAiCompat(
 
   let content: string | undefined;
   try {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await (provider === "groq" ? chatFetch : fetch)(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1244,13 +1242,12 @@ async function callOpenAiCompat(
       redirect: "manual",
     });
     if (!res.ok) {
-      // Each model has its own small daily allowance, so a used-up router model hands over to the reply one.
-      if (provider === "groq" && res.status === 429 && !spare && model !== replyModel) return callOpenAiCompat(provider, rawText, now, signal, ctx, true);
       if (provider === "groq" && (res.status === 429 || res.status >= 500)) markCooldown("groq");
       return null;
     }
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number } };
     content = data.choices?.[0]?.message?.content;
+    model = answeredBy(res) ?? model;
     count(ctx, data.usage?.total_tokens, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
@@ -1516,7 +1513,7 @@ export async function generateQuickReply(
       if (/gpt-oss|deepseek|qwen/i.test(model)) {
         payload.reasoning_effort = "low";
       }
-      const res = await fetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
+      const res = await chatFetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
         body: JSON.stringify(payload),
@@ -1880,7 +1877,7 @@ export async function planBrowserAction(
     const url = resolveAiGatewayUrl("groq", "openai/v1/chat/completions");
     if (isUrlAllowed(url).allowed) {
       try {
-        const res = await fetch(url, {
+        const res = await chatFetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
           body: JSON.stringify({
@@ -1997,7 +1994,7 @@ export async function compileAutomationWithLlm(
   if (groqKey && !isCoolingDown("groq")) {
     const model = (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim();
     try {
-      const res = await fetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
+      const res = await chatFetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
         body: JSON.stringify({
