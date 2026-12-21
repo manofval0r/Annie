@@ -1144,9 +1144,16 @@ export function enrichIntentParams(
   return intent;
 }
 
+/** "Mon 21 Dec, Tue 22 Dec, ...": a weekday name means the next one in this list, never a day that has passed. */
+export function upcomingDays(currentDate?: string): string {
+  const start = currentDate ? new Date(`${currentDate}T12:00:00Z`) : null;
+  if (!start || Number.isNaN(start.getTime())) return "";
+  return Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + (i + 1) * 86_400_000).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })).join(", ");
+}
+
 function buildContextPrefix(ctx?: ConversationContext): string {
   const parts: string[] = [];
-  if (ctx?.currentDate) parts.push(`Today: ${ctx.currentDate}${ctx.timeZone ? ` (time zone ${ctx.timeZone})` : ""}`);
+  if (ctx?.currentDate) parts.push(`Today: ${ctx.currentDate}${ctx.timeZone ? ` (time zone ${ctx.timeZone})` : ""}. The next 7 days: ${upcomingDays(ctx.currentDate)}. A weekday name means the next one listed here.`);
   if (ctx?.location) parts.push(`Home: ${ctx.location}`);
   if (ctx?.channel) parts.push(`Channel: ${ctx.channel}`);
   if (ctx?.connectedProviders && ctx.connectedProviders.length > 0) {
@@ -1620,6 +1627,7 @@ function buildGroundedSearchSystemPrompt(ctx?: ConversationContext): string {
   const { iso, human } = formatReadableDate(ctx?.currentDate);
   const dateNote =
     ` TODAY'S EXACT DATE: ${human} (${iso}, ${ctx?.timeZone || "UTC"}).` +
+    ` THE NEXT 7 DAYS: ${upcomingDays(ctx?.currentDate)}. A weekday name ("Saturday") means the next one listed, never a day that has passed.` +
     ` STRICT TEMPORAL RULE: Any event, movie release, or date strictly BEFORE ${iso} has ALREADY PASSED — NEVER recommend or list past months/dates as "upcoming", "soon", or "coming out".`;
   const locationNote = ctx?.location
     ? ` User's location: ${ctx.location}. Tailor local recommendations (cinemas, showtimes, venues, events) to this area when relevant.`

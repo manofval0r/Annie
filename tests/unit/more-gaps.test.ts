@@ -11,3 +11,18 @@ describe("following a release", () => {
     expect(followedRelease("tell me when you're free")).toBeNull();
   });
 });
+
+import { askedDocument } from "../../src/tools/documents.js";
+import { upcomingDays } from "../../src/llm/provider.js";
+
+describe("log batch 1", () => {
+  it("a long document request is not the last answer", () => {
+    expect(askedDocument("Write a letter to Carl in docx, briefing him on how good the movie was. Make up my experience so he thinks I watched it")?.fromLast).toBe(false);
+    expect(askedDocument("put that in a PDF")?.fromLast).toBe(true);
+    expect(askedDocument("turn that into a Word document")?.fromLast).toBe(true);
+  });
+  it("lists the next seven days so Saturday is never in the past", () => {
+    expect(upcomingDays("2026-12-20")).toContain("Sat 26 Dec");
+    expect(upcomingDays("2026-12-20")).not.toContain("Sat 19 Dec");
+  });
+});
