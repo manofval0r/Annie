@@ -1557,9 +1557,13 @@ async function runD1Pipeline(
     });
   }
 
+  // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
+  const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
   const parsed = extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
-    : resolvedFollowUp?.intentHint === "web_search"
+    : plainReminder?.intent === "schedule_reminder"
+      ? { intent: plainReminder.intent, confidence: plainReminder.confidence, params: plainReminder.params, meta: undefined }
+      : resolvedFollowUp?.intentHint === "web_search"
       ? { intent: "web_search" as const, confidence: 0.96, params: { query: effectiveInput }, meta: undefined }
       : await parseIntent(effectiveInput, undefined, now, conversationCtx);
   await notifyUserHub(userHub, userId, {
