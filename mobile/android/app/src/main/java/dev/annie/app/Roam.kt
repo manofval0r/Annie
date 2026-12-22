@@ -19,6 +19,8 @@ class Ledge(val key: String) {
     var pxRight = 0f
     var pxTop = 0f
     var alive = true
+    /** Below the input bar, so out of sight. Set by RoamBrain.sync. */
+    var hidden = false
 
     // The same place in units, filled by RoamBrain.sync. Tests set these directly.
     var left = 0.0
@@ -107,13 +109,13 @@ object Router {
     const val MARGIN = 0.35
     const val MAX_REACH = 4.0
     /** The most a hop climbs. `jump_up` climbs 3.0 of her units. */
-    const val MAX_RISE = 3.0
+    const val MAX_RISE = 4.0
     /** Going up she steps down a little; going to the input bar she may drop further. */
     const val DROP_CLIMB = 1.0
     const val DROP_FREE = 12.0
     const val MIN_WIDTH = 1.0
 
-    fun usable(l: Ledge, ceiling: Double) = l.alive && l.top >= ceiling && l.width >= MIN_WIDTH
+    fun usable(l: Ledge, ceiling: Double) = l.alive && !l.hidden && l.top >= ceiling && l.width >= MIN_WIDTH
 
     private fun lo(l: Ledge) = if (l.width < 2 * MARGIN) (l.left + l.right) / 2 else l.left + MARGIN
     private fun hi(l: Ledge) = if (l.width < 2 * MARGIN) (l.left + l.right) / 2 else l.right - MARGIN
@@ -156,7 +158,15 @@ object Router {
             val ax = at[a] ?: a.left
             for (b in ledges) {
                 if (b in done || !usable(b, ceiling)) continue
-                val h = hop(a, b, ax, maxRise, maxDrop) ?: continue
+                val straight = hop(a, b, ax, maxRise, maxDrop) ?: continue
+                // Not straight up or down: she lands a stride or two along, at a spot she fancies this time.
+                val fancy = (taste[b.key] ?: 0.6) / 1.2
+                val h = if (abs(straight.landX - straight.takeX) < 0.3 && b.width > 2 * MARGIN) {
+                    val spot = lo(b) + (hi(b) - lo(b)) * (0.12 + 0.76 * fancy)
+                    val run = 1.2 + 1.2 * fancy
+                    val land = if (spot >= straight.takeX) min(straight.takeX + run, hi(b)) else max(straight.takeX - run, lo(b))
+                    Hop(a, b, straight.takeX, land)
+                } else straight
                 val c = best + abs(h.takeX - ax) + 2.0 + 0.5 * h.d + (if (b.width < 3.0) -0.5 else 0.0) + (taste[b.key] ?: 0.0)
                 if (c < (cost[b] ?: Double.MAX_VALUE)) { cost[b] = c; via[b] = h; at[b] = h.landX }
             }

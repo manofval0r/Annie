@@ -97,7 +97,7 @@ fun Buttons(buttons: List<Button>, enabled: (Action) -> Boolean, onAction: (Acti
                 colors = colors,
                 border = if (primary) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                modifier = (if (fill) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).padding(vertical = 4.dp),
+                modifier = (if (fill) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).padding(vertical = 4.dp).ledge("b-${b.label}-${uniqueKey()}"),
             ) { Text(b.label) }
         }
     }

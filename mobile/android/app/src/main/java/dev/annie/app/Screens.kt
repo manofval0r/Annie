@@ -406,7 +406,7 @@ internal fun rowKeys(rows: List<Any>): List<String> {
 private fun Chips(texts: List<String>, enabled: Boolean, send: (String) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         texts.forEach { t ->
-            Surface({ send(t) }, Modifier.padding(vertical = 4.dp).heightIn(min = 48.dp), enabled, RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
+            Surface({ send(t) }, Modifier.padding(vertical = 4.dp).ledge("chip-$t").heightIn(min = 48.dp), enabled, RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) { Text(t, style = MaterialTheme.typography.labelLarge) }
             }
         }
@@ -456,8 +456,8 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
         FormattedText(m.blocks, onSend = if (annie.working == null) annie::send else null)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
-            if (card.kind == "secure_login") SecureLoginCard(card.title, card.meta, annie, Modifier.padding(top = 12.dp))
-            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.ledge("card-${m.id}").padding(top = 12.dp))
+            if (card.kind == "secure_login") SecureLoginCard(card.title, card.meta, annie, Modifier.padding(top = 12.dp).ledge("card-${m.id}"))
+            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp).ledge("card-${m.id}"))
         }
         if (newest && annie.working == null) TextButton({ annie.send("Not what I meant") }) { Text("Not what I meant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))
