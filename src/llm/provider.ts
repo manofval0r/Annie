@@ -570,6 +570,9 @@ export function parseIntentDeterministic(rawText: string, now = new Date(), tz =
       .replace(/^(?:can\s+you\s+|could\s+you\s+|please\s+)?/i, "")
       .replace(/^(?:remind\s+me\s+(?:to|that|about|of)?\s*|add\s+(?:to\s+(?:my\s+)?(?:google\s+)?calendar:?\s*)?|schedule\s+(?:a\s+|an\s+)?)/i, "")
       .replace(/^(?:i\s+have\s+(?:a|an)?\s*)/i, "")
+      .replace(/^(?:in\s+\d+\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?)|next\s+(?:week|month|weekend)|this\s+weekend|tomorrow|today|tonight)\s+(?:to\s+|that\s+|about\s+)?/i, "")
+      .replace(/\s+(?:in|within)\s+\d+\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\b.*$/i, "")
+      .replace(/\s+(?:next|this)\s+(?:week|month|weekend)\b.*$/i, "")
       .replace(/\s+(?:on|at|by|for)\s+(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d{2})?\s*(?:am|pm)?).*$/i, "")
       .replace(/\s+(?:today|tomorrow|tonight)\b.*$/i, "")
       .replace(/[?!.]+$/, "")
@@ -829,6 +832,12 @@ export function parseNonNegatedDate(rawText: string, now: Date, tz = "UTC"): Dat
     if (hasExplicitDay || !hasBareOrdinal) {
       const last = lastRes.start.date();
       if (Number.isFinite(last.getTime())) {
+        // "in 10 days" and "next week" name a day, not a time: 9:00 in the morning, not the minute it was said.
+        if (!lastRes.start.isCertain("hour") && /\b(?:in\s+\d+\s*(?:days?|weeks?|months?)|next\s+(?:week|month)|this\s+weekend)\b/i.test(lastRes.text)) {
+          const wall = new Date(last.getTime() + offsetNow);
+          wall.setUTCHours(9, 0, 0, 0);
+          return fromWall(wall, tz);
+        }
         // "in 2 hours" or a named zone is exact. A clock time follows the offset of its own day.
         return lastRes.start.isCertain("timezoneOffset") ? last : fromWall(new Date(last.getTime() + offsetNow), tz);
       }

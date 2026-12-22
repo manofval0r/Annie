@@ -26,3 +26,17 @@ describe("log batch 1", () => {
     expect(upcomingDays("2026-12-20")).not.toContain("Sat 19 Dec");
   });
 });
+
+import { parseIntentDeterministic } from "../../src/llm/provider.js";
+
+describe("reminders from plain words", () => {
+  const now = new Date("2026-12-22T08:51:00Z");
+  const read = (t: string) => parseIntentDeterministic(t, now, "Africa/Lagos")!.params as { title: string; eventAt: string };
+  it("keeps the time phrase out of the title", () => {
+    expect(read("remind me to renew passport in 10 days").title).toBe("Renew passport");
+    expect(read("remind me next week to pay rent").title).toBe("Pay rent");
+  });
+  it("puts a day with no clock time at 9 in the morning", () => {
+    expect(read("remind me to renew passport in 10 days").eventAt).toBe("2027-01-01T08:00:00.000Z");
+  });
+});
