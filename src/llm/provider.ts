@@ -2022,3 +2022,33 @@ export async function compileAutomationWithLlm(
 
   return null;
 }
+
+/** One JSON-answering model call for the agent loop. Falls through the free models via chatFetch; null when none answers. */
+export async function callJsonModel(system: string, user: string, signal?: AbortSignal): Promise<string | null> {
+  const key = (process.env.GROQ_API_KEY || "").trim();
+  if (!key || (process.env.LLM_PROVIDER || "").toLowerCase() === "mock") return null;
+  try {
+    const res = await chatFetch(resolveAiGatewayUrl("groq", "openai/v1/chat/completions"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim(),
+        temperature: 0.1,
+        max_tokens: 1800,
+        reasoning_effort: "low",
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+      }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
+      redirect: "manual",
+    });
+    if (!res.ok) return null;
+    return ((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? null;
+  } catch {
+    if (signal?.aborted) throw new Error("killed_by_user");
+    return null;
+  }
+}
