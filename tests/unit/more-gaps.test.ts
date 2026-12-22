@@ -40,3 +40,13 @@ describe("reminders from plain words", () => {
     expect(read("remind me to renew passport in 10 days").eventAt).toBe("2027-01-01T08:00:00.000Z");
   });
 });
+
+import { plainText } from "../../src/core/plain-text.js";
+
+describe("notification text", () => {
+  it("has no markdown marks", () => {
+    expect(plainText("**Call Mom** is at *6:00 PM*.\n\n- see [the card](https://x.test/a)\n- _Done · Google Calendar_")).toBe("Call Mom is at 6:00 PM. · see the card · Done · Google Calendar");
+    expect(plainText("## Brief\n| a | b |\n|---|---|\n| 1 | 2 |")).toBe("Brief · a b · 1 2");
+    expect(plainText("x".repeat(300)).length).toBe(200);
+  });
+});
