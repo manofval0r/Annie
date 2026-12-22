@@ -1,8 +1,9 @@
+import { needsAgent, runAgent, type AgentStep } from "./core/agent.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
 import { actionReceipt } from "./core/receipts.js";
-import { deleteGoogleCalendarEvent } from "./tools/google.js";
+import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
 import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
@@ -85,6 +86,7 @@ import {
   generateQuickReply,
   parseIntentDeterministic,
   parseIntent,
+  callJsonModel,
   planBrowserAction,
   searchWithGeminiGrounding,
   searchWithGroqBrowserSearch,
@@ -940,6 +942,8 @@ async function runD1Pipeline(
     onDelta?: (chunk: string) => void;
     onRun?: (runId: string) => void;
     onStep?: (intent: string) => void;
+    /** Steps of a multi-tool task, for a live progress flow: [{label, state: done|doing|waiting}]. */
+    onProgress?: (steps: AgentStep[]) => void;
     forcedIntent?: { intent: IntentName; confidence: number; params: Record<string, unknown> };
     extraSuspicions?: string[];
   } = {}
@@ -1460,6 +1464,68 @@ async function runD1Pipeline(
   }
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
+  if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && needsAgent(effectiveInput)) {
+    const dayMs = 24 * 3600_000;
+    const dayStart = localDayStart(now, timeZone);
+    const agent = await runAgent({
+      task: effectiveInput,
+      today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
+      call: (system, user) => callJsonModel(system, user),
+      onProgress: extra.onProgress,
+      tools: {
+        calendar: async (range) => {
+          const [from, to] = range === "today" ? [0, 1] : range === "tomorrow" ? [1, 2] : range === "week" ? [0, 7] : [0, 30];
+          const start = new Date(dayStart.getTime() + from * dayMs).toISOString();
+          const end = new Date(dayStart.getTime() + to * dayMs).toISOString();
+          const g = await fetchGoogleCalendarEventsD1(db, userId, start, end, now, timeZone);
+          if (!g.connected) return "Google Calendar is not connected, so only Annie's own reminders can be listed.";
+          const rems = await db
+            .prepare("SELECT title, event_at AS eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at LIMIT 10")
+            .bind(userId, start, end)
+            .all<{ title: string; eventAt: string }>()
+            .catch(() => ({ results: [] as Array<{ title: string; eventAt: string }> }));
+          const lines = [
+            ...g.events.map((e) => `${e.timeLabel}: ${e.title}`),
+            ...rems.results.filter((r) => !g.events.some((e) => e.title.toLowerCase() === r.title.toLowerCase())).map((r) => `${formatHumanDate(r.eventAt, now, timeZone)}: ${r.title}`),
+          ];
+          return lines.length ? lines.join("\n") : `Nothing on the calendar for ${range}.`;
+        },
+        email: async (query) => {
+          let token = await getGoogleTokenD1(db, userId, "google_gmail");
+          if (!token) return "Gmail is not connected.";
+          if (token.startsWith("sandbox")) return "Gmail is in demo mode, so there are no real emails to search.";
+          let hits = await searchGmailMessages(token, query, 6);
+          if (hits === null) {
+            token = (await refreshGoogleTokenD1(db, userId, "google_gmail")) || token;
+            hits = (await searchGmailMessages(token, query, 6)) ?? [];
+          }
+          return hits.length ? hits.map((h) => `${h.date} | ${h.from} | ${h.subject} | ${h.snippet}`).join("\n") : `No emails matched "${query}".`;
+        },
+        search: async (query) => {
+          const r = await searchWebOpen(query);
+          const lines = r.results.slice(0, 5).map((x) => `${x.title}: ${x.snippet} (${x.url})`);
+          return [r.abstract, ...lines].filter(Boolean).join("\n") || "The search found nothing.";
+        },
+        document: async (title, markdown, format) => {
+          const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${format}`;
+          const data = format === "pdf" ? makePdf(title, markdown) : makeDocx(title, markdown);
+          const id = await saveDocument(db, userId, name, format, data, now);
+          const url = `https://anny-bre.pages.dev/files/${id}`;
+          if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[format]);
+          return { text: `Made ${name}.`, file: { name, url, format } };
+        },
+      },
+    }).catch(() => null);
+    if (agent) {
+      const tool: Record<string, string> = { calendar: "Calendar", email: "Gmail", search: "Web search", document: "Documents" };
+      return finish("help", "completed", agent.answer + (agent.file ? `\n\nI made [${agent.file.name}](${agent.file.url}). The link works for 7 days.` : ""), {
+        usedTools: agent.used.map((u) => tool[u] ?? u),
+        followUps: [],
+        ...(agent.file ? { uiCard: { type: "file", name: agent.file.name, format: agent.file.format, url: agent.file.url } } : {}),
+      });
+    }
+  }
+
   const doc = !extra.forcedIntent ? askedDocument(effectiveInput) : null;
   if (doc) {
     const last = doc.fromLast
@@ -5543,6 +5609,7 @@ app.post("/message", async (c) => {
             origin,
             onRun: (runId) => emit("run", { runId }),
             onStep: (intent) => emit("step", { intent }),
+            onProgress: (steps) => emit("progress", { steps }),
             onDelta: (chunk) => emit("delta", { text: chunk }),
           });
           emit("done", result);

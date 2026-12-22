@@ -741,7 +741,8 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
     el.setAttribute("data-annie-ref", String(ref));
     const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
     const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
-    const value = type === "password" ? "" : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
+    const secretish = type === "password" || /pass|pwd|secret|otp|pin/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
+    const value = secretish ? (el.value ? "(filled)" : "") : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
     elements.push({ ref, role, label: label || tag, tag, type, href, value });
     ref += 1;
   }
