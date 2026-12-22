@@ -54,8 +54,8 @@ class RoamTest {
 
     @Test fun hopsRefuseWhatIsTooHighOrTooFar() {
         val a = ledge("a", 0.0, 6.0, 20.0)
-        assertNull(Router.hop(a, ledge("up", 0.0, 6.0, 16.9)))           // 3.1 up
-        assertTrue(Router.hop(a, ledge("ok", 0.0, 6.0, 17.1)) != null)   // 2.9 up
+        assertNull(Router.hop(a, ledge("up", 0.0, 6.0, 15.9)))           // 4.1 up
+        assertTrue(Router.hop(a, ledge("ok", 0.0, 6.0, 16.1)) != null)   // 3.9 up
         assertNull(Router.hop(a, ledge("far", 11.0, 15.0, 19.0)))        // gap of 4.65
         assertNull(Router.hop(a, ledge("down", 0.0, 6.0, 21.5)))         // 1.5 down, not when climbing
         assertTrue(Router.hop(a, ledge("down", 0.0, 6.0, 21.5), 3.0, Router.MAX_RISE, Router.DROP_FREE) != null)
@@ -177,6 +177,13 @@ class RoamTest {
 
     // ---- the brain, with a stand-in clock
 
+    /** She gets there at some point; once there she does not stay put, she wanders off and comes back. */
+    private fun reaches(b: RoamBrain, key: String, seconds: Double, step: Double = 1.0 / 60): Boolean {
+        var t = 0.0
+        while (t < seconds) { b.tick(step); t += step; if (b.on?.key == key) return true }
+        return false
+    }
+
     private fun run(b: RoamBrain, seconds: Double, step: Double = 1.0 / 60) { var t = 0.0; while (t < seconds) { b.tick(step); t += step } }
 
     private fun brainOn(l: List<Ledge>, seed: Int = 1) = RoamBrain(Random(seed)).also { it.ledges = l; it.ceiling = 0.0 }
@@ -214,7 +221,7 @@ class RoamTest {
 
     @Test fun shesThinksAtTheInputBarWhileAnnieWorksThenIsPleased() {
         val l = stairs(); val b = brainOn(l)
-        run(b, 90.0); assertEquals("top", b.on?.key)
+        assertTrue(reaches(b, "top", 90.0))
         b.working = true
         run(b, 0.3); assertEquals(Anim.THINK, b.row)                    // starts thinking wherever she is
         run(b, 60.0)
@@ -222,12 +229,13 @@ class RoamTest {
         assertTrue(b.row == Anim.THINK || b.row == Anim.TYPE)
         b.working = false
         run(b, 0.2); assertEquals(Anim.PLEASED, b.row)
-        run(b, 1.6 + 2.4 + 1.5); run(b, 90.0)
-        assertEquals("top", b.on?.key)                                   // climbs again
+        run(b, 1.6 + 2.4 + 1.5)
+        assertTrue(reaches(b, "top", 90.0))                              // climbs again
     }
 
     @Test fun tapMakesHerPurr() {
         val b = brainOn(stairs()); run(b, 90.0)
+        while (b.row == Anim.JUMP_UP || b.row == Anim.JUMP_FLAT || b.row == Anim.DANGLE) run(b, 0.05)
         b.tap(); run(b, 0.1)
         assertEquals(Anim.PLEASED, b.row)
         run(b, 2.6)
@@ -242,8 +250,7 @@ class RoamTest {
         assertEquals(Anim.DANGLE, b.row)                                 // still held while the finger is down
         b.release(); run(b, 3.0)
         assertTrue(b.on != null && !b.held)
-        run(b, 120.0)
-        assertEquals("top", b.on?.key)
+        assertTrue(reaches(b, "top", 120.0))
     }
 
     @Test fun shesFallsIfHerLedgeScrollsAway() {

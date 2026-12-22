@@ -71,9 +71,26 @@ class RoamBrain(private val rng: Random = Random.Default) {
 
     /** Turns the screen's pixels into units. Call before [tick] when the layout changed. */
     fun sync() {
+        var floor = Double.MAX_VALUE
         for (l in ledges) {
             l.left = l.pxLeft / u; l.right = l.pxRight / u; l.top = l.pxTop / u
+            if (l.alive && (l.key == "input" || l.key == "bar") && l.top < floor) floor = l.top
         }
+        // What has scrolled behind the input bar is out of sight, so not somewhere to stand.
+        for (l in ledges) l.hidden = l.key != "input" && l.key != "bar" && l.top > floor - 0.3
+    }
+
+    /** Where her shadow falls, in units: the ledge under her, and how far above it she is. */
+    var shadowY = 0.0; private set
+    var shadowLift = 0.0; private set
+    private fun shadow() {
+        val here = on
+        if (here != null && here.key != "air" && s != S.FLY && s != S.FALL && s != S.HELD) { shadowY = here.top; shadowLift = 0.0; return }
+        var best: Ledge? = null
+        for (l in ledges) if (Router.usable(l, ceiling) && l.top >= y - 0.01 && x >= l.left && x <= l.right && (best == null || l.top < best.top)) best = l
+        val target = if (s == S.FLY && hopAt < route.size) route[hopAt].to else best
+        shadowY = target?.top ?: y
+        shadowLift = (shadowY - y).coerceAtLeast(0.0)
     }
 
     /** Where she sits when she is not allowed to move: up by the top pill, as the first cat did. */
@@ -83,6 +100,8 @@ class RoamBrain(private val rng: Random = Random.Default) {
     }
 
     fun tap() {
+        // Walking about, she stops to be stroked; in the air or held, a tap does nothing.
+        if (s == S.WALK || s == S.STROLL || s == S.GATHER) { route = emptyList(); onRoute = false; s = S.WAIT; timer = Pauses.PURR_MS / 1000.0 + 0.5 }
         if (s == S.WAIT || s == S.TOP || s == S.THINK || s == S.AT_INPUT || s == S.PLEASED) purr = Pauses.PURR_MS / 1000.0
     }
 
@@ -97,7 +116,14 @@ class RoamBrain(private val rng: Random = Random.Default) {
             val d = dx * dx + (l.top - ty) * (l.top - ty)
             if (d < bestD) { bestD = d; best = l }
         }
-        leap(best ?: return, tx)
+        val to = best ?: return
+        // Over the ledges if there is a way; one bold jump only when there is none.
+        val from = on
+        if (from != null && from.key != "air" && from !== to) {
+            val hops = Router.path(Router.search(ledges, from, x, ceiling, Router.taste(ledges, rng), Router.MAX_RISE, Router.DROP_FREE), to)
+            if (hops.isNotEmpty() && hops.size <= 4) { stayNext = true; startRoute(hops); return }
+        }
+        leap(to, tx)
     }
 
     /** One jump straight there, however far: across a screen, or to what was tapped. */
@@ -366,11 +392,12 @@ class RoamBrain(private val rng: Random = Random.Default) {
      */
     private fun wander(): Boolean {
         val here = on ?: return false
-        if (rng.nextBoolean()) {
-            val others = ledges.filter { it !== here && it.key != "input" && Router.usable(it, ceiling) && abs(it.top - here.top) < 9 }
-            if (others.isNotEmpty()) {
-                val to = others[rng.nextInt(others.size)]
-                leap(to, to.left + rng.nextDouble() * (to.right - to.left))
+        if (rng.nextInt(3) > 0) {
+            // A nearby block she can get to in one to three hops: across, down a little, or over.
+            val tree = Router.search(ledges, here, x, ceiling, Router.taste(ledges, rng), Router.MAX_RISE, 4.0)
+            val near = tree.cost.keys.filter { it !== here && it.key != "input" && it.key != "bar" && Router.path(tree, it).size in 1..3 }
+            if (near.isNotEmpty()) {
+                startRoute(Router.path(tree, near[rng.nextInt(near.size)]))
                 return true
             }
         }
@@ -385,7 +412,7 @@ class RoamBrain(private val rng: Random = Random.Default) {
         flip = diff < 0
         val step = WALK * dt
         if (abs(diff) > step) { x += if (diff < 0) -step else step; walkPhase += step / STRIDE; show(Anim.WALK); return }
-        x = strollTo; s = S.TOP; act = Act.SIT; actT = 0.0; shiftIn = RESTLESS; flip = rng.nextBoolean(); show(Anim.SIT)
+        x = strollTo; s = S.TOP; act = Act.SIT; actT = 0.0; shiftIn = RESTLESS; show(Anim.SIT)
     }
 
     /** At the top she does not sit still for long: she turns, settles another way, or goes for a walk. */
@@ -395,7 +422,9 @@ class RoamBrain(private val rng: Random = Random.Default) {
             actT = 0.0; shiftIn += RESTLESS
             // Asleep she stays put; otherwise every other change is a move.
             if (act != Act.SLEEP && ++changes % 2 == 0 && wander()) return
-            act = shifts.next(); flip = rng.nextBoolean()
+            act = shifts.next()
+            // Now and then she turns to look the other way, never more than that.
+            if (rng.nextInt(4) == 0) flip = !flip else faceTheRoom()
         }
         when (act) {
             Act.SIT -> show(Anim.SIT)
@@ -426,6 +455,7 @@ class RoamBrain(private val rng: Random = Random.Default) {
     }
 
     private fun finish() {
+        shadow()
         if (s == S.FLY) return
         frame = if (row == Anim.WALK) ((walkPhase - floor(walkPhase)) * 12).toInt().coerceIn(0, 11) else Anim.frameAt(row, animT)
     }

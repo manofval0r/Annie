@@ -63,7 +63,8 @@ private fun BadgeEyes(colour: Color) {
 @Composable
 fun EarBadge(text: String, dot: Color? = null, modifier: Modifier = Modifier) {
     val tag = Color(0xFF0D0E11)
-    Column(modifier) {
+    // A badge that waits on an answer is worth a longer look.
+    Column(modifier.ledge((if (text.contains("OK") || text.startsWith("Waiting")) "ok-" else "tag-") + uniqueKey())) {
         Canvas(Modifier.padding(start = 10.dp).size(28.dp, 8.dp)) {
             val w = size.width
             val h = size.height

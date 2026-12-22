@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.graphics.Color
 import android.provider.Settings
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -71,6 +72,12 @@ class LedgeBook {
 }
 
 val LocalLedges = staticCompositionLocalOf<LedgeBook?> { null }
+
+private var ledgeCount = 0
+
+/** A key of its own for each place this is called, kept while it stays on screen. */
+@Composable
+fun uniqueKey(): Int = remember { ++ledgeCount }
 
 /** Marks the top edge of this composable as somewhere Annie can stand. A key starting "ok-" is a "Needs your OK" badge. */
 @Composable
@@ -176,6 +183,14 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
                     clock.longValue
                     val cx = size.width / 2f
                     val foot = size.height
+                    // A soft shadow where her paws meet the ledge, smaller and fainter the higher she is.
+                    if (!brain.held) {
+                        val lift = brain.shadowLift.toFloat()
+                        val k = 1f / (1f + lift * 0.45f)
+                        val sy = foot + lift * uPx
+                        val w = uPx * 1.25f * k
+                        drawOval(Color.Black.copy(alpha = 0.30f * k), Offset(cx - w / 2, sy - uPx * 0.04f * k), androidx.compose.ui.geometry.Size(w, uPx * 0.2f * k))
+                    }
                     val src = IntOffset(brain.frame * 168, brain.row * 124)
                     val dstOff = IntOffset((cx - 84 * s).roundToInt(), (foot - 96 * s).roundToInt())
                     val dstSize = IntSize((168 * s).roundToInt(), (124 * s).roundToInt())
