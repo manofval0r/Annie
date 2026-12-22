@@ -1,3 +1,4 @@
+import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
 import { actionReceipt } from "./core/receipts.js";
@@ -5145,7 +5146,7 @@ async function executeAutomation(
       },
       spec.userId,
       spec.timezone,
-      { browserBinding: env.MYBROWSER, aiBinding: env.AI, vectorizeBinding: env.VECTORIZE, userHub: env.USER_HUB }
+      { browserBinding: env.MYBROWSER, aiBinding: (useAiBinding(env.AI), env.AI), vectorizeBinding: env.VECTORIZE, userHub: env.USER_HUB }
     );
     const snippet = turn.reply.slice(0, 320);
     await deliverAutomationNotification(env, spec.userId, `Autopilot: ${spec.title}`, snippet, action.deliverVia, undefined, undefined, false, undefined, undefined, spec.id);
@@ -5265,6 +5266,10 @@ async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ pro
 }
 
 const app = new Hono<{ Bindings: WorkerEnv }>();
+app.use("*", async (c, next) => {
+  useAiBinding(c.env?.AI);
+  await next();
+});
 
 app.use("*", async (c, next) => {
   syncEnv(c.env);
