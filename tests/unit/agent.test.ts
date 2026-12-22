@@ -50,3 +50,16 @@ describe("agent loop", () => {
     expect(await runAgent({ task: "t", today: "d", tools: tools(log), call: async () => null })).toBeNull();
   });
 });
+
+import { ungroundedDetails } from "../../src/core/agent.js";
+
+describe("agent safety", () => {
+  it("leaves action requests to the normal tools", () => {
+    expect(needsAgent("Remind me to email Sam about the report")).toBe(false);
+    expect(needsAgent("Send an email about tomorrow's meeting")).toBe(false);
+  });
+  it("flags times and prices the tools never returned", () => {
+    expect(ungroundedDetails("Meeting at 12:00 PM, tickets ₦1,200", "Mon 12:00 PM Leadership Meeting")).toEqual(["₦1,200"]);
+    expect(ungroundedDetails("It starts at 9:30 AM", "Showtimes 9:30 AM, 12:30 PM")).toEqual([]);
+  });
+});

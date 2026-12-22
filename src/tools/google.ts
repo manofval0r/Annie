@@ -242,7 +242,7 @@ export async function searchGmailMessages(token: string, query: string, limit = 
   const get = (path: string) => fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: combineSignal(signal), redirect: "manual" });
   const list = await get(`?q=${encodeURIComponent(query || "in:inbox")}&maxResults=${limit}`);
   if (list.status === 401) return null;
-  if (!list.ok) return [];
+  if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
   const ids = (((await list.json()) as { messages?: Array<{ id?: string }> }).messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
   const hits = await Promise.all(
     ids.map(async (id) => {

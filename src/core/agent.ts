@@ -35,6 +35,8 @@ const DOMAINS: Array<[string, RegExp]> = [
 
 /** True when the request clearly touches two or more of calendar, mail, the web and a document. */
 export function needsAgent(text: string): boolean {
+  // Asking Annie to DO something (remind, book, send, delete...) is not a research task: the normal tools handle it.
+  if (/^\s*(?:please\s+)?(?:remind|schedule|book|reserve|add|create|set|delete|cancel|remove|move|send|reply|draft|forward|every|watch|tell me when|let me know when)\b|\bremind me\b/i.test(text)) return false;
   return DOMAINS.filter(([, re]) => re.test(text)).length >= 2;
 }
 
@@ -70,6 +72,15 @@ function parse(raw: string | null): { tool: AgentTool | "final"; args: Record<st
   }
 }
 
+/** Times and money in the answer that no tool result mentioned: the model made them up. */
+export function ungroundedDetails(answer: string, results: string): string[] {
+  const seen = results.toLowerCase().replace(/\s+/g, "");
+  const found = answer.match(/\b\d{1,2}[:.]\d{2}\s?(?:am|pm)?|[₦$€£]\s?\d[\d,.]*/gi) ?? [];
+  return [...new Set(found.map((f) => f.trim()))].filter((f) => !seen.includes(f.toLowerCase().replace(/\s+/g, "")));
+}
+
+const clean = (text: string) => text.replace(/<<<|>>>/g, "");
+
 export async function runAgent(opts: {
   task: string;
   today: string;
@@ -79,6 +90,7 @@ export async function runAgent(opts: {
   maxSteps?: number;
 }): Promise<AgentResult | null> {
   const max = opts.maxSteps ?? 5;
+  const deadline = Date.now() + 60_000;
   const steps: AgentStep[] = [];
   const used: string[] = [];
   const seen = new Set<string>();
@@ -87,18 +99,22 @@ export async function runAgent(opts: {
   const report = () => opts.onProgress?.(steps.map((s) => ({ ...s })));
 
   for (let i = 0; i <= max; i++) {
-    const last = i === max;
+    const last = i === max || Date.now() > deadline;
     const user = `Today: ${opts.today}\nGoal: ${opts.task.slice(0, 500)}\n${notes.length ? `Tool results so far:\n${notes.join("\n")}\n` : ""}${last ? "No more tool calls. Reply with the final tool now." : ""}`;
     const move = parse(await opts.call(SYSTEM, user));
-    if (!move) return notes.length ? { answer: "I gathered some of it but could not finish. Here is what I found:\n\n" + notes.map((n) => n.replace(/<<<|>>>/g, "")).join("\n"), steps: steps.map((s) => ({ ...s, state: "done" as const })), used, file } : null;
+    if (!move) return notes.length ? { answer: "I gathered some of it but could not finish. Here is what I found:\n\n" + notes.map(clean).join("\n"), steps: steps.map((s) => ({ ...s, state: "done" as const })), used, file } : null;
     if (move.tool === "final") {
       const answer = String(move.args.answer ?? "").trim();
       if (!answer) return null;
       steps.forEach((s) => (s.state = "done"));
       report();
-      return { answer, steps, used, file };
+      const guessed = ungroundedDetails(answer, notes.join("\n"));
+      return { answer: guessed.length ? `${answer}\n\n_Check these: ${guessed.join(", ")} did not come from what I found._` : answer, steps, used, file };
     }
-    if (last) continue;
+    if (last) {
+      if (Date.now() > deadline) break;
+      continue;
+    }
     const key = `${move.tool}:${JSON.stringify(move.args)}`;
     if (seen.has(key)) {
       notes.push(`(${move.tool} was already called with those arguments)`);
@@ -124,7 +140,7 @@ export async function runAgent(opts: {
     }
     steps[steps.length - 1].state = "done";
     if (!used.includes(move.tool)) used.push(move.tool);
-    notes.push(`[${move.tool}] <<<${result.slice(0, 1800)}>>>`);
+    notes.push(`[${move.tool}] <<<${clean(result).slice(0, 1800)}>>>`);
   }
   return null;
 }

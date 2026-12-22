@@ -1478,6 +1478,7 @@ async function runD1Pipeline(
           const start = new Date(dayStart.getTime() + from * dayMs).toISOString();
           const end = new Date(dayStart.getTime() + to * dayMs).toISOString();
           const g = await fetchGoogleCalendarEventsD1(db, userId, start, end, now, timeZone);
+          if (!g.connected) return "Google Calendar is not connected, so only Annie's own reminders can be listed.";
           const rems = await db
             .prepare("SELECT title, event_at AS eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at LIMIT 10")
             .bind(userId, start, end)
