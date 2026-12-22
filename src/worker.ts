@@ -1,3 +1,4 @@
+import { plainText } from "./core/plain-text.js";
 import { needsAgent, runAgent, type AgentStep } from "./core/agent.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
@@ -4593,6 +4594,8 @@ async function dispatchUserWebPush(
   userId: string,
   payload: { title: string; body: string; url?: string; tag?: string; actions?: Array<{ action: string; title: string }> }
 ): Promise<number> {
+  // A notification cannot show markdown, so it gets plain words.
+  payload = { ...payload, title: plainText(payload.title, 80), body: plainText(payload.body) };
   // Browsers first, then phones with the app. Either side may be unconfigured.
   const [web, phones] = await Promise.all([
     dispatchBrowserPush(db, userId, payload).catch(() => 0),
