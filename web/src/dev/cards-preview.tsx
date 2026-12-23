@@ -1,6 +1,8 @@
 // Dev only (/cards.html): every chat card with sample data, to check them against the mockup.
 import "@fontsource-variable/nunito";
 import "../index.css";
+import { useState } from "react";
+import { AttachButton, Chips, accept, type Pick } from "../components/AttachTray";
 import { createRoot } from "react-dom/client";
 import { MarkdownText } from "../components/MarkdownText";
 import answer from "./answer.md?raw";
@@ -38,7 +40,20 @@ if (settings) {
 }
 const none = () => {};
 
+// /cards.html?attach shows the attachment drawer over an empty page.
+function Attach() {
+  const [picks, setPicks] = useState<Pick[]>([]);
+  return (
+    <div className="fixed inset-x-0 bottom-0 p-4 text-[var(--a-ink)]">
+      <Chips picks={picks} note={null} onRemove={(id) => setPicks((p) => p.filter((x) => x.id !== id))} />
+      <AttachButton count={picks.length} onFiles={(f) => setPicks((p) => [...p, ...accept(f, p.length).ok])} />
+    </div>
+  );
+}
+const attach = new URLSearchParams(location.search).has("attach");
+
 createRoot(document.getElementById("root")!).render(
+  attach ? <Attach /> :
   settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
   <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
     <ProgressSteps steps={[{ label: "Checking your calendar", state: "done" }, { label: "Finding related emails", state: "doing" }, { label: "Making the document", state: "waiting" }]} />
