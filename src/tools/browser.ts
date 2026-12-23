@@ -734,6 +734,19 @@ export interface InteractiveTaskOptions {
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
   /** Called before each step is planned, with the steps so far. For live progress cards. */
   onStep?: (trace: BrowserStepTrace[]) => void;
+  /** Told in plain words what she is about to do. Never what she types. */
+  onDoing?: (label: string) => void;
+}
+
+/** Turns "now doing this" into the list of steps the chat shows. */
+export function liveSteps(send: (steps: Array<{ label: string; state: "done" | "doing" }>) => void): (label: string) => void {
+  const labels: string[] = [];
+  return (label) => {
+    if (labels.at(-1) === label) return;
+    labels.push(label);
+    if (labels.length > 8) labels.shift();
+    send(labels.map((l, i) => ({ label: l, state: i === labels.length - 1 ? "doing" : "done" })));
+  };
 }
 
 const OBSERVE_PAGE_SCRIPT = `(() => {
@@ -900,6 +913,7 @@ export async function runInteractiveBrowserTask(
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      options.onDoing?.(`${left ? "Back on" : "Opening"} ${initialDomain.replace(/^www\./, "")}`);
       if (!left) await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
 
       const captureShot = async (): Promise<string | undefined> => {
@@ -1084,6 +1098,7 @@ export async function runInteractiveBrowserTask(
         }
 
         options.onStep?.([...trace]);
+        if (step === 1) options.onDoing?.("Reading the page");
         const action = await options.planNextAction(obs, trace);
         if (!action || action.type === "done") {
           trace.push({ step, action: "done", url: obs.url, title: obs.title });
@@ -1204,6 +1219,12 @@ export async function runInteractiveBrowserTask(
             usedSavedSession,
           };
         }
+
+        const name = "ref" in action ? obs.elements.find((e) => e.ref === action.ref)?.label.slice(0, 40) : undefined;
+        if (usesLogin) options.onDoing?.(`Signing in to ${obs.domain.replace(/^www\./, "")}`);
+        else if (name && action.type === "click" && !isPaymentActionLabel(name, isCheckoutUrl(obs.url))) options.onDoing?.(`Pressing "${name}"`);
+        else if (name && action.type === "type") options.onDoing?.(`Filling in "${name}"`);
+        else if (name && action.type === "select") options.onDoing?.(`Choosing "${name}"`);
 
         // Guard against clicking payment buttons even if planner requested it
         if (action.type === "click") {
