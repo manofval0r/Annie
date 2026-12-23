@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -72,6 +73,30 @@ private fun line(vararg paths: String, width: Float = 2.1f) = ImageVector.Builde
     }
 }.build()
 
+/**
+ * Each footer icon has its own small arrival when its page opens, as in the mockup: Chat dips as if sat on,
+ * Autopilot goes once round, the blocks of Integrations fly in. Once, and only when picked.
+ */
+@Composable
+private fun Modifier.arrival(on: Boolean, which: Int): Modifier {
+    val t = remember { androidx.compose.animation.core.Animatable(1f) }
+    var was by remember { androidx.compose.runtime.mutableStateOf(on) }
+    androidx.compose.runtime.LaunchedEffect(on) {
+        if (on && !was && Prefs.animate) { t.snapTo(0f); t.animateTo(1f, androidx.compose.animation.core.tween(if (which == 1) 850 else 380, 100, androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.15f, 1f))) }
+        was = on
+    }
+    return graphicsLayer {
+        val k = t.value
+        if (k == 1f) return@graphicsLayer
+        val bump = sin(k * PI.toFloat())
+        when (which) {
+            0 -> { translationY = 4.dp.toPx() * bump; scaleX = 1f + 0.08f * bump; scaleY = 1f - 0.12f * bump }
+            1 -> rotationZ = 360f * k
+            else -> { val s = 0.6f + 0.4f * k + 0.12f * bump; scaleX = s; scaleY = s; rotationZ = 45f * (1 - k); alpha = (0.3f + k).coerceAtMost(1f) }
+        }
+    }
+}
+
 object Line {
     val Chat = line("M5,4h14a2,2 0,0 1,2,2v9a2,2 0,0 1,-2,2h-8l-5,4v-4H5a2,2 0,0 1,-2,-2V6a2,2 0,0 1,2,-2z", "M9,9v3M15,9v3")
     val Autopilot = line("M20.5,12a8.5,8.5 0,1 1,-2.6,-6.1", "M20.8,2.6v4.4h-4.4", "M8.2,12.2l2.7,2.7 4.9,-5.4")
@@ -117,7 +142,7 @@ fun AnnieBar(selected: Int, items: List<BarItem>, onSelect: (Int) -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(it.icon, null, Modifier.size(26.dp), tint = if (on) ink else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(it.icon, null, Modifier.size(26.dp).arrival(on, i), tint = if (on) ink else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(it.label, fontSize = 12.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold, color = if (on) ink else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

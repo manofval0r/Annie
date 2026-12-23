@@ -178,3 +178,21 @@
 .annie-sky .word { position: absolute; left: 18px; bottom: 12px; color: #fff; font-weight: 900; font-size: 24px; letter-spacing: -.03em; text-shadow: 0 1px 10px #0008; }
 .annie-sky.live *, .annie-sky.live::before { transition: none; }
 @media (prefers-reduced-motion: reduce) { .annie-sky *, .annie-sky::before { transition: none !important; } }
+
+/* Page changes and footer icons, from the mockup's app.css. Each icon arrives its own way, once. */
+.annie-page { animation: annie-page .34s cubic-bezier(.2, .8, .3, 1); }
+@keyframes annie-page { from { opacity: 0; transform: translateX(var(--from, 0)); } }
+.annie-go > svg { animation: go-dip .34s .1s cubic-bezier(.3, 0, .3, 1); }
+@keyframes go-dip { 35% { transform: translateY(4px) scale(1.08, .88); } 70% { transform: translateY(-1px) scale(.97, 1.04); } }
+.annie-go .go-eyes { animation: go-wink .5s .28s steps(1); }
+@keyframes go-wink { 0%, 40%, 80% { opacity: 0; } 20%, 60% { opacity: 1; } }
+.go-round, .go-fly { transform-box: view-box; transform-origin: center; }
+.go-fly { transform-box: fill-box; }
+.annie-go .go-round { animation: go-round .85s .1s cubic-bezier(.5, 0, .15, 1); }
+@keyframes go-round { to { transform: rotate(360deg); } }
+.go-tick { stroke-dasharray: 1; }
+.annie-go .go-tick { animation: go-tick .34s .65s ease-out backwards; }
+@keyframes go-tick { from { stroke-dashoffset: 1; } }
+.annie-go .go-fly { animation: go-fly .5s .1s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+@keyframes go-fly { from { transform: translate(var(--d)) rotate(45deg) scale(.6); } }
+@media (prefers-reduced-motion: reduce) { .annie-page, .annie-go *, .annie-go > svg { animation: none !important; } }

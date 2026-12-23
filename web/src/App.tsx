@@ -2,6 +2,8 @@ import { shrinkPhoto } from "./lib/shrink";
 import { NameAsk } from "./components/NameAsk";
 import { AnswerActions } from "./components/AnswerActions";
 import { LoginLink } from "./components/SecureLogin";
+import { RoamingCat } from "./components/RoamingCat";
+import { AutopilotIcon, ChatIcon, GridIcon } from "./components/NavIcons";
 import { ProgressSteps, readSteps, type Step } from "./components/ProgressSteps";
 import { CatBadge } from "./components/CatBadge";
 import { ChatExport, type ExportMode } from "./components/ChatExport";
@@ -131,6 +133,14 @@ function isQuickFillerTurn(prompt: string, reply?: ChatMessage): boolean {
   if (reply?.uiCard || reply?.reminderId) return false;
   const trimmed = prompt.trim();
   return trimmed.length <= 24 && /^(hi|hey|hello|sup|yo|thanks|thank you|ok|okay|cool|nice|we all good\??|good morning|good evening)\b/i.test(trimmed);
+}
+
+/** What a button sent, in words: nobody typed "YES apr-1f3c". */
+function plainAsk(text: string): string {
+  if (/^YES \S+$/.test(text)) return "Yes";
+  if (/^NO \S+$/.test(text)) return "No";
+  if (/^Undo reminder \S+$/.test(text)) return "Undo that reminder";
+  return text;
 }
 
 function inferWorkingStatus(text: string): string {
@@ -341,6 +351,14 @@ function humanizeStepType(type: string): string {
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>("chat");
+  // A page comes in from the side it lies on: to the right of where you were, from the right.
+  const lastTab = useRef<TabKey>(tab);
+  const from = useMemo(() => {
+    const order: string[] = ["chat", "integrations", "reminders", "devices", "settings"];
+    const step = Math.sign(order.indexOf(tab) - order.indexOf(lastTab.current));
+    lastTab.current = tab;
+    return { "--from": `${step * 26}px` } as React.CSSProperties;
+  }, [tab]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [traces, setTraces] = useState<TraceEvent[]>([]);
@@ -367,8 +385,6 @@ export default function App() {
   const [composerDraft, setComposerDraft] = useState<string>("");
   // What a long job has done, is doing and has left, as the server reports it.
   const [steps, setSteps] = useState<Step[]>([]);
-  const [activeTools, setActiveTools] = useState<string[]>([]);
-  const [toolIndex, setToolIndex] = useState(0);
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
   const [historyRevealed, setHistoryRevealed] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
@@ -776,7 +792,6 @@ export default function App() {
           text: "**Google connected.** Your Gmail, Google Calendar, and Search Console are now live — ask me to check your inbox or today's schedule.",
           usedTools: ["Google OAuth"],
         });
-        setActiveTools(["Google OAuth"]);
       } else {
         setTab("integrations");
       }
@@ -838,9 +853,7 @@ export default function App() {
       ws.onmessage = (ev) => {
         try {
           const data = JSON.parse(String(ev.data)) as { type?: string; channel?: string; toolName?: string };
-          if (data.type === "TOOL_CALL_START" && data.toolName) {
-            setActiveTools([data.toolName]);
-          } else if (data.type === "RUN_FINISHED") {
+          if (data.type === "RUN_FINISHED") {
             void refreshEvents();
           } else if (data.type === "chat_update") {
             if (data.channel && data.channel !== "web") void refreshMessages();
@@ -885,15 +898,6 @@ export default function App() {
   }, [tab, wsConnected]);
 
   // Cycle through active APIs/integrations in the top-right pill when multiple were used
-  useEffect(() => {
-    if (activeTools.length <= 1) {
-      setToolIndex(0);
-      return;
-    }
-    const id = window.setInterval(() => setToolIndex((i) => (i + 1) % activeTools.length), 1900);
-    return () => window.clearInterval(id);
-  }, [activeTools]);
-
   const pushMsg = (msg: Omit<ChatMessage, "id" | "ts">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const ts = new Date().toISOString();
@@ -953,7 +957,6 @@ export default function App() {
     const statusText = inferWorkingStatus(text);
     setWorkingStatus(statusText);
     setSteps([]);
-    setActiveTools([statusText.replace(/\.\.\.$/, "")]);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
     type MessageResponse = {
@@ -969,10 +972,6 @@ export default function App() {
 
     const applyDone = (data: MessageResponse, streamMsgId: string | null) => {
       if (data.runId) setLastRunId(data.runId);
-      if (data.usedTools && data.usedTools.length > 0) {
-        setActiveTools(data.usedTools);
-        setToolIndex(0);
-      }
       const listed = (data.uiCard ?? data.card)?.type === "todo";
       const finalMsg = {
         role: "annie" as const,
@@ -1692,10 +1691,10 @@ export default function App() {
     [structuredTurns.length, lastRunId, busy]
   );
 
-  const navItems: Array<{ key: TabKey; label: string; Icon: typeof MessageSquare }> = [
-    { key: "chat", label: "Chat", Icon: MessageSquare },
-    { key: "integrations", label: "Integrations", Icon: Blocks },
-    { key: "reminders", label: "Activity", Icon: Bell },
+  const navItems: Array<{ key: TabKey; label: string; Icon: (p: { className?: string }) => React.ReactNode }> = [
+    { key: "chat", label: "Chat", Icon: ChatIcon },
+    { key: "integrations", label: "Integrations", Icon: GridIcon },
+    { key: "reminders", label: "Activity", Icon: AutopilotIcon },
     { key: "devices", label: "Devices", Icon: Smartphone },
   ];
 
@@ -1722,7 +1721,7 @@ export default function App() {
                   active ? "bg-[var(--a-ink)]/10 text-[var(--a-ink)]" : "text-[var(--a-mute)] hover:bg-[var(--a-ink)]/6 hover:text-[var(--a-ink)]"
                 }`}
               >
-                <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 2} />
+                <span className={active ? "annie-go" : ""}><Icon className="h-[22px] w-[22px]" /></span>
                 <span>{label}</span>
                 {key === "monitor" && uniqueRunCount > 0 && (
                   <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--a-ink)]" aria-label={`${uniqueRunCount} runs`} />
@@ -1767,6 +1766,7 @@ export default function App() {
 
         <main
           ref={mainRef}
+          data-cat-scroll
           onWheel={(e) => {
             if (tab === "chat" && !historyRevealed && messages.length > 0 && e.deltaY < -8) {
               setHistoryRevealed(true);
@@ -1821,58 +1821,14 @@ export default function App() {
           </AnimatePresence>
           {/* Reactive rectangular top-right API / Integration badge (Chat view only) */}
           <AnimatePresence>
-            {tab === "chat" && (busy || activeTools.length > 0) && (
-              <motion.div
-                key="api-badge"
-                initial={{ opacity: 0, y: -8, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.96 }}
-                transition={{ duration: 0.18, ease: [0.05, 0.7, 0.1, 1] }}
-                className="pointer-events-none fixed right-[132px] top-4 z-30 hidden sm:flex"
-              >
-                <div
-                  className={`flex items-center gap-3 rounded-xl border bg-[var(--a-bar)]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
-                    busy ? "border-[var(--a-ink)]/45" : "border-[var(--a-mute)]/25"
-                  }`}
-                >
-                  <span
-                    className={`h-4 w-1 rounded-full transition-colors ${
-                      busy ? "animate-pulse bg-[var(--a-inv)]" : "bg-[var(--a-mute)]/65"
-                    }`}
-                  />
-                  <div className="min-w-[124px]">
-                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
-                      {busy ? "Running" : "Active Tool"}
-                    </div>
-                    <div className="relative h-4 overflow-hidden">
-                      <AnimatePresence mode="wait">
-                        <motion.span
-                          key={busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -8 }}
-                          transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
-                          className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[var(--a-ink)]"
-                        >
-                          {busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
-                        </motion.span>
-                      </AnimatePresence>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
           </AnimatePresence>
 
           <AnimatePresence mode="wait">
             {tab === "chat" && (
               <motion.div
                 key="chat"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
+                style={from}
+                className="annie-page mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
               >
                 {messages.length === 0 || !historyRevealed ? (
                   <div className="my-auto flex flex-col items-center pb-28 text-center">
@@ -1888,7 +1844,7 @@ export default function App() {
                         </span>
                       </button>
                     )}
-                    <motion.div layoutId="annie-mascot-hero" className="mb-4">
+                    <motion.div data-other-cat layoutId="annie-mascot-hero" className="mb-4">
                       <PixelAnnie scale={2} />
                     </motion.div>
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--a-ink)]">
@@ -1973,8 +1929,8 @@ export default function App() {
                                   ))}
                                 </ul>
                               )}
-                              <div className="rounded-2xl rounded-br-md bg-[var(--a-inv)] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[var(--a-on)] selection:bg-[var(--a-bg)] selection:text-[var(--a-ink)]">
-                                {turn.user.text}
+                              <div data-ledge className="rounded-2xl rounded-br-md bg-[var(--a-inv)] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[var(--a-on)] selection:bg-[var(--a-bg)] selection:text-[var(--a-ink)]">
+                                {plainAsk(turn.user.text)}
                               </div>
                               {turn.channel !== "web" && (
                                 <span className="pr-1 text-[11px] font-bold capitalize text-[var(--a-mute)]">
@@ -1999,12 +1955,14 @@ export default function App() {
                               </AnswerActions>
 
                               {m.uiCard && (
+                                <div className="max-w-[560px]">
                                 <ChatInlineCard
                                   card={m.uiCard}
                                   busy={busy}
                                   onAskDraft={handleAskInChat}
                                   onSendPrompt={(p) => void handleSend(p)}
                                 />
+                                </div>
                               )}
 
                               {(m.reminderId || m.mapsUrl) && (
@@ -2097,6 +2055,7 @@ export default function App() {
                                     <button
                                       key={fu}
                                       type="button"
+                                      data-ledge
                                       disabled={busy}
                                       onClick={() => void handleSend(fu)}
                                       className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--a-mute)]/20 bg-[var(--a-bar)] px-3 py-1 text-[12px] font-semibold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/60 hover:bg-[var(--a-card)] hover:text-[var(--a-ink)] disabled:opacity-40"
@@ -2126,11 +2085,8 @@ export default function App() {
             {tab === "integrations" && (
               <motion.div
                 key="integrations"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-[1040px] px-4 pb-28 pt-20 sm:px-6"
+                style={from}
+                className="annie-page mx-auto w-full max-w-[1040px] px-4 pb-28 pt-20 sm:px-6"
               >
                 <h1 className="sr-only">Integrations</h1>
                 <ServiceWall
@@ -2544,7 +2500,7 @@ export default function App() {
             )}
 
             {tab === "settings" && (
-              <motion.div key="settings" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              <motion.div key="settings" className="annie-page" style={from}>
               <SettingsView
                 me={me}
                 passkeyBusy={passkeyBusy}
@@ -2591,7 +2547,6 @@ export default function App() {
               disabled={busy}
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}
-              showCat={historyRevealed && messages.length > 0}
               mascotMood={mascotMood}
               statusLabel={workingStatus}
               reply={newestReply}
@@ -2604,6 +2559,7 @@ export default function App() {
         <nav
           className="grid shrink-0 grid-cols-5 border-t border-[var(--a-mute)]/15 bg-[var(--a-bg)] pb-[env(safe-area-inset-bottom)] md:hidden"
           aria-label="Mobile navigation"
+          data-cat-tabs
         >
           {navItems.map(({ key, label, Icon }) => {
             const active = tab === key;
@@ -2617,13 +2573,16 @@ export default function App() {
                   active ? "text-[var(--a-ink)]" : "text-[var(--a-mute)]"
                 }`}
               >
-                <Icon className="h-[18px] w-[18px]" />
+                <span className={active ? "annie-go" : ""}><Icon className="h-[18px] w-[18px]" /></span>
                 <span>{label}</span>
               </button>
             );
           })}
         </nav>
+        {/* On a wide screen there is no bar below, so the edge of the page is her floor. */}
+        <div data-cat-tabs aria-hidden="true" className="hidden h-px md:block" />
       </div>
+      <RoamingCat tab={tab} busy={busy} writing={steps.length > 0 && steps.every((x) => x.state === "done")} mood={mascotMood} />
       {drawerOpen && tab === "chat" && (
         <button type="button" aria-label="Close the chat drawer" onClick={() => setDrawerOpen(false)} className="absolute inset-x-0 bottom-0 z-20 cursor-pointer" style={{ top: drawerH }} />
       )}

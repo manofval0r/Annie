@@ -592,6 +592,7 @@ export function FloatingComposer({
           <AttachButton disabled={disabled} onFiles={addFiles} count={picks.length} />
 
           <form
+            data-cat-dock
             onSubmit={handleSubmit}
             className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1 rounded-[28px] border border-[var(--a-mute)]/30 bg-[var(--a-card)]/95 py-1.5 pl-2 pr-1.5 shadow-2xl backdrop-blur-md transition-colors focus-within:border-[var(--a-ink)] sm:gap-1.5 sm:pl-2.5"
           >

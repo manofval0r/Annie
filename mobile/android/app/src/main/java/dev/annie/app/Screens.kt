@@ -357,7 +357,8 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
             Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(bottom = 10.dp).animateContentSize()) {
                 annie.working?.let { w ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cat(44.dp, busy = true)
+                        // There is one Annie: she comes to the message box to think. Her eyes read along here.
+                        if (Prefs.showCat) Box(Modifier.size(38.dp, 26.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) { BadgeEyes(BADGE_BUSY, Modifier) }
                         Text(w.steps.firstOrNull { it.state == uniffi.annie_core.StepState.DOING }?.label ?: w.step, Modifier.weight(1f).padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
                         TextButton(annie::stop, enabled = w.runId != null) { Text("Stop") }
                     }
@@ -441,11 +442,19 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
     }
 }
 
+/** What a button sent, in words: nobody typed "YES apr-1f3c". */
+fun plainAsk(text: String): String = when {
+    Regex("^YES \\S+$").matches(text) -> "Yes"
+    Regex("^NO \\S+$").matches(text) -> "No"
+    Regex("^Undo reminder \\S+$").matches(text) -> "Undo that reminder"
+    else -> text
+}
+
 @Composable
 private fun Mine(m: Message, takeBack: (Message) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Surface(Modifier.padding(start = 48.dp).ledge("m-${m.id}"), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.secondaryContainer) {
-            Text(m.text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+            Text(plainAsk(m.text), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
         if (m.waiting) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Waiting to send", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
