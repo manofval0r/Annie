@@ -468,6 +468,8 @@ export interface InteractiveElement {
   type?: string;
   href?: string;
   value?: string;
+  /** Whose embedded page it is in, when it is not in the page itself. */
+  site?: string;
 }
 
 export interface PageObservation {
@@ -593,9 +595,8 @@ export function detectChallengeOrPayment(
 /** Formats a compact AXTree-style element map (~300-700 tokens) for the browser action planner. */
 export function formatObservationForPlanner(obs: PageObservation, step: number, maxSteps: number): string {
   const elLines = obs.elements
-    .slice(0, 40)
     .map((e) => {
-      const extra = [e.type ? `type=${e.type}` : "", e.value ? `val="${e.value.slice(0, 30)}"` : "", e.href ? `href=${e.href.slice(0, 70)}` : ""]
+      const extra = [e.type ? `type=${e.type}` : "", e.value ? `val="${e.value.slice(0, 30)}"` : "", e.href ? `href=${e.href.slice(0, 70)}` : "", e.site ? `inside ${e.site}` : ""]
         .filter(Boolean)
         .join(" ");
       return `[${e.ref}] ${e.role} "${e.label}"${extra ? ` (${extra})` : ""}`;
@@ -734,9 +735,23 @@ export interface InteractiveTaskOptions {
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
   /** Called before each step is planned, with the steps so far. For live progress cards. */
   onStep?: (trace: BrowserStepTrace[]) => void;
+  /** Told in plain words what she is about to do. Never what she types. */
+  onDoing?: (label: string) => void;
 }
 
-const OBSERVE_PAGE_SCRIPT = `(() => {
+/** Turns "now doing this" into the list of steps the chat shows. */
+export function liveSteps(send: (steps: Array<{ label: string; state: "done" | "doing" }>) => void): (label: string) => void {
+  const labels: string[] = [];
+  return (label) => {
+    if (labels.at(-1) === label) return;
+    labels.push(label);
+    if (labels.length > 8) labels.shift();
+    send(labels.map((l, i) => ({ label: l, state: i === labels.length - 1 ? "doing" : "done" })));
+  };
+}
+
+/** Reads a page and numbers what can be pressed, from `first` to `last`. */
+const observeScript = (first: number, last: number) => `(() => {
   const title = (document.title || "").trim().slice(0, 140);
   const finalUrl = location.href || "";
   const full = (document.body?.innerText || "").replace(/\\s+/g, " ").trim();
@@ -749,7 +764,7 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
   const hasCodeInput = Array.from(document.querySelectorAll("input[autocomplete='one-time-code'], input[name*='otp' i], input[id*='otp' i], input[name*='verificationcode' i]")).some((el) => el.type !== "hidden" && el.offsetParent !== null);
   const nodes = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [role='button'], [role='link']"));
   const elements = [];
-  let ref = 1;
+  let ref = ${first};
   document.querySelectorAll("[data-annie-ref]").forEach((el) => el.removeAttribute("data-annie-ref"));
   const box = (el) => (typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { width: 10, height: 10, top: 0, bottom: 10 });
   const seen = nodes.filter((el) => {
@@ -761,7 +776,7 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
   const onScreen = (el) => { const r = box(el); return r.bottom > 0 && r.top < (window.innerHeight || 720); };
   // What is on screen comes first, so scrolling shows new things.
   for (const el of [...seen.filter(onScreen), ...seen.filter((el) => !onScreen(el))]) {
-    if (ref > 40) break;
+    if (ref > ${last}) break;
     const tag = (el.tagName || "").toLowerCase();
     const type = el.getAttribute("type") || undefined;
     if (tag === "input" && type === "hidden") continue;
@@ -788,6 +803,45 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
   }
   return { title, finalUrl, bodyText, hasPasswordInput, hasCodeInput, elements };
 })()`;
+
+interface RawPage {
+  title: string;
+  finalUrl: string;
+  bodyText: string;
+  hasPasswordInput: boolean;
+  hasCodeInput?: boolean;
+  elements: InteractiveElement[];
+}
+
+/** Embedded pages she has no business in: adverts, trackers, videos, robot checks, card forms and other companies' sign-in buttons. */
+const SKIP_FRAME_RE = /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googletagmanager\.com|google\.com|gstatic\.com|recaptcha\.net|hcaptcha\.com|challenges\.cloudflare\.com|youtube(?:-nocookie)?\.com|vimeo\.com|facebook\.com|twitter\.com|x\.com|stripe\.com|stripe\.network|paypal\.com|paystack\.(?:co|com)|flutterwave\.com|adyen\.com|braintreegateway\.com|checkout\.com|squareup\.com)$/i;
+
+/** Reads the two largest embedded pages on show, such as a seat map. Their things are numbered from 41, so a number says where it is. */
+async function readFrames(page: any, allowed: (host: string) => boolean): Promise<Array<{ frame: any; site: string; raw: RawPage }>> {
+  if (typeof page.frames !== "function") return [];
+  const main = page.mainFrame();
+  const soon = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 2_500))]);
+  const shown = await Promise.all(
+    (page.frames() as any[])
+      .filter((f) => f !== main)
+      .slice(0, 12)
+      .map(async (frame) => {
+        const url = validateBrowseUrl(frame.url());
+        const site = url.ok ? url.url.hostname.toLowerCase().replace(/^www\./, "") : "";
+        if (!site || SKIP_FRAME_RE.test(site) || !allowed(site)) return null;
+        const box = await soon((async () => {
+          const holder = await frame.frameElement();
+          const b = await holder?.boundingBox();
+          await holder?.dispose?.();
+          return b ?? null;
+        })());
+        return box && box.width >= 120 && box.height >= 60 ? { frame, site, area: box.width * box.height } : null;
+      })
+  );
+  const top = shown.filter((f) => f !== null).sort((a, b) => b.area - a.area).slice(0, 2);
+  const read = await Promise.all(top.map(async ({ frame, site }, i) => ({ frame, site, raw: (await soon(frame.evaluate(observeScript(41 + i * 10, 50 + i * 10)))) as RawPage | null })));
+  return read.filter((f): f is { frame: any; site: string; raw: RawPage } => f.raw !== null);
+}
 
 /** How long a browser waits for the person. It counts towards the day's free browser time, so it is short. */
 export const TAKEOVER_MS = 5 * 60_000;
@@ -900,6 +954,7 @@ export async function runInteractiveBrowserTask(
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      options.onDoing?.(`${left ? "Back on" : "Opening"} ${initialDomain.replace(/^www\./, "")}`);
       if (!left) await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
 
       const captureShot = async (): Promise<string | undefined> => {
@@ -924,7 +979,7 @@ export async function runInteractiveBrowserTask(
       const observe = async (): Promise<unknown> => {
         for (let tries = 0; ; tries++) {
           try {
-            return await page.evaluate(OBSERVE_PAGE_SCRIPT);
+            return await page.evaluate(observeScript(1, 40));
           } catch (err) {
             if (tries === 2 || options.signal?.aborted) throw err;
             await new Promise((r) => setTimeout(r, 700));
@@ -935,14 +990,12 @@ export async function runInteractiveBrowserTask(
       for (let step = 1; step <= maxSteps; step++) {
         if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
 
-        const raw = (await observe()) as {
-          title: string;
-          finalUrl: string;
-          bodyText: string;
-          hasPasswordInput: boolean;
-          hasCodeInput?: boolean;
-          elements: InteractiveElement[];
-        };
+        const raw = (await observe()) as RawPage;
+        const frames = await readFrames(page, (host) => !home || home.some((h) => staysOn(host, h)));
+        const frameText = scrub(frames.map((f) => (f.raw.bodyText ?? "").slice(0, 1200)).join(" ").trim());
+        raw.elements = [...(raw.elements ?? []), ...frames.flatMap((f) => (f.raw.elements ?? []).map((el) => ({ ...el, site: f.site })))];
+        raw.hasPasswordInput ||= frames.some((f) => f.raw.hasPasswordInput);
+        raw.hasCodeInput ||= frames.some((f) => f.raw.hasCodeInput);
         raw.title = scrub(raw.title ?? "");
         raw.bodyText = scrub(raw.bodyText ?? "");
         raw.finalUrl = scrub(raw.finalUrl ?? "");
@@ -993,7 +1046,8 @@ export async function runInteractiveBrowserTask(
         }
 
         const san = sanitiseExternalData(raw.bodyText || raw.title || currentUrl);
-        for (const s of san.suspicions) allSuspicions.add(s);
+        const inner = sanitiseExternalData(frameText);
+        for (const s of [...san.suspicions, ...inner.suspicions]) allSuspicions.add(s);
 
         // Button, link and field labels are page-controlled text too: clean them before the planner reads them.
         const cleanElements = (raw.elements ?? []).map((el) => {
@@ -1005,7 +1059,12 @@ export async function runInteractiveBrowserTask(
           return { ...el, label: lab.clean.replace(/\s+/g, " ").trim().slice(0, 80) || el.tag };
         });
 
-        const gates = detectChallengeOrPayment(currentUrl, raw.title, san.clean, cleanElements);
+        // Each embedded page is judged by its own address and words.
+        const walls = [
+          detectChallengeOrPayment(currentUrl, raw.title, san.clean, cleanElements),
+          ...frames.map((f) => detectChallengeOrPayment(f.raw.finalUrl, "", f.raw.bodyText ?? "", f.raw.elements ?? [])),
+        ];
+        const gates = { challengeDetected: walls.some((w) => w.challengeDetected), paymentGateDetected: walls.some((w) => w.paymentGateDetected) };
         const requiresAuth =
           raw.hasPasswordInput || !left && /\/(?:login|signin|sign-in|auth|sso)\b/i.test(currentUrl);
 
@@ -1013,12 +1072,12 @@ export async function runInteractiveBrowserTask(
           url: currentUrl,
           domain: currentDomain,
           title: raw.title || currentDomain,
-          summary: san.clean.slice(0, 1400),
+          summary: frameText ? `${san.clean.slice(0, 700)} ${inner.clean.slice(0, 500)}`.trim() : san.clean.slice(0, 1400),
           elements: cleanElements,
           challengeDetected: gates.challengeDetected,
           paymentGateDetected: gates.paymentGateDetected,
           requiresAuth,
-          suspicions: san.suspicions,
+          suspicions: [...san.suspicions, ...inner.suspicions],
         };
         lastObs = obs;
 
@@ -1084,6 +1143,7 @@ export async function runInteractiveBrowserTask(
         }
 
         options.onStep?.([...trace]);
+        if (step === 1) options.onDoing?.("Reading the page");
         const action = await options.planNextAction(obs, trace);
         if (!action || action.type === "done") {
           trace.push({ step, action: "done", url: obs.url, title: obs.title });
@@ -1126,7 +1186,7 @@ export async function runInteractiveBrowserTask(
         let usesLogin = false;
         if (action.type === "type" && LOGIN_PLACEHOLDER_RE.test(action.text)) {
           const target = obs.elements.find((e) => e.ref === action.ref);
-          const filled = fillLoginPlaceholders(action.text, target, obs.domain, options.login);
+          const filled = fillLoginPlaceholders(action.text, target, target?.site ?? obs.domain, options.login);
           if (filled === null) {
             keepWarm = Boolean(options.keepWarmOnHandoff);
             trace.push({ step, action: "handoff:login_not_allowed", url: obs.url, title: obs.title });
@@ -1168,12 +1228,16 @@ export async function runInteractiveBrowserTask(
           }
         }
 
+        const inside = "ref" in action ? frames.find((f) => f.raw.elements?.some((e) => e.ref === action.ref)) : undefined;
+        const where = inside?.frame ?? page;
+        const checkout = isCheckoutUrl(obs.url) || Boolean(inside && isCheckoutUrl(inside.raw.finalUrl));
+
         // Anything with a consequence needs the person's yes first. Payments are stopped below, yes or no.
         const needsApproval = ((): { what: string; kind: SiteYes } | null => {
           const el = "ref" in action ? obs.elements.find((e) => e.ref === action.ref) : undefined;
           if (!el) return null;
           if (action.type === "click") {
-            const risk = isPaymentActionLabel(el.label, isCheckoutUrl(obs.url)) ? null : riskOf(el.label, el.role);
+            const risk = isPaymentActionLabel(el.label, checkout) ? null : riskOf(el.label, el.role);
             // Pressing "Continue" or "Sign in" right after the login was typed is part of signing in.
             if (!risk || covers(options.yes, risk) || (risk === "submit" && options.allowPersonalData)) return null;
             return { what: `Pressing **"${el.label}"**`, kind: risk };
@@ -1193,7 +1257,7 @@ export async function runInteractiveBrowserTask(
             domain: obs.domain,
             title: obs.title,
             handoffReason: "approval_needed",
-            answer: `${needsApproval.what} on **${obs.domain}** would ${{ cancel: "cancel something", delete: "delete something", change: "change your account", submit: "share your details or send a form" }[needsApproval.kind]}. I stopped to ask you first.`,
+            answer: `${needsApproval.what} on **${inside?.site ?? obs.domain}** would ${{ cancel: "cancel something", delete: "delete something", change: "change your account", submit: "share your details or send a form" }[needsApproval.kind]}. I stopped to ask you first.`,
             needs: needsApproval.kind,
             screenshotDataUrl: await captureShot(),
             steps: trace,
@@ -1205,10 +1269,17 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        const name = "ref" in action ? obs.elements.find((e) => e.ref === action.ref)?.label.slice(0, 40) : undefined;
+        if (usesLogin) options.onDoing?.(`Signing in to ${obs.domain.replace(/^www\./, "")}`);
+        else if (name && action.type === "click" && !isPaymentActionLabel(name, checkout)) options.onDoing?.(`Pressing "${name}"`);
+        else if (name && action.type === "type") options.onDoing?.(`Filling in "${name}"`);
+        else if (name && action.type === "select") options.onDoing?.(`Choosing "${name}"`);
+
+
         // Guard against clicking payment buttons even if planner requested it
         if (action.type === "click") {
           const targetEl = obs.elements.find((e) => e.ref === action.ref);
-          if (targetEl && isPaymentActionLabel(targetEl.label, isCheckoutUrl(obs.url))) {
+          if (targetEl && isPaymentActionLabel(targetEl.label, checkout)) {
             keepWarm = Boolean(options.keepWarmOnHandoff);
             trace.push({ step, action: "handoff:payment_button_blocked", url: obs.url, title: obs.title });
             return {
@@ -1227,22 +1298,22 @@ export async function runInteractiveBrowserTask(
               usedSavedSession,
             };
           }
-          const clicked = await page.click(`[data-annie-ref="${action.ref}"]`).then(() => true, () => false);
+          const clicked = await where.click(`[data-annie-ref="${action.ref}"]`).then(() => true, () => false);
           trace.push({ step, action: `click[${action.ref}]${clicked ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "type") {
           const sel = `[data-annie-ref="${action.ref}"]`;
-          await page.click(sel).catch(() => {});
+          await where.click(sel).catch(() => {});
           // Select what is there, so typing replaces it.
-          if (typeof page.$eval === "function") await page.$eval(sel, (el: { select?: () => void }) => el.select?.()).catch(() => {});
-          const typedOk = await page.type(sel, typedText).then(() => true, () => false);
+          if (typeof where.$eval === "function") await where.$eval(sel, (el: { select?: () => void }) => el.select?.()).catch(() => {});
+          const typedOk = await where.type(sel, typedText).then(() => true, () => false);
           trace.push({ step, action: `type[${action.ref}]${typedOk ? "" : ":failed"}`, url: obs.url, title: obs.title });
           if (action.submit && page.keyboard?.press) {
             await page.keyboard.press("Enter").catch(() => {});
           }
         } else if (action.type === "select") {
           const selected =
-            typeof page.select === "function"
-              ? await page.select(`[data-annie-ref="${action.ref}"]`, action.value).then(() => true, () => false)
+            typeof where.select === "function"
+              ? await where.select(`[data-annie-ref="${action.ref}"]`, action.value).then(() => true, () => false)
               : false;
           trace.push({ step, action: `select[${action.ref}]${selected ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "goto") {

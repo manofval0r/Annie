@@ -30,3 +30,15 @@ export function spoken(md: string, limit = 600): string[] {
   }
   return out;
 }
+
+/**
+ * True for words that must not be sent because a voice said them. While something waits for a tap, that is
+ * anything like a yes. At any time it is a confirmation the server would act on: they all begin with "yes"
+ * ("YES disconnect", "Yes, do it: ...", "Yes, cancel on netflix.com: ..."). A plain "yes please" to an
+ * ordinary question still goes. Same rule as the app's isSpokenYes() (Voice.kt).
+ */
+export function isSpokenYes(text: string, needsTap: boolean): boolean {
+  const t = text.trim().replace(/^[^\p{L}\p{N}]+/u, "");
+  if (/^yes\b[\s,.:!-]*(apr\b|disconnect|do it|use (my|the) saved|sign in|log ?in|(cancel|delete|submit|change|send|pay|buy|book|confirm)\b)/i.test(t)) return true;
+  return needsTap && /^(yes|yeah|yep|yup|ok|okay|sure|approve|confirm|go ahead|do it|send it|book it|pay it)\b/i.test(t);
+}
