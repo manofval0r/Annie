@@ -34,6 +34,12 @@ class PreviewActivity : ComponentActivity() {
         Prefs.init(this)
         enableEdgeToEdge()
         val at = intent.getIntExtra("at", 0)
+        // --es pin 1 : asks the launcher for the Yes or no widget, with a made-up request on it. Nothing is sent: it is not a real id.
+        if (intent.hasExtra("pin")) {
+            Widgets.update(this, listOf(uniffi.annie_core.Section("Waiting for your OK", "", listOf(row("Email Ife: running late, there by 1:30.", "", null, Button("Approve", Style.PRIMARY, Action.Send("YES apr-preview"), null), Button("Don't", Style.PLAIN, Action.Send("NO apr-preview"), null))), emptyList())))
+            android.appwidget.AppWidgetManager.getInstance(this).requestPinAppWidget(android.content.ComponentName(this, AskWidget::class.java), null, null)
+        }
+        if (intent.hasExtra("widgets")) return setContentView(widgets())
         setContent {
             AnnieTheme {
                 Surface(color = MaterialTheme.colorScheme.background) { LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(at), contentPadding = PaddingValues(14.dp, 56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -43,6 +49,30 @@ class PreviewActivity : ComponentActivity() {
                     items(cards()) { CardView(it, { true }, {}) }
                 } }
             }
+        }
+    }
+
+    /** --es widgets 1 : the home-screen widgets at their usual sizes, over a plain wall. */
+    private fun widgets(): android.view.View {
+        val k = resources.displayMetrics.density
+        val dinner = Glance.Next("Dinner with Ada", java.time.LocalDate.now().atTime(19, 0).atZone(ZoneId.systemDefault()).toInstant(), "Terra Kulture")
+        val mail = Glance.Ask("YES apr-1", "NO apr-1", "Email Ife: running late, there by 1:30. Go ahead and order.")
+        fun art(w: Int, h: Int, hour: Int = 12) = WidgetArt(this, (w * k).toInt(), (h * k).toInt(), k, hour)
+        val pictures = listOf(
+            listOf(art(370, 150, 13).window(Glance(dinner, place = "Lagos", temp = "31°", sky = Sky.CLEAR))),
+            listOf(art(370, 150, 18).window(Glance(dinner))),
+            listOf(art(370, 150, 22).window(Glance(dinner, place = "Lagos", temp = "24°", sky = Sky.CLOUD))),
+            listOf(art(180, 180).leave(Glance(dinner.copy(leaveBy = dinner.at.minusSeconds(2700)))), art(180, 180).leave(Glance())),
+            listOf(art(370, 170).ask(mail, 2, false)),
+            listOf(art(370, 130).ask(null, 0, false)),
+        )
+        return android.widget.ScrollView(this).apply {
+            setBackgroundColor(0xFF5B6B7C.toInt())
+            addView(android.widget.LinearLayout(this@PreviewActivity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding((20 * k).toInt(), (44 * k).toInt(), 0, 0)
+                pictures.forEach { line -> addView(android.widget.LinearLayout(this@PreviewActivity).apply { setPadding(0, 0, 0, (10 * k).toInt()); line.forEach { b -> addView(android.widget.ImageView(this@PreviewActivity).apply { setImageBitmap(b); setPadding(0, 0, (10 * k).toInt(), 0) }) } }) }
+            })
         }
     }
 

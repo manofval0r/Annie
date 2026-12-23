@@ -68,5 +68,7 @@ class AnnieMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val title = message.data["title"] ?: return
         Push.show(this, title, message.data["body"].orEmpty(), message.data["tag"])
+        // Something has changed: the home screen should say so too.
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(8_000) { Annie.get(this@AnnieMessagingService).refreshWidgets() } }
     }
 }
