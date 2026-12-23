@@ -1,4 +1,5 @@
 import { siteMatches } from "../core/logins.js";
+import { covers, riskOf, staysOn, type SiteYes } from "../core/site-tasks.js";
 import { createHash } from "node:crypto";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
@@ -504,6 +505,8 @@ export interface InteractiveBrowseResult {
   title: string;
   answer: string;
   handoffReason?: string;
+  /** With "approval_needed": the kind of thing to ask them about. */
+  needs?: SiteYes;
   screenshotDataUrl?: string;
   steps: BrowserStepTrace[];
   sessionId?: string;
@@ -531,6 +534,9 @@ export function isPaymentActionLabel(label: string, onCheckoutPage: boolean): bo
 }
 
 const CHECKOUT_URL_RE = /\/(?:checkout|payment|billing|pay|cart|order)\b/i;
+/** Account pages show the card on file; that alone does not make them a checkout. */
+const ACCOUNT_URL_RE = /\/(?:account|settings|profile|membership|subscriptions?|cancel\w*)\b(?!.*\/(?:checkout|pay)\b)/i;
+const isCheckoutUrl = (url: string) => CHECKOUT_URL_RE.test(url) && !ACCOUNT_URL_RE.test(url);
 
 const PERSONAL_FIELD_RE =
   /\b(e-?mail|phone|mobile|tel(?:ephone)?|address|full\s*name|first\s*name|last\s*name|surname|passport|id\s*number|bvn|nin|date\s*of\s*birth|dob|password)\b/i;
@@ -540,7 +546,11 @@ export function isPersonalDataField(el: { label: string; type?: string }): boole
   return /^(?:email|tel|password)$/i.test(el.type || "") || PERSONAL_FIELD_RE.test(el.label);
 }
 
-const SUBMIT_LABEL_RE = /\b(submit|register|sign\s*up|create\s+account|send|apply|subscribe|join)\b/i;
+/** Pressing Enter in one of these only looks something up. */
+const SEARCH_FIELD_RE = /\b(?:search|find|look\s*up|where|city|location|destination|from|to|movie|film|title|keyword|postcode|zip)\b/i;
+
+/** Nearly every sign-in page says it is "protected by reCAPTCHA". That is a notice, not a wall. */
+const CAPTCHA_NOTICE_RE = /[^.]{0,80}\bprotected\s+by\s+[^.]{0,30}(?:re|h)?captcha[^.]{0,120}/gi;
 
 /** Detects CAPTCHA/anti-bot challenges or payment/checkout gates so Annie stops cleanly for human takeover. */
 export function detectChallengeOrPayment(
@@ -549,7 +559,7 @@ export function detectChallengeOrPayment(
   bodyText: string,
   elements: InteractiveElement[]
 ): { challengeDetected: boolean; paymentGateDetected: boolean } {
-  const combinedText = `${title} ${bodyText.slice(0, 3200)}`;
+  const combinedText = `${title} ${bodyText.slice(0, 3200)}`.replace(CAPTCHA_NOTICE_RE, " ");
   const challengeDetected =
     CHALLENGE_WALL_RE.test(combinedText) ||
     elements.some((el) => /captcha|turnstile|verify.*human/i.test(`${el.label} ${el.href || ""}`));
@@ -563,11 +573,12 @@ export function detectChallengeOrPayment(
   })();
   const paymentHost =
     host.includes("checkout.stripe.com") || host.includes("paypal.com") || host.includes("paystack.com") || host.includes("flutterwave.com");
-  const paymentUrl = CHECKOUT_URL_RE.test(url);
+  const paymentUrl = isCheckoutUrl(url);
   const paymentInput = elements.some(
     (el) =>
       (el.tag === "input" && /card|cvv|cvc|expir|cc-number/i.test(`${el.label} ${el.type || ""}`)) ||
-      (el.role === "button" && isPaymentActionLabel(el.label, paymentUrl))
+      // A "Buy now" on an ordinary product page is not a checkout; pressing it is stopped separately.
+      (paymentUrl && el.role === "button" && isPaymentActionLabel(el.label, true))
   );
   const paymentGateDetected =
     paymentHost || paymentInput || (paymentUrl && PAYMENT_GATE_RE.test(combinedText));
@@ -709,6 +720,8 @@ export interface InteractiveTaskOptions {
   maxSteps?: number;
   /** The user approved typing personal data and submitting forms for this task. Payments are never allowed. */
   allowPersonalData?: boolean;
+  /** The one kind of consequential press they said yes to, for this run only. */
+  yes?: SiteYes;
   signal?: AbortSignal;
   planNextAction: (obs: PageObservation, trace: BrowserStepTrace[]) => Promise<BrowserStepAction | null>;
   /** Called before each step is planned, with the steps so far. For live progress cards. */
@@ -718,28 +731,45 @@ export interface InteractiveTaskOptions {
 const OBSERVE_PAGE_SCRIPT = `(() => {
   const title = (document.title || "").trim().slice(0, 140);
   const finalUrl = location.href || "";
-  const bodyText = (document.body?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 3200);
+  const full = (document.body?.innerText || "").replace(/\\s+/g, " ").trim();
+  // After scrolling, read from about where the screen is, not from the top again.
+  const tall = document.documentElement?.scrollHeight || 1;
+  const from = window.scrollY > 200 ? Math.floor(full.length * Math.min(1, window.scrollY / tall)) : 0;
+  const bodyText = full.slice(from, from + 3200);
   const hasPasswordInput = Boolean(document.querySelector("input[type='password']"));
   const nodes = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [role='button'], [role='link']"));
   const elements = [];
   let ref = 1;
-  for (const el of nodes) {
+  document.querySelectorAll("[data-annie-ref]").forEach((el) => el.removeAttribute("data-annie-ref"));
+  const box = (el) => (typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { width: 10, height: 10, top: 0, bottom: 10 });
+  const seen = nodes.filter((el) => {
+    const r = box(el);
+    if ((r.width === 0 && r.height === 0) || el.disabled) return false;
+    const css = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+    return !css || (css.visibility !== "hidden" && css.display !== "none" && css.opacity !== "0");
+  });
+  const onScreen = (el) => { const r = box(el); return r.bottom > 0 && r.top < (window.innerHeight || 720); };
+  // What is on screen comes first, so scrolling shows new things.
+  for (const el of [...seen.filter(onScreen), ...seen.filter((el) => !onScreen(el))]) {
     if (ref > 40) break;
-    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { width: 10, height: 10 };
-    if (rect.width === 0 && rect.height === 0) continue;
     const tag = (el.tagName || "").toLowerCase();
     const type = el.getAttribute("type") || undefined;
     if (tag === "input" && type === "hidden") continue;
+    const presses = tag === "input" && /^(submit|button|image|reset)$/i.test(type || "");
+    // A new tab would be out of sight.
+    if (tag === "a") el.removeAttribute("target");
     const label = (
+      (presses && (el.value || el.getAttribute("alt"))) ||
       el.getAttribute("aria-label") ||
       el.getAttribute("placeholder") ||
+      (el.labels && el.labels[0] && el.labels[0].textContent) ||
       el.textContent ||
       el.getAttribute("name") ||
       ""
     ).replace(/\\s+/g, " ").trim().slice(0, 80);
     if (!label && tag !== "input" && tag !== "select") continue;
     el.setAttribute("data-annie-ref", String(ref));
-    const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
+    const role = el.getAttribute("role") || (presses ? "button" : tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
     const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
     const secretish = type === "password" || /pass|pwd|secret|otp|pin/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
     const value = secretish ? (el.value ? "(filled)" : "") : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
@@ -761,7 +791,7 @@ export async function runInteractiveBrowserTask(
   const check = validateBrowseUrl(startUrl);
   if (!check.ok) throw new Error(check.reason);
 
-  const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 10));
+  const maxSteps = Math.max(1, Math.min(options.maxSteps ?? 5, 14));
   const usedSavedSession = Boolean(options.cookies && options.cookies.length > 0);
   const initialDomain = check.url.hostname.toLowerCase();
   const rawCdp = (options.cdpUrl ?? process.env.BROWSER_CDP_URL ?? "").trim();
@@ -852,16 +882,39 @@ export async function runInteractiveBrowserTask(
       };
 
       let lastObs: PageObservation | null = null;
+      let passwordsTyped = 0;
+      // Signed in as someone, the browser stays on their site: a page cannot send it, or what it saw, elsewhere.
+      const home = options.login?.site ?? (usedSavedSession ? initialDomain : null);
+      const scrub = (text: string): string => (options.login && options.login.password.length > 3 ? text.split(options.login.password).join("[password]") : text);
+      const settle = async () => {
+        if (typeof page.waitForNetworkIdle === "function") await page.waitForNetworkIdle({ idleTime: 400, timeout: 3_000 }).catch(() => {});
+        else await new Promise((r) => setTimeout(r, 350));
+      };
+      // Reading while the page is changing fails; it is ready a moment later.
+      const observe = async (): Promise<unknown> => {
+        for (let tries = 0; ; tries++) {
+          try {
+            return await page.evaluate(OBSERVE_PAGE_SCRIPT);
+          } catch (err) {
+            if (tries === 2 || options.signal?.aborted) throw err;
+            await new Promise((r) => setTimeout(r, 700));
+          }
+        }
+      };
       for (let step = 1; step <= maxSteps; step++) {
         if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
 
-        const raw = (await page.evaluate(OBSERVE_PAGE_SCRIPT)) as {
+        const raw = (await observe()) as {
           title: string;
           finalUrl: string;
           bodyText: string;
           hasPasswordInput: boolean;
           elements: InteractiveElement[];
         };
+        raw.title = scrub(raw.title ?? "");
+        raw.bodyText = scrub(raw.bodyText ?? "");
+        raw.finalUrl = scrub(raw.finalUrl ?? "");
+        raw.elements = (raw.elements ?? []).map((el) => ({ ...el, label: scrub(el.label ?? ""), ...(el.value ? { value: scrub(el.value) } : {}), ...(el.href ? { href: scrub(el.href) } : {}) }));
         const currentUrl = raw.finalUrl || check.url.toString();
         const currentDomain = (() => {
           try {
@@ -872,7 +925,7 @@ export async function runInteractiveBrowserTask(
         })();
         // Every page the browser ends up on must pass the same URL rules as the first one (redirects, clicks).
         const landed = validateBrowseUrl(currentUrl);
-        if (!landed.ok) {
+        if (!landed.ok || (options.login && !staysOn(currentDomain, options.login.site))) {
           keepWarm = false;
           trace.push({ step, action: "handoff:blocked_navigation", url: currentDomain, title: raw.title || currentDomain });
           return {
@@ -881,7 +934,7 @@ export async function runInteractiveBrowserTask(
             domain: currentDomain,
             title: raw.title || currentDomain,
             handoffReason: "blocked_navigation",
-            answer: `The page sent the browser to **${currentDomain}**, which I can't open safely, so I stopped.`,
+            answer: `The page sent the browser to **${currentDomain}**, which I won't open for this, so I stopped.`,
             steps: trace,
             suspicions: Array.from(allSuspicions),
             latencyMs: Date.now() - started,
@@ -944,7 +997,7 @@ export async function runInteractiveBrowserTask(
           };
         }
 
-        if (obs.requiresAuth && !usedSavedSession) {
+        if (obs.requiresAuth && !usedSavedSession && !options.login) {
           keepWarm = Boolean(options.keepWarmOnHandoff);
           trace.push({ step, action: "requires_auth", url: obs.url, title: obs.title });
           return {
@@ -1029,21 +1082,40 @@ export async function runInteractiveBrowserTask(
           }
           typedText = filled;
           usesLogin = true;
+          // One try only: more would lock them out of their account.
+          if (action.text.includes("{{password}}") && ++passwordsTyped > 1) {
+            keepWarm = false;
+            trace.push({ step, action: "handoff:login_failed", url: obs.url, title: obs.title });
+            return {
+              status: "handoff",
+              url: obs.url,
+              domain: obs.domain,
+              title: obs.title,
+              handoffReason: "login_failed",
+              answer: `**${obs.domain}** didn't accept the saved login, or it wants a code. I tried once and stopped, so your account isn't locked. Check the login in Settings, or sign in yourself.`,
+              steps: trace,
+              suspicions: Array.from(allSuspicions),
+              latencyMs: Date.now() - started,
+              mode: "headless-chromium",
+              usedSavedSession,
+            };
+          }
         }
 
-        // Typing personal data and submitting non-payment forms need the user's approval first.
-        const needsApproval = (() => {
-          if (options.allowPersonalData || usesLogin) return null;
-          if (action.type === "type" || action.type === "select") {
-            const el = obs.elements.find((e) => e.ref === action.ref);
-            if (el && isPersonalDataField(el)) return `Typing into **"${el.label}"**`;
-          }
+        // Anything with a consequence needs the person's yes first. Payments are stopped below, yes or no.
+        const needsApproval = ((): { what: string; kind: SiteYes } | null => {
+          const el = "ref" in action ? obs.elements.find((e) => e.ref === action.ref) : undefined;
+          if (!el) return null;
           if (action.type === "click") {
-            const el = obs.elements.find((e) => e.ref === action.ref);
-            if (el && (el.role === "button" || el.tag === "button") && SUBMIT_LABEL_RE.test(el.label)) {
-              return `Pressing **"${el.label}"**`;
-            }
+            const risk = isPaymentActionLabel(el.label, isCheckoutUrl(obs.url)) ? null : riskOf(el.label, el.role);
+            // Pressing "Continue" or "Sign in" right after the login was typed is part of signing in.
+            if (!risk || covers(options.yes, risk) || (risk === "submit" && options.allowPersonalData)) return null;
+            return { what: `Pressing **"${el.label}"**`, kind: risk };
           }
+          if (usesLogin || options.allowPersonalData || options.yes === "submit") return null;
+          if ((action.type === "type" || action.type === "select") && isPersonalDataField(el)) return { what: `Typing into **"${el.label}"**`, kind: "submit" };
+          // Enter sends a form just as its button does.
+          if (action.type === "type" && action.submit && el.type !== "search" && !SEARCH_FIELD_RE.test(el.label)) return { what: `Sending what I typed into **"${el.label}"**`, kind: "submit" };
           return null;
         })();
         if (needsApproval) {
@@ -1055,7 +1127,8 @@ export async function runInteractiveBrowserTask(
             domain: obs.domain,
             title: obs.title,
             handoffReason: "approval_needed",
-            answer: `${needsApproval} on **${obs.title}** would share your details or submit a form. I stopped to ask you first.`,
+            answer: `${needsApproval.what} on **${obs.domain}** would ${{ cancel: "cancel something", delete: "delete something", change: "change your account", submit: "share your details or send a form" }[needsApproval.kind]}. I stopped to ask you first.`,
+            needs: needsApproval.kind,
             screenshotDataUrl: await captureShot(),
             steps: trace,
             sessionId: activeSessionId,
@@ -1069,7 +1142,7 @@ export async function runInteractiveBrowserTask(
         // Guard against clicking payment buttons even if planner requested it
         if (action.type === "click") {
           const targetEl = obs.elements.find((e) => e.ref === action.ref);
-          if (targetEl && isPaymentActionLabel(targetEl.label, CHECKOUT_URL_RE.test(obs.url))) {
+          if (targetEl && isPaymentActionLabel(targetEl.label, isCheckoutUrl(obs.url))) {
             keepWarm = Boolean(options.keepWarmOnHandoff);
             trace.push({ step, action: "handoff:payment_button_blocked", url: obs.url, title: obs.title });
             return {
@@ -1093,6 +1166,8 @@ export async function runInteractiveBrowserTask(
         } else if (action.type === "type") {
           const sel = `[data-annie-ref="${action.ref}"]`;
           await page.click(sel).catch(() => {});
+          // Select what is there, so typing replaces it.
+          if (typeof page.$eval === "function") await page.$eval(sel, (el: { select?: () => void }) => el.select?.()).catch(() => {});
           const typedOk = await page.type(sel, typedText).then(() => true, () => false);
           trace.push({ step, action: `type[${action.ref}]${typedOk ? "" : ":failed"}`, url: obs.url, title: obs.title });
           if (action.submit && page.keyboard?.press) {
@@ -1106,7 +1181,10 @@ export async function runInteractiveBrowserTask(
           trace.push({ step, action: `select[${action.ref}]${selected ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "goto") {
           const nextCheck = validateBrowseUrl(action.url);
-          if (!nextCheck.ok) continue;
+          if (!nextCheck.ok || (home && !staysOn(nextCheck.url.hostname, home))) {
+            trace.push({ step, action: "goto:blocked", url: obs.url, title: obs.title });
+            continue;
+          }
           trace.push({ step, action: `goto:${nextCheck.url.hostname}`, url: obs.url, title: obs.title });
           await page.goto(nextCheck.url.toString(), { waitUntil: "domcontentloaded", timeout: 12_000 }).catch(() => {});
         } else if (action.type === "scroll") {
@@ -1116,7 +1194,7 @@ export async function runInteractiveBrowserTask(
         }
 
         // Brief settle window for SPA state updates
-        await new Promise((r) => setTimeout(r, 350));
+        await settle();
       }
 
       return {

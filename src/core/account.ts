@@ -40,6 +40,7 @@ const EXPORT_SPECS: ExportSpec[] = [
   { key: "watchers", table: "background_tasks", columns: ["id", "url", "label", "status", "created_at"] },
   { key: "preferences", table: "user_preferences", columns: ["timezone", "quiet_enabled", "quiet_start", "quiet_end"] },
   { key: "digest", table: "digest_preferences", columns: ["section", "muted", "snoozed_until"] },
+  { key: "recentFiles", table: "recent_files", columns: ["block", "created_at"] },
   { key: "lists", table: "list_items", columns: ["list", "item", "created_at"] },
   { key: "peers", table: "peer_contacts", columns: ["id", "friend_name", "peer_handle", "created_at"] },
 ];
@@ -116,6 +117,7 @@ const USER_TABLES = [
   "about_me",
   "saved_logins",
   "list_items",
+  "recent_files",
   "shown_emails",
   "documents",
 ];
@@ -185,6 +187,7 @@ export async function mergeGuestData(db: AccountDb, guestId: string, accountId: 
       db.prepare("DELETE FROM saved_logins WHERE user_id = ?").bind(guestId),
       db.prepare("UPDATE OR IGNORE list_items SET user_id = ? WHERE user_id = ?").bind(accountId, guestId),
       db.prepare("DELETE FROM list_items WHERE user_id = ?").bind(guestId),
+      db.prepare("UPDATE OR REPLACE recent_files SET user_id = ? WHERE user_id = ?").bind(accountId, guestId),
     ]);
   } catch {
     /* nothing to move */

@@ -6,9 +6,10 @@ import { sanitiseExternalData } from "../core/sanitise.js";
  * Everything read from a file is untrusted data and is cleaned before the model sees it.
  */
 export const MAX_ATTACHMENTS = 4;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_PDF_BYTES = 2 * 1024 * 1024;
-const MAX_TEXT_BYTES = 200 * 1024;
+/** One limit for every kind of file. */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** How much of the files the model reads, shared between them. */
+const MAX_WORDS = 12_000;
 const TEXT_EXTENSIONS = /\.(?:txt|md|csv|json|log)$/i;
 
 export type AttachmentKind = "image" | "pdf" | "docx" | "text";
@@ -120,6 +121,11 @@ export async function prepareAttachments(
   const errors: string[] = [];
   if (files.length > MAX_ATTACHMENTS) errors.push(`I can read at most ${MAX_ATTACHMENTS} files in one message, so I skipped the rest.`);
 
+  const share = Math.floor(MAX_WORDS / Math.max(1, Math.min(files.length, MAX_ATTACHMENTS)));
+  const cut = (words: string) => {
+    const clean = sanitiseExternalData(words.slice(0, share * 2)).clean;
+    return clean.length > share || words.length > share * 2 ? `${clean.slice(0, share)}\n[the rest of this file was not read]` : clean;
+  };
   for (const f of files.slice(0, MAX_ATTACHMENTS)) {
     const name = safeName(f.name);
     const sniffed = sniffKind(f.bytes, f.name);
@@ -127,33 +133,31 @@ export async function prepareAttachments(
       errors.push(`${name}: I can only read photos, PDFs, Word (.docx) and plain text files.`);
       continue;
     }
-    const limit = sniffed.kind === "image" ? MAX_IMAGE_BYTES : sniffed.kind === "pdf" || sniffed.kind === "docx" ? MAX_PDF_BYTES : MAX_TEXT_BYTES;
-    if (f.bytes.length > limit) {
-      errors.push(`${name}: too large (the limit is ${limit >= 1024 * 1024 ? `${limit / 1024 / 1024} MB` : `${Math.round(limit / 1024)} KB`} for ${sniffed.kind} files).`);
+    if (f.bytes.length > MAX_FILE_BYTES) {
+      errors.push(`${name}: too large. The limit is ${MAX_FILE_BYTES / 1024 / 1024} MB a file.`);
       continue;
     }
 
     if (sniffed.kind === "text") {
-      const raw = new TextDecoder().decode(f.bytes).slice(0, 4000);
-      items.push({ name, kind: "text", text: sanitiseExternalData(raw).clean.slice(0, 3000) });
+      items.push({ name, kind: "text", text: cut(new TextDecoder().decode(f.bytes)) });
     } else if (sniffed.kind === "docx") {
       const words = await docxText(f.bytes);
       if (!words) {
         errors.push(`${name}: I could not read this Word file.`);
         continue;
       }
-      items.push({ name, kind: "docx", text: sanitiseExternalData(words.slice(0, 4000)).clean.slice(0, 3000) });
+      items.push({ name, kind: "docx", text: cut(words) });
     } else if (sniffed.kind === "pdf") {
       const out = await deps.extractPdf(f.bytes);
       if (!out.ok) {
         errors.push(`${name}: ${out.error}`);
         continue;
       }
-      items.push({ name, kind: "pdf", text: sanitiseExternalData(out.text).clean.slice(0, 3000), note: `${out.totalPages} pages` });
+      items.push({ name, kind: "pdf", text: cut(out.text), note: `${out.totalPages} pages` });
     } else {
       try {
         const described = await deps.describeImage(f.bytes, sniffed.mime);
-        items.push({ name, kind: "image", text: sanitiseExternalData(described).clean.slice(0, 1500) });
+        items.push({ name, kind: "image", text: cut(described) });
       } catch {
         items.push({ name, kind: "image", note: "I could not read this image just now." });
       }

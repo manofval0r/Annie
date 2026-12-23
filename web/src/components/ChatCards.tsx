@@ -164,6 +164,7 @@ export type UiCard =
     }
   | { type: "reminder"; reminderId: string; title: string; at: string; when: string }
   | { type: "secure_login"; site: string; then: string }
+  | { type: "todo"; list: string; items: string[]; where?: string }
   | { type: "file"; name: string; format: "pdf" | "docx" | "pptx"; url: string }
   | {
       type: "subscriptions";
@@ -187,6 +188,38 @@ export type UiCard =
       mapsUrl?: string;
       webhookPath?: string;
     };
+
+/** A list to tick off. Each tick is an ordinary message, so it works the same wherever the list is kept. */
+function TodoCard({ card, busy, onSend }: { card: Extract<UiCard, { type: "todo" }>; busy?: boolean; onSend: (text: string) => void }) {
+  const [done, setDone] = useState<string[]>([]);
+  return (
+    <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
+      <CardTop scene="file" title={`${card.list[0].toUpperCase()}${card.list.slice(1)} list`} meta={`${card.items.length} left${card.where ? ` · ${card.where}` : ""}`} />
+      <ul className="p-2">
+        {card.items.map((item) => {
+          const ticked = done.includes(item);
+          return (
+            <li key={item}>
+              <button
+                type="button"
+                disabled={busy || ticked}
+                aria-label={`Tick off ${item}`}
+                onClick={() => {
+                  setDone((d) => [...d, item]);
+                  onSend(`Tick off "${item.replace(/"/g, "")}" from my ${card.list} list`);
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-full px-3 text-left text-[15px] font-bold hover:bg-white/5"
+              >
+                <span aria-hidden className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-white/40 text-[13px] ${ticked ? "bg-[#f4f6f8] text-[#14161b]" : ""}`}>{ticked ? "✓" : ""}</span>
+                <span className={`min-w-0 break-words ${ticked ? "line-through opacity-50" : ""}`}>{item}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 interface ChatCardProps {
   card: UiCard;
@@ -1014,6 +1047,10 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
         </div>
       </div>
     );
+  }
+
+  if (card.type === "todo") {
+    return <TodoCard card={card} busy={busy} onSend={onSendPrompt} />;
   }
 
   if (card.type === "secure_login") {

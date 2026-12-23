@@ -8,7 +8,11 @@ import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.j
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
-import { askedList, runList } from "./core/lists.js";
+import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
+import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
+import { ensurePlanTables } from "./core/plans.js";
+import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
+import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
 import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
@@ -764,8 +768,9 @@ async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: st
   if (!data.access_token) return null;
   const enc = encryptSecret(data.access_token);
   await db
-    .prepare("UPDATE oauth_connections SET encrypted_access_token = ? WHERE user_id = ? AND provider LIKE 'google_%'")
-    .bind(enc, userId)
+    // Only the connections made together: a Tasks-only token must not replace the one for mail.
+    .prepare("UPDATE oauth_connections SET encrypted_access_token = ? WHERE user_id = ? AND provider LIKE 'google_%' AND encrypted_refresh_token = ?")
+    .bind(enc, userId, conn.encrypted_refresh_token)
     .run();
   return data.access_token;
 }
@@ -950,6 +955,8 @@ async function runD1Pipeline(
     onProgress?: (steps: AgentStep[]) => void;
     forcedIntent?: { intent: IntentName; confidence: number; params: Record<string, unknown> };
     extraSuspicions?: string[];
+    /** What was read from the files sent with this message. Kept apart from their words, which alone decide what happens. */
+    files?: string;
   } = {}
 ) {
   const now = new Date();
@@ -1431,7 +1438,9 @@ async function runD1Pipeline(
   const loginYes = sanitised.clean.match(/^yes,?\s+use my saved login for ([a-z0-9.-]+) and continue:\s*([\s\S]+)$/i);
   const approvedLoginSite = loginYes ? normalizeSite(loginYes[1]) : null;
   const goAhead = sanitised.clean.match(/^yes,? do it:\s*([\s\S]+)$/i);
-  const effectiveInput = loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+  // "Yes, cancel on netflix.com: <task>" allows that one kind of press, there, once. It can follow the login yes.
+  const siteYes = readYes(loginYes ? loginYes[2].trim() : sanitised.clean);
+  const effectiveInput = siteYes ? siteYes.task : loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
@@ -1447,10 +1456,55 @@ async function runD1Pipeline(
   }
 
   // Lists and snoozing are understood by plain rules: no model call, and they work when the allowance is gone.
-  const listAsk = !extra.forcedIntent ? askedList(effectiveInput) : null;
+  const CONNECT_TASKS = "https://anny-bre.pages.dev/auth/google?tasks=1&returnTo=chat";
+  if (!extra.forcedIntent && /^(?:please )?(?:connect|link|sync|use)\b.{0,30}\bgoogle (?:tasks?|to-?dos?)\b.{0,30}$/i.test(effectiveInput)) {
+    return finish("help", "completed", `[Connect Google Tasks](${CONNECT_TASKS}), and your lists move there. You'll see them in Gmail, Calendar and the Tasks app too.`, {
+      followUps: [],
+      buttons: [{ label: "Connect Google Tasks", action: "open_web", url: CONNECT_TASKS }],
+    });
+  }
+  if (!extra.forcedIntent && /^(?:please )?(?:stop using|disconnect|unlink) google (?:tasks?|to-?dos?)$/i.test(effectiveInput.replace(/[.!]$/, ""))) {
+    await db.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider = 'google_tasks'").bind(userId).run();
+    return finish("help", "completed", "Done. I'll keep new lists here. What is already in Google Tasks stays there.", { followUps: [] });
+  }
+  const listAsk = !extra.forcedIntent && !extra.files ? askedList(effectiveInput) : null;
   if (listAsk) {
-    const said = await runList(db, userId, listAsk, now);
-    if (said) return finish("remember_note", "completed", said, { usedTools: ["Lists"], followUps: [] });
+    await ensurePlanTables(db as never);
+    const own = ownLists(db as never, userId, now);
+    const inGoogle = async (token: string) => {
+      const store = googleLists(token);
+      await moveLists(own, store);
+      return runList(store, listAsk);
+    };
+    // Google Tasks only for those who connected it. If it cannot be reached, new things are kept here and move over next time.
+    let said: Awaited<ReturnType<typeof runList>> = null;
+    let note = "";
+    let tool = "Lists";
+    const token = await getGoogleTokenD1(db, userId, "google_tasks").catch(() => null);
+    if (token) {
+      try {
+        said = await inGoogle(token).catch(async (err) => {
+          const fresh = err instanceof GoogleTasksError && err.status === 401 ? await refreshGoogleTokenD1(db, userId, "google_tasks") : null;
+          if (!fresh) throw err;
+          return inGoogle(fresh);
+        });
+        tool = "Google Tasks";
+      } catch (err) {
+        const locked = err instanceof GoogleTasksError && (err.status === 401 || err.status === 403);
+        note = locked ? `Google Tasks won't let me in any more. [Connect it again](${CONNECT_TASKS}).` : "I couldn't reach Google Tasks just now.";
+        if (listAsk.do === "add") {
+          said = await runList(own, listAsk);
+          note += " I've kept this here, and it moves over once Google answers.";
+        } else return finish("remember_note", "completed", `${note} Your list there is unchanged.`, { usedTools: ["Lists"], followUps: [] });
+      }
+    } else said = await runList(own, listAsk);
+    if (said) {
+      return finish("remember_note", "completed", [note, said.text].filter(Boolean).join("\n\n"), {
+        usedTools: [tool],
+        followUps: [],
+        ...(said.items?.length ? { uiCard: { type: "todo", list: said.list, items: said.items, where: tool === "Google Tasks" ? tool : undefined } } : {}),
+      });
+    }
   }
   const minutes = !extra.forcedIntent ? snoozeMinutes(effectiveInput) : null;
   if (minutes) {
@@ -1490,6 +1544,19 @@ async function runD1Pipeline(
     if (spent && (plain!.confidence < 0.9 || plain!.intent === "help")) {
       return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} usage limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
     }
+  }
+
+  // Files are answered from what is in them. Doing something with one takes a yes, because its words are not the person's.
+  const files = extra.files ?? (!extra.forcedIntent && !goAhead && asksAboutFile(effectiveInput) ? await lastFiles(db as never, userId, now).catch(() => null) : null);
+  if (files) {
+    if (extra.files && !tags.private) await keepFiles(db as never, userId, files, now).catch(() => {});
+    const today = `${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone })} (${timeZone})`;
+    const read = await answerFiles(effectiveInput, files, today, (system, user) => callJsonModel(system, user, undefined, meter));
+    if (read?.request) {
+      return finish("help", "completed", `${read.answer}\n\nShall I do this? **${read.request}**`, { usedTools: ["Files"], followUps: [`Yes, do it: ${read.request}`, "No, leave it"] });
+    }
+    if (read) return finish("help", "completed", read.answer, { usedTools: ["Files"], followUps: [] });
+    if (extra.files) return finish("help", "completed", "I have your file, but I couldn't read through it just now. Ask me about the file again in a minute.", { followUps: [] });
   }
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
@@ -1592,7 +1659,11 @@ async function runD1Pipeline(
 
   // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
   const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
-  const parsed = extra.forcedIntent
+  // "Cancel my Netflix subscription" goes to the site of a login they saved, or an address they typed.
+  const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
+  const parsed = site
+    ? { intent: "browse_web" as const, confidence: 1, params: { url: startUrl(effectiveInput, site) } as Record<string, unknown>, meta: undefined }
+    : extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
     : plainReminder?.intent === "schedule_reminder"
       ? { intent: plainReminder.intent, confidence: plainReminder.confidence, params: plainReminder.params, meta: undefined }
@@ -3615,21 +3686,32 @@ async function runD1Pipeline(
       );
       const wantsInteractiveTask =
         Boolean(extra.browserBinding || process.env.BROWSER_CDP_URL) &&
-        (Boolean(approvedLoginSite) || /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
+        (Boolean(site) || /\b(cancel|unsubscribe|log ?in|sign ?in|buy|order|tickets?|click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
           sanitised.clean
         ));
 
       if (wantsInteractiveTask) {
         // Only an approved login for this very site is handed to the browser; the planner sees placeholders only.
         const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await loginForSite(db, userId, targetDomain) : null;
+        const maxSteps = login ? 14 : 6;
+        const ask = effectiveInput.slice(0, 200);
+        // They will have to sign in for this: ask before spending any browser time.
+        const ready = !login && !savedCookies && site ? await loginForSite(db, userId, targetDomain) : null;
+        if (ready) {
+          return finish(parsed.intent, "completed", `I can do that on **${ready.site}** with your saved login. Want me to use it? I never see the password, and I ask every time.`, {
+            usedTools: ["Saved login"],
+            followUps: [`Yes, use my saved login for ${ready.site} and continue: ${siteYes ? yesPhrase(siteYes.yes, siteYes.site, ask) : ask}`, "No, leave it"],
+          });
+        }
         const goal = login ? `${effectiveInput} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : effectiveInput;
         const taskRes = await runInteractiveBrowserTask(rawUrl, {
           browserBinding: extra.browserBinding,
           cdpUrl: process.env.BROWSER_CDP_URL,
           cookies: savedCookies,
           login: login ?? undefined,
-          maxSteps: login ? 8 : 5,
-          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5, undefined, meter),
+          maxSteps,
+          yes: siteYes && siteMatches(targetDomain, siteYes.site) ? siteYes.yes : undefined,
+          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, maxSteps, undefined, meter),
         });
         await d1AppendAudit(db, {
           runId,
@@ -3654,6 +3736,13 @@ async function runD1Pipeline(
           return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI need your login for **${site}**. Type it into the secure box and it goes straight to your vault. I never read it. On Telegram or Discord, open https://anny-bre.pages.dev/?login=${site}`, {
             usedTools: ["Interactive Browser", taskRes.domain],
             uiCard: { type: "secure_login", site, then: original },
+          });
+        }
+        if (taskRes.needs) {
+          const yes = yesPhrase(taskRes.needs, targetDomain, ask);
+          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\nShould I go ahead?${login ? " I'd sign in again with your saved login." : ""}`, {
+            usedTools: ["Interactive Browser", taskRes.domain],
+            followUps: [login ? `Yes, use my saved login for ${login.site} and continue: ${yes}` : yes, "No, leave it"],
           });
         }
         const handoffButtons =
@@ -5764,7 +5853,32 @@ app.post("/api/upload-pdf", async (c) => {
   return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
 });
 
-const VISION_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it"; // Apache 2.0
+const VISION_BACKUP = "@cf/llava-hf/llava-1.5-7b-hf";
+const PHOTO_PROMPT = "Copy every word and number you can read in this image, keeping the lines. Then describe what it shows in two sentences.";
+
+function photoDataUrl(bytes: Uint8Array, mime: string): string {
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${mime};base64,${btoa(raw)}`;
+}
+
+/** What a photo says and shows. The better model first, the older one if it is busy. */
+async function readPhoto(run: (model: string, input: Record<string, unknown>) => Promise<unknown>, bytes: Uint8Array, mime: string): Promise<string> {
+  const out = (await run(VISION_MODEL, {
+    messages: [{ role: "user", content: [{ type: "text", text: PHOTO_PROMPT }, { type: "image_url", image_url: { url: photoDataUrl(bytes, mime) } }] }],
+    max_tokens: 1500,
+    chat_template_kwargs: { enable_thinking: false },
+  }).catch((err) => {
+    console.warn("photo model failed", err instanceof Error ? err.message.slice(0, 200) : "");
+    return null;
+  })) as { response?: string; choices?: Array<{ message?: { content?: string } }> } | null;
+  const said = out?.choices?.[0]?.message?.content ?? out?.response;
+  if (typeof said === "string" && said.trim()) return said.trim();
+  const old = (await run(VISION_BACKUP, { image: [...bytes], prompt: PHOTO_PROMPT, max_tokens: 300 })) as { description?: string };
+  if (!old?.description) throw new Error("No description");
+  return old.description;
+}
 
 /** A message with up to four attached photos, PDFs or text files. The files are read first, then Annie answers as usual. */
 app.post("/api/attachments", async (c) => {
@@ -5793,15 +5907,10 @@ app.post("/api/attachments", async (c) => {
     readable,
     {
       extractPdf: (bytes) => extractSafePdfText(bytes),
-      describeImage: async (bytes) => {
-        if (!ai || typeof ai.run !== "function") throw new Error("Workers AI binding unavailable");
-        const out = (await ai.run(VISION_MODEL, {
-          image: [...bytes],
-          prompt: "Describe this image in two sentences and copy any text you can read in it.",
-          max_tokens: 300,
-        })) as { description?: string };
-        if (!out?.description) throw new Error("No description");
-        return out.description;
+      describeImage: async (bytes, mime) => {
+        const run = ai?.run?.bind(ai);
+        if (!run) throw new Error("Workers AI binding unavailable");
+        return readPhoto(run, bytes, mime);
       },
     }
   );
@@ -5816,7 +5925,7 @@ app.post("/api/attachments", async (c) => {
     sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
   const forwardedHost = c.req.header("x-forwarded-host");
   const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
-  const text = [message, prepared.promptBlock].filter(Boolean).join("\n\n");
+  const text = message || (prepared.items.length === 1 ? "What is in this file?" : "What is in these files?");
   const result = await runD1Pipeline(
     c.env.DB,
     {
@@ -5828,7 +5937,7 @@ app.post("/api/attachments", async (c) => {
     },
     await resolveHttpUserId(c, senderId),
     "UTC",
-    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin }
+    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin, files: prepared.promptBlock || undefined }
   );
   return c.json({ ...result, attachments: prepared.items.map((i) => ({ name: i.name, kind: i.kind, note: i.note })), attachmentErrors: prepared.errors });
 });
@@ -7187,7 +7296,10 @@ app.get("/auth/google", async (c) => {
     response_type: "code",
     access_type: "offline",
     prompt: "consent",
-    scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
+    // Tasks is asked for on its own, so ordinary sign-in is untouched.
+    ...(c.req.query("tasks") === "1"
+      ? { scope: "openid email profile https://www.googleapis.com/auth/tasks", include_granted_scopes: "true" }
+      : { scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly" }),
     state,
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -7241,7 +7353,7 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
       );
     }
 
-    const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+    const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string; scope?: string };
     if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
 
     // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
@@ -7280,11 +7392,16 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
     const encAccess = encryptSecret(tok.access_token);
     const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
 
-    for (const [provider, scopes] of [
-      ["google_gmail", "gmail.readonly"],
-      ["google_calendar", "calendar.events"],
-      ["google_search_console", "webmasters.readonly"],
-    ]) {
+    // Only what Google says was granted. Without a scope list, assume the ordinary sign-in.
+    const granted = (part: string) => !tok.scope || tok.scope.includes(part);
+    const connections = [
+      ["google_gmail", "gmail.readonly", granted("auth/gmail")],
+      ["google_calendar", "calendar.events", granted("auth/calendar")],
+      ["google_search_console", "webmasters.readonly", granted("auth/webmasters")],
+      ["google_tasks", "tasks", Boolean(tok.scope?.split(" ").includes("https://www.googleapis.com/auth/tasks"))],
+    ] as const;
+    for (const [provider, scopes, has] of connections) {
+      if (!has) continue;
       await c.env.DB.prepare(
         `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, encrypted_refresh_token, scopes, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
