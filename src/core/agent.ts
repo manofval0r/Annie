@@ -40,8 +40,9 @@ export function needsAgent(text: string): boolean {
   return DOMAINS.filter(([, re]) => re.test(text)).length >= 2;
 }
 
-const SYSTEM = `You are Annie's planner. Reach the user's goal by calling ONE tool at a time, reading its result, then either calling another or finishing.
+const SYSTEM = `You are Annie's planner. Reach the user's goal by calling tools, reading the results, then either calling more or finishing. Ask for reads together whenever one does not need another's result.
 Reply with ONLY JSON, one of:
+{"tools":[{"tool":"calendar","args":{...}},{"tool":"search","args":{...}}]}   (up to 3 reads that do not depend on each other)
 {"tool":"calendar","args":{"range":"today|tomorrow|week|month"}}
 {"tool":"email","args":{"query":"Gmail search words, e.g. from:name or a subject word"}}
 {"tool":"search","args":{"query":"web search words"}}
@@ -58,15 +59,21 @@ const LABELS: Record<AgentTool, string> = {
   document: "Making the document",
 };
 
-function parse(raw: string | null): { tool: AgentTool | "final"; args: Record<string, unknown> } | null {
-  if (!raw) return null;
-  const json = raw.match(/\{[\s\S]*\}/)?.[0];
+type Move = { tool: AgentTool | "final"; args: Record<string, unknown> };
+
+/** One move, or several reads to run together. A document and the final answer always come alone. */
+function parse(raw: string | null): Move[] | null {
+  const json = raw?.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return null;
   try {
-    const obj = JSON.parse(json) as { tool?: unknown; args?: unknown };
-    const tool = String(obj.tool);
-    if (!["calendar", "email", "search", "document", "final"].includes(tool)) return null;
-    return { tool: tool as AgentTool | "final", args: obj.args && typeof obj.args === "object" ? (obj.args as Record<string, unknown>) : {} };
+    const obj = JSON.parse(json) as { tool?: unknown; args?: unknown; tools?: unknown };
+    const moves = (Array.isArray(obj.tools) ? obj.tools : [obj]).flatMap((m): Move[] => {
+      const { tool, args } = (m ?? {}) as { tool?: unknown; args?: unknown };
+      if (!["calendar", "email", "search", "document", "final"].includes(String(tool))) return [];
+      return [{ tool: tool as Move["tool"], args: args && typeof args === "object" ? (args as Record<string, unknown>) : {} }];
+    });
+    const reads = moves.filter((m) => m.tool !== "document" && m.tool !== "final").slice(0, 3);
+    return reads.length ? reads : moves.length ? [moves[0]] : null;
   } catch {
     return null;
   }
@@ -109,10 +116,10 @@ export async function runAgent(opts: {
   for (let i = 0; i <= max; i++) {
     const last = i === max || Date.now() > deadline;
     const user = `Today: ${opts.today}\nGoal: ${opts.task.slice(0, 500)}\n${notes.length ? `Tool results so far:\n${notes.join("\n")}\n` : ""}${last ? "No more tool calls. Reply with the final tool now." : ""}`;
-    const move = parse(await opts.call(SYSTEM, user));
-    if (!move) return notes.length ? { answer: "I gathered some of it but could not finish. Here is what I found:\n\n" + notes.map(clean).join("\n"), steps: steps.map((s) => ({ ...s, state: "done" as const })), used, file } : null;
-    if (move.tool === "final") {
-      const answer = String(move.args.answer ?? "").trim();
+    const moves = parse(await opts.call(SYSTEM, user));
+    if (!moves) return notes.length ? { answer: "I gathered some of it but could not finish. Here is what I found:\n\n" + notes.map(clean).join("\n"), steps: steps.map((s) => ({ ...s, state: "done" as const })), used, file } : null;
+    if (moves[0].tool === "final") {
+      const answer = String(moves[0].args.answer ?? "").trim();
       if (!answer) return null;
       steps.forEach((s) => (s.state = "done"));
       report();
@@ -122,32 +129,38 @@ export async function runAgent(opts: {
       if (Date.now() > deadline) break;
       continue;
     }
-    const key = `${move.tool}:${JSON.stringify(move.args)}`;
-    if (seen.has(key)) {
-      notes.push(`(${move.tool} was already called with those arguments)`);
-      continue;
-    }
-    seen.add(key);
-    steps.push({ label: LABELS[move.tool], state: "doing" });
+    const fresh = moves.filter((m) => {
+      const key = `${m.tool}:${JSON.stringify(m.args)}`;
+      if (seen.has(key)) notes.push(`(${m.tool} was already called with those arguments)`);
+      return !seen.has(key) && Boolean(seen.add(key));
+    });
+    if (!fresh.length) continue;
+    const added = fresh.map((m) => ({ label: LABELS[m.tool as AgentTool], state: "doing" as StepState }));
+    steps.push(...added);
     report();
-    let result: string;
-    try {
-      if (move.tool === "calendar") {
-        const range = ["today", "tomorrow", "week", "month"].includes(String(move.args.range)) ? (String(move.args.range) as "today") : "week";
-        result = await opts.tools.calendar(range);
-      } else if (move.tool === "email") result = await opts.tools.email(String(move.args.query ?? "").slice(0, 120));
-      else if (move.tool === "search") result = await opts.tools.search(String(move.args.query ?? "").slice(0, 160));
-      else {
-        const made = await opts.tools.document(String(move.args.title ?? "Brief").slice(0, 80), String(move.args.markdown ?? "").slice(0, 12000), move.args.format === "docx" ? "docx" : "pdf");
-        result = made.text;
-        file = made.file ?? file;
-      }
-    } catch {
-      result = "The tool failed.";
-    }
-    steps[steps.length - 1].state = "done";
-    if (!used.includes(move.tool)) used.push(move.tool);
-    notes.push(`[${move.tool}] <<<${clean(result).slice(0, 1800)}>>>`);
+    const results = await Promise.all(
+      fresh.map(async (m, n) => {
+        const run = async (): Promise<string> => {
+          if (m.tool === "calendar") {
+            const range = ["today", "tomorrow", "week", "month"].includes(String(m.args.range)) ? (String(m.args.range) as "today") : "week";
+            return opts.tools.calendar(range);
+          }
+          if (m.tool === "email") return opts.tools.email(String(m.args.query ?? "").slice(0, 120));
+          if (m.tool === "search") return opts.tools.search(String(m.args.query ?? "").slice(0, 160));
+          const made = await opts.tools.document(String(m.args.title ?? "Brief").slice(0, 80), String(m.args.markdown ?? "").slice(0, 12000), m.args.format === "docx" ? "docx" : "pdf");
+          file = made.file ?? file;
+          return made.text;
+        };
+        const result = await run().catch(() => "The tool failed.");
+        added[n].state = "done";
+        report();
+        return result;
+      })
+    );
+    fresh.forEach((m, n) => {
+      if (!used.includes(m.tool)) used.push(m.tool);
+      notes.push(`[${m.tool}] <<<${clean(results[n]).slice(0, 1800)}>>>`);
+    });
   }
   return null;
 }

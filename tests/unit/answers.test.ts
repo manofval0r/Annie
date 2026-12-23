@@ -73,3 +73,39 @@ describe("made-up details", () => {
     expect(flagGuesses("At 8:00 PM", "starts 7pm")).toContain("8:00 PM");
   });
 });
+
+import { runAgent } from "../../src/core/agent.js";
+import { clearIntent, parseIntentDeterministic } from "../../src/llm/provider.js";
+import { CASES } from "../intent-eval/cases.js";
+
+describe("fewer calls", () => {
+  it("never sends a clear-looking message to the wrong tool", () => {
+    for (const [text, want] of CASES) expect([text, clearIntent(text) ?? want]).toEqual([text, want]);
+  });
+  it("knows plain requests without a model, and the rules agree", () => {
+    for (const t of ["What's on my calendar today?", "check my emails", "Brief me for today", "how much is 50 dollars in naira"]) {
+      expect([t, clearIntent(t)]).toEqual([t, parseIntentDeterministic(t).intent]);
+    }
+    expect(clearIntent("check my emails and tell me what my boss wants")).toBeNull();
+  });
+  it("answers small talk in one call", async () => {
+    const r = await say("thanks, you're a star", { intent: "help", confidence: 0.98, params: { reply: "Any time." } }, "unused");
+    expect(r.calls).toEqual(["route"]);
+    expect(r.body.reply).toContain("Any time.");
+  });
+  it("asks before an unsure action", async () => {
+    const r = await say("hmm that thing, get rid", { intent: "delete_reminder", confidence: 0.4, params: {} }, "unused");
+    expect(r.body.reply).toContain("Do you want me to delete a reminder?");
+  });
+  it("runs independent reads together in one planning call", async () => {
+    let asked = 0;
+    const out = await runAgent({
+      task: "calendar and search",
+      today: "2026-12-23",
+      call: async () => (++asked === 1 ? JSON.stringify({ tools: [{ tool: "calendar", args: { range: "week" } }, { tool: "search", args: { query: "x" } }] }) : JSON.stringify({ tool: "final", args: { answer: "Done." } })),
+      tools: { calendar: async () => "Mon meeting", email: async () => "", search: async () => "news", document: async () => ({ text: "" }) },
+    });
+    expect(asked).toBe(2);
+    expect(out?.used).toEqual(["calendar", "search"]);
+  });
+});
