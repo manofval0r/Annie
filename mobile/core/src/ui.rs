@@ -68,6 +68,8 @@ pub struct Card {
     pub buttons: Vec<Button>,
     /// Waiting for a yes or no. Shown above the message box, and never sent while offline.
     pub approval: bool,
+    /// The moment the card is about, as an ISO time. The screen writes it large, in the phone's own format.
+    pub at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -247,7 +249,8 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
         }
         "calendar" => {
             c.title = v.text("rangeLabel");
-            c.rows = events(v);
+            // Each event keeps its start, so the screen can draw the week.
+            c.rows = events(v).into_iter().zip(v.list("events")).map(|(r, e)| Row { at: e.filled("start"), ..r }).collect();
             if c.rows.is_empty() {
                 c.note = "Nothing planned.".into();
             }
@@ -256,6 +259,8 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
         "reminder" => {
             c.title = v.text("title");
             c.note = v.text("when");
+            c.at = v.filled("at");
+            c.status = "On the lookout".into();
             c.buttons.push(send("Undo", format!("Undo reminder {}", v.text("reminderId"))));
             c.buttons.push(draft("Change", format!("Move \"{}\" to ", v.text("title")).as_str()));
         }

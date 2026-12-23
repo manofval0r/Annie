@@ -9,20 +9,25 @@ import { CatBadge, type BadgeState } from "./CatBadge";
  */
 const OBJECT = { day: "calendar", reminder: "bell", mail: "mail", watch: "page", money: "coin", spend: "coin", search: "page", file: "page", clock: "clock", sand: "sand" } as const satisfies Record<string, ObjectKind>;
 
-export function CardTop({ scene, title, meta, figure, note, badge, children }: {
+/** "NGN" as "₦". */
+const symbol = (code: string) => { try { return new Intl.NumberFormat("en", { style: "currency", currency: code, currencyDisplay: "narrowSymbol" }).formatToParts(0).find((p) => p.type === "currency")?.value ?? code; } catch { return code; } };
+
+export function CardTop({ scene, title, meta, figure, note, badge, codes, children }: {
   scene: keyof typeof OBJECT;
   title: string;
   meta?: string;
   figure?: string;
   note?: string;
   badge?: [BadgeState, string];
+  /** What the object shows: the two currency codes on a coin, the day on a calendar. */
+  codes?: [string, string];
   children?: ReactNode;
 }) {
   // "6:00 PM" draws its PM small, as the mockup does.
   const big = figure?.match(/^(.*?)\s?(AM|PM|am|pm)$/);
   return (
     <div className="relative px-5 pb-2 pt-5">
-      <CardObject kind={OBJECT[scene]} />
+      <CardObject kind={OBJECT[scene]} extra={codes?.map(symbol)} />
       <h3 className="pr-[146px] text-[22px] font-extrabold leading-[1.15] tracking-[-0.3px] [overflow-wrap:anywhere]">{title}</h3>
       {meta && <p className="pr-[130px] text-[15px] font-semibold text-[var(--a-mute)]">{meta}</p>}
       {badge && <CatBadge state={badge[0]}>{badge[1]}</CatBadge>}

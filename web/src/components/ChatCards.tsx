@@ -980,7 +980,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   if (card.type === "currency") {
     return (
       <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
-        <CardTop scene="money" title={`${card.from} to ${card.to}`} meta={`${card.source} · ${card.date}`} figure={`${card.converted.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.to}`} note={`for ${card.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.from}`} />
+        <CardTop scene="money" codes={[card.from, card.to]} title={`${card.from} to ${card.to}`} meta={`${card.source} · ${card.date}`} figure={`${card.converted.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.to}`} note={`for ${card.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.from}`} />
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <span className="font-mono text-[12px] text-[var(--a-mute)]">1 {card.from} = {card.rate.toFixed(4)} {card.to}</span>
           <button type="button" disabled={busy} onClick={() => onSendPrompt(`Convert ${card.amount} ${card.to} to ${card.from}`)} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--a-mute)]/30 px-4 text-[12.5px] font-bold text-[var(--a-ink)] disabled:opacity-40">
@@ -1119,20 +1119,20 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     const pill = "min-h-[48px] flex-1 rounded-full px-4 text-[15px] font-extrabold disabled:opacity-40";
     return (
       <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)] pb-4">
-        <CardTop scene="mail" title="Send this email?" badge={approvalChoice !== "pending" ? (approvalChoice === "approved" ? ["ok", "Sent"] : ["off", "Not sent"]) : ["wait", "Needs your OK"]} />
+        <CardTop scene="mail" title="Send this email?" badge={approvalChoice !== "pending" ? (approvalChoice === "approved" ? ["ok", "You said yes"] : ["off", "Not sending"]) : ["wait", "Needs your OK"]} />
         <div className="mx-4 mt-3 rounded-[12px] bg-[#FFFDF9] px-4 py-1 text-[#14161B]">
           <div className="flex gap-4 border-b border-[#14161B]/10 py-2.5 text-[14.5px]"><span className="w-[58px] font-semibold text-[#5B6270]">To</span><b className="min-w-0 break-all">{card.to}</b></div>
           <div className="flex gap-4 border-b border-[#14161B]/10 py-2.5 text-[14.5px]"><span className="w-[58px] font-semibold text-[#5B6270]">Subject</span><b className="min-w-0">{card.subject}</b></div>
           <div className="annie-scroll max-h-[220px] overflow-y-auto whitespace-pre-wrap py-3 text-[15px] font-semibold leading-relaxed">{card.body}</div>
         </div>
         {approvalChoice !== "pending" ? (
-          <p className="mx-5 mt-3 text-[14px] font-semibold text-[var(--a-mute)]">{approvalChoice === "approved" ? "Sent. It's in your Sent folder." : "Not sent. The draft is gone."}</p>
+          <p className="mx-5 mt-3 text-[14px] font-semibold text-[var(--a-mute)]">{approvalChoice === "approved" ? "Annie is sending it." : "Nothing was sent."}</p>
         ) : (
           <>
             <p className="mx-5 mt-3 text-[14px] font-semibold text-[var(--a-mute)]">Nothing is sent until you tap Send.</p>
             <div className="mx-4 mt-3 flex gap-2">
               <button type="button" disabled={busy} onClick={() => { setApprovalChoice("approved"); onSendPrompt(`YES ${card.approvalId}`); }} className={`${pill} bg-[var(--a-inv)] text-[var(--a-on)]`}>Send</button>
-              <button type="button" disabled={busy} onClick={() => setApprovalChoice("declined")} className={`${pill} border border-[var(--a-edge)]`}>Don’t send</button>
+              <button type="button" disabled={busy} onClick={() => { setApprovalChoice("declined"); onSendPrompt(`NO ${card.approvalId}`); }} className={`${pill} border border-[var(--a-edge)]`}>Don’t send</button>
             </div>
           </>
         )}

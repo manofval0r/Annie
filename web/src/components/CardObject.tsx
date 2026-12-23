@@ -12,7 +12,7 @@ const make: Record<ObjectKind, (el: HTMLElement, c: HTMLCanvasElement, extra?: u
     const days = [-3, -2, -1, 0].map((n) => { const t = new Date(d); t.setDate(d.getDate() + n); return [t.toLocaleDateString("en", { weekday: "short" }).toUpperCase(), t.getDate()] as [string, number]; });
     return (await import("./objects/icons")).Calendar(e, c, days, d.toLocaleDateString("en", { month: "long" }).toUpperCase());
   },
-  coin: async (e, c, x) => { const [a, b] = (x as [string, string] | undefined) ?? ["$", "₦"]; return (await import("./objects/icons")).Coin(e, c, a, b); },
+  coin: async (e, c, x) => { const [a, b] = (x as [string, string] | undefined) ?? ["paw", "paw"]; return (await import("./objects/icons")).Coin(e, c, a, b); },
   page: async (e, c) => (await import("./objects/icons2")).Page(e, c),
   clock: async (e, c, x) => (await import("./objects/icons2")).Clock(e, c, (x as number | undefined) ?? 8),
   sand: async (e, c, x) => (await import("./objects/icons2")).Hourglass(e, c, (x as number | undefined) ?? 0.4),
@@ -31,7 +31,9 @@ export function CardObject({ kind, extra, size = 158 }: { kind: ObjectKind; extr
     let stage: Stage | null = null;
     let gone = false;
     if (box.current && canvas.current) {
-      void make[kind](box.current, canvas.current, extra).then((s) => { if (gone) s.dispose(); else { stage = s; run(); } }).catch(() => {});
+      const [el, cv] = [box.current, canvas.current];
+      // The objects print words on themselves, so the font has to be there first.
+      void document.fonts.load('900 20px "Nunito Variable"').catch(() => []).then(() => make[kind](el, cv, extra)).then((s) => { if (gone) s.dispose(); else { stage = s; run(); } }).catch(() => {});
     }
     return () => { gone = true; stage?.dispose(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
