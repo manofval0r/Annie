@@ -1,5 +1,7 @@
 package dev.annie.app
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.SideEffect
@@ -217,38 +219,15 @@ fun EmptyChat(online: Boolean, earlier: Int, showEarlier: () -> Unit, modifier: 
 
 class Pick(val name: String, val uri: Uri)
 
+/** The picture itself, or a page for any other file. */
 @Composable
-fun AttachButton(picks: MutableList<Pick>) {
+private fun Thumb(p: Pick) {
     val context = LocalContext.current
-    var menu by remember { mutableStateOf(false) }
-    val add = { uris: List<Uri> ->
-        uris.forEach { u ->
-            val name = context.contentResolver.query(u, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null } ?: "File"
-            if (picks.size < 4) picks.add(Pick(name, u))
-        }
+    val picture by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.uri) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { smallPicture(context, p.uri, 160)?.asImageBitmap() }
     }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
-    var shot by remember { mutableStateOf<Uri?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        shot?.let { if (ok && picks.size < 4) picks.add(Pick("Photo.jpg", it)) else if (!ok) context.contentResolver.delete(it, null, null) }
-        shot = null
-    }
-    val takePhoto = {
-        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
-        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.camera", java.io.File.createTempFile("shot", ".jpg", dir))
-        shot = uri
-        camera.launch(uri)
-    }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { add(it) }
-    Box {
-        Surface({ menu = true }, Modifier.size(52.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Box(contentAlignment = Alignment.Center) { Icon(Line.Clip, "Attach a file", Modifier.size(24.dp)) }
-        }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem({ Text("Camera", fontWeight = FontWeight.ExtraBold) }, { menu = false; takePhoto() }, leadingIcon = { Icon(Line.Photo, null) })
-            DropdownMenuItem({ Text("Photo", fontWeight = FontWeight.ExtraBold) }, { menu = false; photo.launch("image/*") }, leadingIcon = { Icon(Line.Photo, null) })
-            DropdownMenuItem({ Text("File", fontWeight = FontWeight.ExtraBold) }, { menu = false; file.launch("*/*") }, leadingIcon = { Icon(Line.File, null) })
-        }
+    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+        picture?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) } ?: Icon(Line.Page, null, Modifier.size(24.dp))
     }
 }
 
@@ -258,10 +237,10 @@ fun PickedFiles(picks: MutableList<Pick>) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         picks.toList().forEach { p ->
             Surface(Modifier.weight(1f, false), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Line.Page, null, Modifier.size(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Thumb(p)
                     Text(p.name, Modifier.weight(1f, false).padding(horizontal = 8.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                    TextButton({ picks.remove(p) }, Modifier.size(44.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✕") }
+                    TextButton({ picks.remove(p) }, Modifier.size(48.dp).semantics { contentDescription = "Remove ${p.name}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✕") }
                 }
             }
         }

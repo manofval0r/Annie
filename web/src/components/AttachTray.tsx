@@ -1,10 +1,11 @@
+import { CameraView } from "./CameraView";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Camera, FileText, Image as ImageIcon, Paperclip, X } from "lucide-react";
 
 /**
  * Photos and files for a message. Up to four, each with a preview and a way to take it back out. Drop them
- * on the box, paste a screenshot, or use the tray: Photo, Camera (on phones) and File. The limit is the
+ * on the box, paste a screenshot, or use the drawer: Camera, Photos and Files. The limit is the
  * server's, 5 MB a file. Bigger photos are fine: they are made smaller before they go.
  */
 export const MAX_FILES = 4;
@@ -86,21 +87,24 @@ export function Chips({ picks, onRemove, note }: { picks: Pick[]; onRemove: (id:
   );
 }
 
-/** The paperclip and the little tray it opens. */
+/** The paperclip, and the drawer it opens: take a picture right there, or choose photos or files. */
 export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean; onFiles: (f: File[]) => void; count: number }) {
   const [open, setOpen] = useState(false);
+  const [shooting, setShooting] = useState(false);
+  const [note, setNote] = useState("");
   const wrap = useRef<HTMLDivElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
   const photo = useRef<HTMLInputElement | null>(null);
-  const cam = useRef<HTMLInputElement | null>(null);
   const file = useRef<HTMLInputElement | null>(null);
-  const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+  const camera = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+  const close = () => { setOpen(false); setShooting(false); setNote(""); };
 
   useEffect(() => {
     if (!open) return;
     const out = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      if (!wrap.current?.contains(e.target as Node)) close();
     };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); button.current?.focus(); } };
     window.addEventListener("pointerdown", out);
     window.addEventListener("keydown", key);
     return () => {
@@ -109,36 +113,34 @@ export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean;
     };
   }, [open]);
 
-  const input = (ref: React.RefObject<HTMLInputElement | null>, accept: string, capture?: "environment") => (
+  const input = (ref: React.RefObject<HTMLInputElement | null>, accept: string) => (
     <input
       ref={ref}
       type="file"
       hidden
-      multiple={!capture}
+      multiple
       accept={accept}
-      capture={capture}
       onChange={(e) => {
         const list = Array.from(e.target.files ?? []);
         e.target.value = "";
-        setOpen(false);
-        if (list.length) onFiles(list);
+        if (list.length) { close(); onFiles(list); }
       }}
     />
   );
-  const item = "flex min-h-[48px] items-center gap-3 rounded-full px-4 text-left text-[14.5px] font-extrabold hover:bg-[var(--a-ink,#F4F6F8)]/10";
+  const tile = "flex min-h-[104px] flex-1 flex-col justify-between rounded-[var(--a-r-card)] p-3.5 text-left text-[15.5px] font-extrabold text-white transition-transform hover:-translate-y-0.5 active:scale-95";
 
   return (
     <div ref={wrap} className="pointer-events-auto relative">
       {input(photo, "image/*")}
-      {input(cam, "image/*", "environment")}
       {input(file, ".pdf,.docx,.txt,.md,.csv,.json,.log")}
       <button
+        ref={button}
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? close() : setOpen(true))}
         disabled={disabled}
         aria-label="Attach a photo or file"
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full border text-[var(--a-ink)] shadow-xl transition-[transform,background-color] duration-150 hover:scale-105 active:scale-95 disabled:opacity-50 ${
           open ? "border-[var(--a-ink)] bg-[var(--a-inv)] text-[var(--a-on)]" : "border-[var(--a-mute)]/30 bg-[var(--a-card)]"
         }`}
@@ -149,16 +151,28 @@ export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean;
       <AnimatePresence>
         {open && (
           <motion.div
-            role="menu"
-            initial={{ opacity: 0, scale: 0.7, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.85, y: 4 }}
-            transition={{ type: "spring", stiffness: 460, damping: 30 }}
-            className="absolute bottom-[52px] left-0 z-30 grid w-[168px] origin-bottom-left gap-0.5 rounded-[var(--a-r-card,18px)] bg-[var(--a-card,#1A1C20)] p-1.5 text-[var(--a-ink,#F4F6F8)] shadow-2xl ring-1 ring-[var(--a-line,#33383F)]"
+            role="dialog"
+            aria-label="Add to your message"
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            className="z-40 bg-[var(--a-bar)] p-3.5 text-[var(--a-ink)] shadow-2xl ring-1 ring-[var(--a-line)] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:rounded-t-[26px] max-sm:pb-[calc(18px+env(safe-area-inset-bottom))] sm:absolute sm:bottom-[54px] sm:left-0 sm:w-[380px] sm:rounded-[22px]"
           >
-            <button type="button" role="menuitem" className={item} onClick={() => photo.current?.click()}><ImageIcon className="h-[22px] w-[22px]" strokeWidth={2.1} />Photo</button>
-            {touch && <button type="button" role="menuitem" className={item} onClick={() => cam.current?.click()}><Camera className="h-[22px] w-[22px]" strokeWidth={2.1} />Camera</button>}
-            <button type="button" role="menuitem" className={item} onClick={() => file.current?.click()}><FileText className="h-[22px] w-[22px]" strokeWidth={2.1} />File</button>
+            {shooting ? (
+              <CameraView onBack={() => setShooting(false)} onShot={(f) => { close(); onFiles([f]); }} onRefused={(why) => { setShooting(false); setNote(why); }} />
+            ) : (
+              <>
+                <h2 className="px-1 pb-3 text-[20px] font-black tracking-[-0.02em]">Add to your message</h2>
+                <div className="flex gap-2">
+                  {camera && <button type="button" autoFocus className={`${tile} bg-[#2F6BD6]`} onClick={() => { setNote(""); setShooting(true); }}><Camera className="h-8 w-8" strokeWidth={2} />Camera</button>}
+                  <button type="button" className={`${tile} bg-[#7B4FC9]`} onClick={() => photo.current?.click()}><ImageIcon className="h-8 w-8" strokeWidth={2} />Photos</button>
+                  <button type="button" className={`${tile} bg-[#1F7A5C]`} onClick={() => file.current?.click()}><FileText className="h-8 w-8" strokeWidth={2} />Files</button>
+                </div>
+                {note && <p role="alert" className="px-1 pt-3 text-[13.5px] font-bold">{note}</p>}
+                <p className="px-1 pt-3 text-[13px] font-semibold text-[var(--a-mute)]">Up to four at a time: photos, PDF, Word or text, 5 MB each.</p>
+              </>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

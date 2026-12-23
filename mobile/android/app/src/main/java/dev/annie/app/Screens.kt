@@ -543,7 +543,7 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
         // Weighted, so the bar is measured first and the menu takes what the keyboard leaves.
         if (menu != null) MenuCard(menu, trig?.query.orEmpty(), pick, Modifier.weight(1f, fill = false), none = noTags)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AttachButton(picks)
+            AttachButton(picks) { annie.notice = it }
             Surface(Modifier.weight(1f).ledge("input"), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column {
                     if (chips.isNotEmpty()) BarChips(chips)
@@ -561,7 +561,7 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
                                 field()
                             },
                         )
-                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null) { Icon(Icons.Send, "Send") }
+                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null || picks.isNotEmpty()) { Icon(Icons.Send, "Send") }
                     }
                 }
             }
