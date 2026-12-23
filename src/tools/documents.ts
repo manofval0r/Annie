@@ -1,3 +1,12 @@
+import pptxModule from "pptxgenjs";
+
+// The package's types describe a CommonJS default export, which this module setting does not see as a class.
+type Deck = {
+  layout: string;
+  addSlide(): { addText(text: unknown, options: Record<string, unknown>): void };
+  write(options: { outputType: "uint8array" }): Promise<unknown>;
+};
+const PptxGenJS = pptxModule as unknown as new () => Deck;
 import { randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { ensurePlanTables } from "../core/plans.js";
@@ -8,26 +17,27 @@ import { ensurePlanTables } from "../core/plans.js";
  * shortcut: the PDF uses the built-in Helvetica, so scripts outside Latin show as "?"; embed a font
  * if people ask for them. Word files have no such limit.
  */
-export type DocFormat = "pdf" | "docx";
+export type DocFormat = "pdf" | "docx" | "pptx";
 type Db = Parameters<typeof ensurePlanTables>[0];
 type Block = { kind: "h" | "li" | "p"; text: string };
 
 export const MIME: Record<DocFormat, string> = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
 
 /** A request to make a document, not to read one. `fromLast` means "put that into a file". */
 export function askedDocument(text: string): { format: DocFormat; fromLast: boolean } | null {
   const t = text.trim();
-  const m = t.match(/\b(pdf|docx|word (?:document|doc|file)|word)\b/i);
+  const m = t.match(/\b(pdf|docx|word (?:document|doc|file)|word|pptx|powerpoint|slide ?deck|slides)\b/i);
   if (!m || /^(?:summari[sz]e|read|open|explain|what|how|why|can you read)\b/i.test(t)) return null;
   const word = m[1].toLowerCase();
   const makes = /\b(?:make|create|write|generate|draft|prepare|produce|export|turn|convert|save|put)\b|\b(?:give|send) me\b/i.test(t);
   // "word" alone only counts as the file type in "as Word" or "in Word".
   if (!makes || (word === "word" && !/\b(?:as|in|into|to)\s+word\b/i.test(t))) return null;
   return {
-    format: word === "pdf" ? "pdf" : "docx",
+    format: word === "pdf" ? "pdf" : /pptx|powerpoint|slide/.test(word) ? "pptx" : "docx",
     // Only a short "put that in a PDF" points at the last answer. A long request carries its own content.
     fromLast: t.split(/\s+/).length <= 10 && /\b(?:that|this|it|your (?:last )?(?:answer|reply))\b(?!\s+(?:is|about)\b)/i.test(t) && /\b(?:as|into|in|to)\b/i.test(t),
   };
@@ -208,3 +218,39 @@ export async function readDocument(db: Db, id: string, now = new Date()): Promis
     .first<{ name: string; format: DocFormat; data: string }>();
   return row ? { name: row.name, format: row.format, data: new Uint8Array(Buffer.from(row.data, "base64")) } : null;
 }
+
+/** A title slide, then one slide per heading. A long section runs on to another slide. */
+export function slidePages(markdown: string, perSlide = 7): Array<{ heading: string; lines: string[] }> {
+  const pages: Array<{ heading: string; lines: string[] }> = [];
+  let heading = "";
+  for (const b of blocks(markdown)) {
+    if (b.kind === "h") {
+      heading = b.text;
+      pages.push({ heading, lines: [] });
+      continue;
+    }
+    let page = pages.at(-1);
+    if (!page || page.lines.length >= perSlide) pages.push((page = { heading, lines: [] }));
+    page.lines.push(b.text);
+  }
+  return pages.filter((p) => p.lines.length || p.heading).slice(0, 30);
+}
+
+export async function makePptx(title: string, markdown: string): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  deck.layout = "LAYOUT_WIDE";
+  deck.addSlide().addText(title, { x: 0.8, y: 2.6, w: 11.7, h: 2, fontSize: 40, bold: true, align: "center" });
+  for (const page of slidePages(markdown)) {
+    const slide = deck.addSlide();
+    slide.addText(page.heading || title, { x: 0.6, y: 0.4, w: 12.1, h: 1, fontSize: 28, bold: true });
+    if (page.lines.length) {
+      slide.addText(page.lines.map((text) => ({ text, options: { bullet: true, breakLine: true } })), { x: 0.6, y: 1.6, w: 12.1, h: 5.4, fontSize: 18, valign: "top", fit: "shrink" });
+    }
+  }
+  return (await deck.write({ outputType: "uint8array" })) as Uint8Array;
+}
+
+export const makeDocument = async (format: DocFormat, title: string, markdown: string): Promise<Uint8Array> =>
+  format === "pptx" ? makePptx(title, markdown) : format === "pdf" ? makePdf(title, markdown) : makeDocx(title, markdown);
+
+export const KIND: Record<DocFormat, string> = { pdf: "PDF", docx: "Word document", pptx: "slide deck" };

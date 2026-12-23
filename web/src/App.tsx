@@ -1,3 +1,4 @@
+import { shrinkPhoto } from "./lib/shrink";
 import { NameAsk } from "./components/NameAsk";
 import { AnswerActions } from "./components/AnswerActions";
 import { LoginLink } from "./components/SecureLogin";
@@ -958,9 +959,11 @@ export default function App() {
         setActiveTools(data.usedTools);
         setToolIndex(0);
       }
+      const listed = (data.uiCard ?? data.card)?.type === "todo";
       const finalMsg = {
         role: "annie" as const,
-        text: data.reply || "Done.",
+        // The card shows the list, so the words above it need not.
+        text: (listed ? data.reply?.split("**Your ")[0].trim() || "Here it is." : data.reply) || "Done.",
         channel: "web",
         runId: data.runId,
         reminderId: data.reminderId,
@@ -1057,75 +1060,11 @@ export default function App() {
     }
   };
 
-  const handleAttach = async (file: File) => {
-    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
-      if (file.size > 2 * 1024 * 1024) {
-        pushMsg({ role: "annie", text: "PDF upload failed: file exceeds 2 MB limit." });
-        return;
-      }
-      setHistoryRevealed(true);
-      pushMsg({ role: "user", text: `Uploaded PDF: ${file.name}` });
-      setBusy(true);
-      try {
-        const form = new FormData();
-        form.append("file", file);
-        form.append("senderId", "web-sandbox");
-        const res = await fetch("/api/upload-pdf", { method: "POST", body: form });
-        const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string };
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        if (data.runId) setLastRunId(data.runId);
-        pushMsg({ role: "annie", text: data.reply || "PDF triaged." });
-        void refreshEvents();
-      } catch (err) {
-        pushMsg({
-          role: "annie",
-          text: `PDF upload failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    if (file.type.startsWith("image/")) {
-      if (!me?.authenticated) {
-        pushMsg({ role: "annie", text: "Sign in to send photos." });
-        return;
-      }
-      setHistoryRevealed(true);
-      pushMsg({ role: "user", text: `Sent a photo: ${file.name}` });
-      setBusy(true);
-      try {
-        const form = new FormData();
-        form.append("message", "What is in this photo?");
-        form.append("file", file);
-        const res = await fetch("/api/attachments", { method: "POST", body: form });
-        const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[] };
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        if (data.runId) setLastRunId(data.runId);
-        pushMsg({ role: "annie", text: data.attachmentErrors?.[0] ?? (data.reply || "I could not read that photo.") });
-      } catch (err) {
-        pushMsg({ role: "annie", text: `Photo upload failed: ${err instanceof Error ? err.message : String(err)}` });
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    if (/\.docx$/i.test(file.name)) {
-      pushMsg({ role: "annie", text: "Sign in to send Word files." });
-      return;
-    }
-    const content = await file.slice(0, 8192).text();
-    await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
-  };
-
   /** A message with photos or files. Up to four go in one go, with the person's words if they wrote any. */
   const handleSendFiles = async (text: string, files: File[]) => {
     const photos = files.filter((f) => f.type.startsWith("image/"));
-    if (!me?.authenticated) {
-      // Signed out, only the old single-PDF and text routes work.
-      if (photos.length) pushMsg({ role: "annie", text: "Sign in to send photos." });
-      for (const f of files.filter((x) => !x.type.startsWith("image/"))) await handleAttach(f);
-      if (text) await handleSend(text);
+    if (photos.length && !me?.authenticated) {
+      pushMsg({ role: "annie", text: "Sign in to send photos. PDFs, Word and text files work without it." });
       return;
     }
     setHistoryRevealed(true);
@@ -1136,13 +1075,14 @@ export default function App() {
     try {
       const form = new FormData();
       form.append("message", text || (photos.length ? (photos.length === 1 ? "What is in this photo?" : "What is in these photos?") : "What is in this file?"));
-      for (const f of files) form.append("file", f);
+      for (const f of await Promise.all(files.map(shrinkPhoto))) form.append("file", f);
+      form.append("senderId", "web-sandbox");
       const res = await fetch("/api/attachments", { method: "POST", body: form });
-      const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[] };
+      const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[]; followUps?: string[] };
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (data.runId) setLastRunId(data.runId);
       const failed = data.attachmentErrors?.length ? `\n\n${data.attachmentErrors.join("\n")}` : "";
-      pushMsg({ role: "annie", text: `${data.reply || "I could not read that."}${failed}` });
+      pushMsg({ role: "annie", text: `${data.reply || "I could not read that."}${failed}`, followUps: data.followUps });
       void refreshEvents();
     } catch (err) {
       pushMsg({ role: "annie", text: `Couldn’t send that: ${err instanceof Error ? err.message : String(err)}` });
