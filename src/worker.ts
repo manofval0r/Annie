@@ -1,5 +1,6 @@
 import { plainText } from "./core/plain-text.js";
 import { flagGuesses, needsAgent, runAgent, type AgentStep } from "./core/agent.js";
+import { leaveBy, nextEvent, savedPlaceFor, skyOf } from "./core/glance.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
@@ -6091,6 +6092,35 @@ app.delete("/api/logins/:site", async (c) => {
   const uid = sessionUserId(c);
   if (!uid) return c.json({ error: "Sign in first" }, 401);
   return (await deleteLogin(c.env.DB, uid, c.req.param("site"))) ? c.json({ ok: true }) : c.json({ error: "No such login" }, 404);
+});
+
+/** What the phone's home-screen widget shows. Each half stands alone: one failing leaves the other. */
+app.get("/api/glance", async (c) => {
+  const uid = sessionUserId(c);
+  if (!uid) return c.json({ error: "Sign in first" }, 401);
+  const db = c.env.DB;
+  const now = new Date();
+  const [tz, about, saved] = await Promise.all([
+    resolveTimeZone(db, uid, c.req.query("tz") || "UTC"),
+    aboutMe(db, uid).catch(() => ({ city: "", cinema: "" })),
+    db.prepare("SELECT label, address, lat, lon FROM saved_places WHERE user_id = ?").bind(uid).all<{ label: string; address: string | null; lat: number; lon: number }>().then((r) => r.results ?? [], () => []),
+  ]);
+  const home = saved.find((p) => p.label === "home");
+  const weather = async () => {
+    const where = (about.city && (await resolvePlaceCoordsD1(db, about.city))) || home;
+    const w = where ? await fetchOpenMeteoWeather(where.lat, where.lon) : null;
+    return w ? { place: about.city && where !== home ? about.city : "Home", tempC: w.tempC, sky: skyOf(w.code, w.rainProbability) } : null;
+  };
+  const next = async () => {
+    const { events } = await fetchGoogleCalendarEventsD1(db, uid, now.toISOString(), new Date(now.getTime() + 7 * 24 * 3600_000).toISOString(), now, tz);
+    const event = nextEvent(events, now);
+    if (!event) return null;
+    const dest = savedPlaceFor(event.location, saved);
+    const walk = home && dest && dest !== home ? await fetchOsrmRouteEta(home, dest).catch(() => null) : null;
+    return { title: event.title, at: event.start, place: event.location ?? null, leaveBy: leaveBy(event.start, walk?.durationMinutes) };
+  };
+  const [w, n] = await Promise.all([weather().catch(() => null), next().catch(() => null)]);
+  return c.json({ weather: w, next: n });
 });
 
 /** City and favourite cinema, set once and used in every answer. */
