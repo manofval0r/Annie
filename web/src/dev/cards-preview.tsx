@@ -4,6 +4,7 @@ import "../index.css";
 import { createRoot } from "react-dom/client";
 import { MarkdownText } from "../components/MarkdownText";
 import answer from "./answer.md?raw";
+import { ProgressSteps } from "../components/ProgressSteps";
 import { SettingsView } from "../views/SettingsView";
 import { ChatInlineCard, type UiCard } from "../components/ChatCards";
 
@@ -40,6 +41,8 @@ const none = () => {};
 createRoot(document.getElementById("root")!).render(
   settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
   <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
+    <ProgressSteps steps={[{ label: "Checking your calendar", state: "done" }, { label: "Finding related emails", state: "doing" }, { label: "Making the document", state: "waiting" }]} />
+    <ProgressSteps steps={[{ label: "Searching the web", state: "done" }]} />
     <MarkdownText content={answer} />
     {CARDS.map((c, i) => <ChatInlineCard key={i} card={c} onAskDraft={() => {}} onSendPrompt={() => {}} />)}
   </div>,

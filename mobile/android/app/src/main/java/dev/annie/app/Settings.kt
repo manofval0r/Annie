@@ -44,18 +44,22 @@ import uniffi.annie_core.Row as RowData
 
 /** The colour of "all is well"; her eyes smile in it. */
 val BADGE_OK = Color(0xFF4ADE80)
+/** At work on it: her eyes read along. Waiting its turn: they are closed. */
+val BADGE_BUSY = Color(0xFF8FB8FF)
+val BADGE_OFF = Color(0xFFA8B0B9)
 
 /** Two square eyes that glance about and blink; her state is their colour. */
 @Composable
-private fun BadgeEyes(colour: Color) {
-    val t = loop(5000)
-    Canvas(Modifier.padding(end = 7.dp).size(17.dp, 7.dp)) {
+fun BadgeEyes(colour: Color, modifier: Modifier = Modifier.padding(end = 7.dp)) {
+    val t = loop(if (colour == BADGE_BUSY) 1600 else 5000)
+    Canvas(modifier.size(17.dp, 7.dp)) {
         val u = size.height / 8f
         val shut = t.value in 0.93f..0.97f
-        val look = when { t.value < 0.45f -> 0f; t.value < 0.7f -> 1.5f; else -> -1.5f }
+        // Busy, she reads: left to right, over and over.
+        val look = if (colour == BADGE_BUSY) -2f + 4f * ((t.value * 4).toInt() / 3f) else when { t.value < 0.45f -> 0f; t.value < 0.7f -> 1.5f; else -> -1.5f }
         for (x in listOf(0f, 12f)) {
             if (colour == BADGE_OK) for ((dx, dy) in listOf(0f to 5f, 2f to 3f, 4f to 1f, 6f to 3f, 8f to 5f)) drawRect(colour, Offset((x + dx * 0.8f) * u, dy * u), Size(1.9f * u, 2.6f * u))
-            else if (shut) drawRect(colour, Offset(x * u, 4 * u), Size(8 * u, 2 * u))
+            else if (colour == BADGE_OFF || (shut && colour != BADGE_BUSY)) drawRect(colour, Offset(x * u, 4 * u), Size(8 * u, 2 * u))
             else {
                 drawRect(colour, Offset(x * u, 0f), Size(8 * u, 8 * u))
                 drawRect(Color(0xFF0D0E11), Offset((x + 2.5f + look) * u, 2 * u), Size(3 * u, 5 * u))
