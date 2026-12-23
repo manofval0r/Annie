@@ -4,12 +4,12 @@ import { Camera, FileText, Image as ImageIcon, Paperclip, X } from "lucide-react
 
 /**
  * Photos and files for a message. Up to four, each with a preview and a way to take it back out. Drop them
- * on the box, paste a screenshot, or use the tray: Photo, Camera (on phones) and File. The limits are the
- * server's: a photo 5 MB, a PDF 2 MB, a text file 200 KB.
+ * on the box, paste a screenshot, or use the tray: Photo, Camera (on phones) and File. The limit is the
+ * server's, 5 MB a file. Bigger photos are fine: they are made smaller before they go.
  */
 export const MAX_FILES = 4;
-const LIMITS = { image: 5 * 1024 * 1024, pdf: 2 * 1024 * 1024, text: 200 * 1024 };
-const TEXTY = /\.(txt|eml|json|ics)$/i;
+const LIMITS = { image: 30 * 1024 * 1024, pdf: 5 * 1024 * 1024, text: 5 * 1024 * 1024 };
+const TEXTY = /\.(txt|md|csv|json|log)$/i;
 
 export interface Pick {
   id: string;
@@ -18,7 +18,7 @@ export interface Pick {
 }
 
 const kindOf = (f: File): "image" | "pdf" | "text" | null =>
-  f.type.startsWith("image/") ? "image" : f.type === "application/pdf" || /\.(pdf|docx)$/i.test(f.name) ? "pdf" : TEXTY.test(f.name) || f.type.startsWith("text/") ? "text" : null;
+  f.type.startsWith("image/") ? "image" : f.type === "application/pdf" || /\.(pdf|docx)$/i.test(f.name) ? "pdf" : TEXTY.test(f.name) ? "text" : null;
 
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -131,7 +131,7 @@ export function AttachButton({ disabled, onFiles, count }: { disabled?: boolean;
     <div ref={wrap} className="pointer-events-auto relative">
       {input(photo, "image/*")}
       {input(cam, "image/*", "environment")}
-      {input(file, ".pdf,.docx,.txt,.eml,.json,.ics")}
+      {input(file, ".pdf,.docx,.txt,.md,.csv,.json,.log")}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
