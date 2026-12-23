@@ -3748,6 +3748,10 @@ async function runD1Pipeline(
           taskRes.suspicions.length > 0
             ? `\n\n> Quarantined ${taskRes.suspicions.length} prompt-injection pattern(s) on this page.`
             : "";
+        if (taskRes.open) {
+          const older = await claimBrowser(db as never, userId, now);
+          if (older && older.sessionId !== taskRes.open.sessionId) await closeBrowser(extra.browserBinding, older.sessionId);
+        }
         const code = taskRes.open ? await keepBrowser(db as never, userId, { ...taskRes.open, task: ask }, now, TAKEOVER_MS) : null;
         if (code && taskRes.open?.liveUrl) {
           const link = `https://anny-bre.pages.dev/api/browser/${code}`;

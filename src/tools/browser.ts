@@ -745,6 +745,8 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
   const from = window.scrollY > 200 ? Math.floor(full.length * Math.min(1, window.scrollY / tall)) : 0;
   const bodyText = full.slice(from, from + 3200);
   const hasPasswordInput = Boolean(document.querySelector("input[type='password']"));
+  // The box for a code sent to the person's phone or email.
+  const hasCodeInput = Array.from(document.querySelectorAll("input[autocomplete='one-time-code'], input[name*='otp' i], input[id*='otp' i], input[name*='verificationcode' i]")).some((el) => el.type !== "hidden" && el.offsetParent !== null);
   const nodes = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [role='button'], [role='link']"));
   const elements = [];
   let ref = 1;
@@ -779,12 +781,12 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
     el.setAttribute("data-annie-ref", String(ref));
     const role = el.getAttribute("role") || (presses ? "button" : tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
     const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
-    const secretish = type === "password" || /pass|pwd|secret|otp|pin/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
+    const secretish = type === "password" || /pass|pwd|secret|otp|pin|card|cvv|cvc|cc-|one-time/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
     const value = secretish ? (el.value ? "(filled)" : "") : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
     elements.push({ ref, role, label: label || tag, tag, type, href, value });
     ref += 1;
   }
-  return { title, finalUrl, bodyText, hasPasswordInput, elements };
+  return { title, finalUrl, bodyText, hasPasswordInput, hasCodeInput, elements };
 })()`;
 
 /** How long a browser waits for the person. It counts towards the day's free browser time, so it is short. */
@@ -938,12 +940,13 @@ export async function runInteractiveBrowserTask(
           finalUrl: string;
           bodyText: string;
           hasPasswordInput: boolean;
+          hasCodeInput?: boolean;
           elements: InteractiveElement[];
         };
         raw.title = scrub(raw.title ?? "");
         raw.bodyText = scrub(raw.bodyText ?? "");
         raw.finalUrl = scrub(raw.finalUrl ?? "");
-        raw.elements = (raw.elements ?? []).map((el) => ({ ...el, label: scrub(el.label ?? ""), ...(el.value ? { value: scrub(el.value) } : {}), ...(el.href ? { href: scrub(el.href) } : {}) }));
+        raw.elements = (raw.elements ?? []).map((el) => ({ ...el, label: scrub(el.label ?? ""), ...(el.value ? { value: left ? "(filled)" : scrub(el.value) } : {}), ...(el.href ? { href: scrub(el.href) } : {}) }));
         const currentUrl = raw.finalUrl || check.url.toString();
         const currentDomain = (() => {
           try {
@@ -1036,6 +1039,23 @@ export async function runInteractiveBrowserTask(
             screenshotDataUrl: await captureShot(),
             steps: trace,
             sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        if (raw.hasCodeInput) {
+          trace.push({ step, action: "handoff:code_needed", url: obs.url, title: obs.title });
+          return {
+            status: "handoff",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason: "code_needed",
+            answer: `**${obs.domain}** wants the code it sent to your phone or email.`,
+            steps: trace,
             suspicions: Array.from(allSuspicions),
             latencyMs: Date.now() - started,
             mode: "headless-chromium",
