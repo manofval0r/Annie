@@ -7195,7 +7195,7 @@ app.get("/api/browser/:code", async (c) => {
   const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
   if (!open) return takeoverGone();
   const site = open.site.replace(/[^a-z0-9.-]/gi, "");
-  return takeoverPage("Annie's browser", `<p>She has <b>${site}</b> open for you. Do your part, then go back to your chat and say you're done.</p><p>Only carry on if you asked Annie for this yourself.</p><form method="post"><button>Open it</button></form>`);
+  return takeoverPage("Annie's browser", `<p>She has <b>${site}</b> open for you. Do your part, then go back to your chat and say you're done.</p><p><b>Did someone send you this link?</b> Close it. Whoever asked Annie would be signed in as you.</p><form method="post"><button>Open it</button></form>`);
 });
 app.post("/api/browser/:code", async (c) => {
   const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
