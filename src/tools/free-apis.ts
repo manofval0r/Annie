@@ -56,7 +56,7 @@ export async function fetchOpenMeteoWeather(
   signal?: AbortSignal
 ): Promise<WeatherResult | null> {
   if (!isValidCoord(lat, lon)) return null;
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation_probability&forecast_days=1`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation_probability,weather_code&forecast_days=1`;
   const check = isUrlAllowed(url);
   if (!check.allowed) throw new Error(`SSRF blocked Open-Meteo: ${check.reason}`);
 
@@ -67,7 +67,7 @@ export async function fetchOpenMeteoWeather(
     ]);
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      current?: { temperature_2m?: number; precipitation_probability?: number };
+      current?: { temperature_2m?: number; precipitation_probability?: number; weather_code?: number };
     };
     const tempC = data.current?.temperature_2m;
     const rainProb = data.current?.precipitation_probability ?? 0;
@@ -79,6 +79,7 @@ export async function fetchOpenMeteoWeather(
       summary,
       uvIndex: aq?.uvIndex,
       aqiAdvisory: aq?.advisory || undefined,
+      code: data.current?.weather_code,
     };
   } catch (err) {
     if (signal?.aborted) throw err;
