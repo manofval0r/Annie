@@ -7,7 +7,14 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
-import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
+import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
+import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
+import { browserByCode, claimBrowser, keepBrowser, mayTakeOver, saysDone, saysLeave, signsInAlone } from "./core/takeover.js";
+import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
+import { ensurePlanTables } from "./core/plans.js";
+import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
+import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
+import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
@@ -116,6 +123,9 @@ import {
   runInteractiveBrowserTask,
   validateBrowseUrl,
   type BrowserCookieInput,
+  BrowserGone,
+  closeBrowser,
+  TAKEOVER_MS,
 } from "./tools/browser.js";
 import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
@@ -762,8 +772,9 @@ async function refreshGoogleTokenD1(db: D1Database, userId: string, provider: st
   if (!data.access_token) return null;
   const enc = encryptSecret(data.access_token);
   await db
-    .prepare("UPDATE oauth_connections SET encrypted_access_token = ? WHERE user_id = ? AND provider LIKE 'google_%'")
-    .bind(enc, userId)
+    // Only the connections made together: a Tasks-only token must not replace the one for mail.
+    .prepare("UPDATE oauth_connections SET encrypted_access_token = ? WHERE user_id = ? AND provider LIKE 'google_%' AND encrypted_refresh_token = ?")
+    .bind(enc, userId, conn.encrypted_refresh_token)
     .run();
   return data.access_token;
 }
@@ -948,6 +959,8 @@ async function runD1Pipeline(
     onProgress?: (steps: AgentStep[]) => void;
     forcedIntent?: { intent: IntentName; confidence: number; params: Record<string, unknown> };
     extraSuspicions?: string[];
+    /** What was read from the files sent with this message. Kept apart from their words, which alone decide what happens. */
+    files?: string;
   } = {}
 ) {
   const now = new Date();
@@ -1429,7 +1442,10 @@ async function runD1Pipeline(
   const loginYes = sanitised.clean.match(/^yes,?\s+use my saved login for ([a-z0-9.-]+) and continue:\s*([\s\S]+)$/i);
   const approvedLoginSite = loginYes ? normalizeSite(loginYes[1]) : null;
   const goAhead = sanitised.clean.match(/^yes,? do it:\s*([\s\S]+)$/i);
-  const effectiveInput = loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+  // "Yes, cancel on netflix.com: <task>" allows that one kind of press, there, once. It can follow the login yes.
+  const siteYes = readYes(loginYes ? loginYes[2].trim() : sanitised.clean);
+  const alone = signsInAlone(sanitised.clean);
+  const effectiveInput = siteYes ? siteYes.task : alone ? alone.task : loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
@@ -1442,6 +1458,70 @@ async function runD1Pipeline(
     const token = await getGoogleTokenD1(db, userId, "google_calendar");
     if (token) await deleteGoogleCalendarEvent(token, id.replace("-", ""));
     return finish("delete_reminder", "completed", "Undone. The reminder is removed.", { followUps: [] });
+  }
+
+  // Lists and snoozing are understood by plain rules: no model call, and they work when the allowance is gone.
+  const CONNECT_TASKS = "https://anny-bre.pages.dev/auth/google?tasks=1&returnTo=chat";
+  if (!extra.forcedIntent && /^(?:please )?(?:connect|link|sync|use)\b.{0,30}\bgoogle (?:tasks?|to-?dos?)\b.{0,30}$/i.test(effectiveInput)) {
+    return finish("help", "completed", `[Connect Google Tasks](${CONNECT_TASKS}), and your lists move there. You'll see them in Gmail, Calendar and the Tasks app too.`, {
+      followUps: [],
+      buttons: [{ label: "Connect Google Tasks", action: "open_web", url: CONNECT_TASKS }],
+    });
+  }
+  if (!extra.forcedIntent && /^(?:please )?(?:stop using|disconnect|unlink) google (?:tasks?|to-?dos?)$/i.test(effectiveInput.replace(/[.!]$/, ""))) {
+    await db.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider = 'google_tasks'").bind(userId).run();
+    return finish("help", "completed", "Done. I'll keep new lists here. What is already in Google Tasks stays there.", { followUps: [] });
+  }
+  const listAsk = !extra.forcedIntent && !extra.files ? askedList(effectiveInput) : null;
+  if (listAsk) {
+    await ensurePlanTables(db as never);
+    const own = ownLists(db as never, userId, now);
+    const inGoogle = async (token: string) => {
+      const store = googleLists(token);
+      await moveLists(own, store);
+      return runList(store, listAsk);
+    };
+    // Google Tasks only for those who connected it. If it cannot be reached, new things are kept here and move over next time.
+    let said: Awaited<ReturnType<typeof runList>> = null;
+    let note = "";
+    let tool = "Lists";
+    const token = await getGoogleTokenD1(db, userId, "google_tasks").catch(() => null);
+    if (token) {
+      try {
+        said = await inGoogle(token).catch(async (err) => {
+          const fresh = err instanceof GoogleTasksError && err.status === 401 ? await refreshGoogleTokenD1(db, userId, "google_tasks") : null;
+          if (!fresh) throw err;
+          return inGoogle(fresh);
+        });
+        tool = "Google Tasks";
+      } catch (err) {
+        const locked = err instanceof GoogleTasksError && (err.status === 401 || err.status === 403);
+        note = locked ? `Google Tasks won't let me in any more. [Connect it again](${CONNECT_TASKS}).` : "I couldn't reach Google Tasks just now.";
+        if (listAsk.do === "add") {
+          said = await runList(own, listAsk);
+          note += " I've kept this here, and it moves over once Google answers.";
+        } else return finish("remember_note", "completed", `${note} Your list there is unchanged.`, { usedTools: ["Lists"], followUps: [] });
+      }
+    } else said = await runList(own, listAsk);
+    if (said) {
+      return finish("remember_note", "completed", [note, said.text].filter(Boolean).join("\n\n"), {
+        usedTools: [tool],
+        followUps: [],
+        ...(said.items?.length ? { uiCard: { type: "todo", list: said.list, items: said.items, where: tool === "Google Tasks" ? tool : undefined } } : {}),
+      });
+    }
+  }
+  const minutes = !extra.forcedIntent ? snoozeMinutes(effectiveInput) : null;
+  if (minutes) {
+    const last = await db
+      .prepare("SELECT id, title FROM reminders WHERE user_id = ? AND status = 'notified' AND notify_at >= ? ORDER BY notify_at DESC LIMIT 1")
+      .bind(userId, new Date(now.getTime() - 24 * 3600_000).toISOString())
+      .first<{ id: string; title: string }>();
+    if (!last) return finish("schedule_reminder", "completed", "Nothing has gone off in the last day to snooze.", { followUps: [] });
+    const at = new Date(now.getTime() + minutes * 60_000).toISOString();
+    await db.prepare("UPDATE reminders SET status = 'scheduled', notify_at = ?, event_at = ? WHERE id = ? AND user_id = ?").bind(at, at, last.id, userId).run();
+    await scheduleUserHubAlarm(extra.userHub, userId, at);
+    return finish("schedule_reminder", "completed", `I'll remind you about **${last.title}** again ${formatHumanDate(at, now, timeZone)}.`, { followUps: [] });
   }
 
   if (!extra.forcedIntent && /^(?:no,?\s+)?(?:that(?:'s| is)?\s+)?not what i (?:meant|asked|wanted)[.!]?$/i.test(effectiveInput)) {
@@ -1461,6 +1541,21 @@ async function runD1Pipeline(
     return finish("help", "completed", line.replace("The person is", "You are").replace(" It is the highest plan, so never suggest upgrading.", " That is the highest plan."), { followUps: [] });
   }
 
+  // A browser is waiting for them. "Done" carries on in it; "leave it" closes it.
+  const leave = !extra.forcedIntent && saysLeave(sanitised.clean);
+  const picked =
+    extra.forcedIntent || !extra.browserBinding
+      ? null
+      : leave || saysDone(sanitised.clean)
+        ? await claimBrowser(db as never, userId, now)
+        : siteYes || approvedLoginSite
+          ? await claimBrowser(db as never, userId, now, siteYes?.site ?? approvedLoginSite ?? undefined)
+          : null;
+  if (picked && leave) {
+    await closeBrowser(extra.browserBinding, picked.sessionId);
+    return finish("help", "completed", "Okay, I've closed that browser and changed nothing more.", { followUps: [] });
+  }
+
   // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
   if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && (process.env.LLM_PROVIDER || "mock").toLowerCase() !== "mock") {
     const spent = await spentUp(db, userId, now).catch(() => null);
@@ -1469,6 +1564,19 @@ async function runD1Pipeline(
     if (spent && (plain!.confidence < 0.9 || plain!.intent === "help")) {
       return finish("help", "completed", `You've reached your ${spent === "day" ? "daily" : "weekly"} usage limit. It resets ${spent === "day" ? "at midnight UTC" : "on Monday"}. Commands like \`/autopilot\` and \`/remind\` still work, and Settings shows your usage.`, { followUps: [] });
     }
+  }
+
+  // Files are answered from what is in them. Doing something with one takes a yes, because its words are not the person's.
+  const files = extra.files ?? (!extra.forcedIntent && !goAhead && asksAboutFile(effectiveInput) ? await lastFiles(db as never, userId, now).catch(() => null) : null);
+  if (files) {
+    if (extra.files && !tags.private) await keepFiles(db as never, userId, files, now).catch(() => {});
+    const today = `${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone })} (${timeZone})`;
+    const read = await answerFiles(effectiveInput, files, today, (system, user) => callJsonModel(system, user, undefined, meter));
+    if (read?.request) {
+      return finish("help", "completed", `${read.answer}\n\nShall I do this? **${read.request}**`, { usedTools: ["Files"], followUps: [`Yes, do it: ${read.request}`, "No, leave it"] });
+    }
+    if (read) return finish("help", "completed", read.answer, { usedTools: ["Files"], followUps: [] });
+    if (extra.files) return finish("help", "completed", "I have your file, but I couldn't read through it just now. Ask me about the file again in a minute.", { followUps: [] });
   }
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
@@ -1516,7 +1624,7 @@ async function runD1Pipeline(
         },
         document: async (title, markdown, format) => {
           const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${format}`;
-          const data = format === "pdf" ? makePdf(title, markdown) : makeDocx(title, markdown);
+          const data = await makeDocument(format, title, markdown);
           const id = await saveDocument(db, userId, name, format, data, now);
           const url = `https://anny-bre.pages.dev/files/${id}`;
           if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[format]);
@@ -1558,11 +1666,11 @@ async function runD1Pipeline(
     const title = (written.match(/^#\s+(.+)$/m)?.[1] ?? "From Annie").replace(/[*_`]/g, "").trim().slice(0, 80);
     const body = written.replace(/^#\s+.+$/m, "");
     const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${doc.format}`;
-    const data = doc.format === "pdf" ? makePdf(title, body) : makeDocx(title, body);
+    const data = await makeDocument(doc.format, title, body);
     const id = await saveDocument(db, userId, name, doc.format, data, now);
     const url = `https://anny-bre.pages.dev/files/${id}`;
     if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[doc.format]);
-    const kind = doc.format === "pdf" ? "PDF" : "Word document";
+    const kind = KIND[doc.format];
     return finish("help", "completed", `Your ${kind} is ready: [${name}](${url})\n\nThe link works for 7 days. Anyone you give it to can open it.`, {
       followUps: [],
       uiCard: { type: "file", name, format: doc.format, url },
@@ -1571,7 +1679,11 @@ async function runD1Pipeline(
 
   // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
   const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
-  const parsed = extra.forcedIntent
+  // "Cancel my Netflix subscription" goes to the site of a login they saved, or an address they typed.
+  const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? alone?.site ?? picked?.sites[0] ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
+  const parsed = site
+    ? { intent: "browse_web" as const, confidence: 1, params: { url: startUrl(effectiveInput, site) } as Record<string, unknown>, meta: undefined }
+    : extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
     : plainReminder?.intent === "schedule_reminder"
       ? { intent: plainReminder.intent, confidence: plainReminder.confidence, params: plainReminder.params, meta: undefined }
@@ -3594,21 +3706,37 @@ async function runD1Pipeline(
       );
       const wantsInteractiveTask =
         Boolean(extra.browserBinding || process.env.BROWSER_CDP_URL) &&
-        (Boolean(approvedLoginSite) || /\b(click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
+        (Boolean(site) || /\b(cancel|unsubscribe|log ?in|sign ?in|buy|order|tickets?|click|search\s+on|find\s+.*\s+on|check\s+showtimes?|check\s+price|fill|select|book|reserve|go\s+to\s+.*\s+and\s+|look\s+up\s+.*\s+on)\b/i.test(
           sanitised.clean
         ));
 
       if (wantsInteractiveTask) {
         // Only an approved login for this very site is handed to the browser; the planner sees placeholders only.
         const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await loginForSite(db, userId, targetDomain) : null;
-        const goal = login ? `${effectiveInput} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : effectiveInput;
+        const maxSteps = login || picked ? 14 : 6;
+        // After "I'm done", the job is the one the browser was opened for.
+        const task = picked && !siteYes && !approvedLoginSite ? picked.task : effectiveInput;
+        const ask = task.slice(0, 200);
+        const mayHandOver = Boolean(extra.browserBinding) && (await mayTakeOver(db as never, userId, now).catch(() => false));
+        // They will have to sign in for this: ask before spending any browser time.
+        const ready = !login && !picked && !alone && !savedCookies && site ? await loginForSite(db, userId, targetDomain) : null;
+        if (ready) {
+          return finish(parsed.intent, "completed", `I can do that on **${ready.site}** with your saved login. Want me to use it? I never see the password, and I ask every time.`, {
+            usedTools: ["Saved login"],
+            followUps: [`Yes, use my saved login for ${ready.site} and continue: ${siteYes ? yesPhrase(siteYes.yes, siteYes.site, ask) : ask}`, ...(mayHandOver ? [`I'll sign in myself on ${ready.site}: ${ask}`] : []), "No, leave it"],
+          });
+        }
+        const goal = login ? `${task} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : picked ? `${task} (The person has just finished their part in this browser. Carry on from this page.)` : task;
         const taskRes = await runInteractiveBrowserTask(rawUrl, {
+          takeover: mayHandOver,
+          ...(picked ? { sessionId: picked.sessionId, resume: { sites: picked.sites } } : {}),
           browserBinding: extra.browserBinding,
           cdpUrl: process.env.BROWSER_CDP_URL,
           cookies: savedCookies,
           login: login ?? undefined,
-          maxSteps: login ? 8 : 5,
-          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5, undefined, meter),
+          maxSteps,
+          yes: siteYes && siteMatches(targetDomain, siteYes.site) ? siteYes.yes : undefined,
+          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, maxSteps, undefined, meter),
         });
         await d1AppendAudit(db, {
           runId,
@@ -3620,10 +3748,26 @@ async function runD1Pipeline(
           taskRes.suspicions.length > 0
             ? `\n\n> Quarantined ${taskRes.suspicions.length} prompt-injection pattern(s) on this page.`
             : "";
+        if (taskRes.open) {
+          const older = await claimBrowser(db as never, userId, now);
+          if (older && older.sessionId !== taskRes.open.sessionId) await closeBrowser(extra.browserBinding, older.sessionId);
+        }
+        const code = taskRes.open ? await keepBrowser(db as never, userId, { ...taskRes.open, task: ask }, now, TAKEOVER_MS) : null;
+        if (code && taskRes.open?.liveUrl) {
+          const link = `https://anny-bre.pages.dev/api/browser/${code}`;
+          const todo = { payment_required: "pay", captcha_challenge: "pass the check", code_needed: "enter the code", elsewhere: "finish there" }[taskRes.handoffReason ?? ""] ?? "sign in";
+          const summary = `Open my browser and ${todo} yourself. I don't see what you type. It stays open for 5 minutes. When you're finished, say **I'm done**.`;
+          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\n[Open my browser](${link}) and ${todo} yourself. I don't see what you type. It stays open for 5 minutes. When you're finished, say **I'm done**.`, {
+            usedTools: ["Interactive Browser", taskRes.domain],
+            followUps: ["I'm done, carry on", "No, leave it"],
+            buttons: [{ label: "Open my browser", action: "open_handoff", url: link }],
+            uiCard: { type: "browser", url: link, domain: taskRes.domain, title: taskRes.title, summary, mode: taskRes.mode, latencyMs: taskRes.latencyMs, links: [], suspicions: taskRes.suspicions, requiresAuth: false, handoffReason: taskRes.handoffReason, takeover: true, stepsCount: taskRes.steps.length },
+          });
+        }
         if (taskRes.status === "requires_auth" && !login) {
           const site = normalizeSite(taskRes.domain) ?? taskRes.domain;
           const saved = await loginForSite(db, userId, site);
-          const original = effectiveInput.slice(0, 200);
+          const original = ask;
           if (saved) {
             return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI have your saved login for **${saved.site}**. Want me to use it? I never see the password, and I ask every time.`, {
               usedTools: ["Interactive Browser", taskRes.domain],
@@ -3633,6 +3777,13 @@ async function runD1Pipeline(
           return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI need your login for **${site}**. Type it into the secure box and it goes straight to your vault. I never read it. On Telegram or Discord, open https://anny-bre.pages.dev/?login=${site}`, {
             usedTools: ["Interactive Browser", taskRes.domain],
             uiCard: { type: "secure_login", site, then: original },
+          });
+        }
+        if (taskRes.needs) {
+          const yes = yesPhrase(taskRes.needs, targetDomain, ask);
+          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\nShould I go ahead?${login && !code ? " I'd sign in again with your saved login." : ""}`, {
+            usedTools: ["Interactive Browser", taskRes.domain],
+            followUps: [login && !code ? `Yes, use my saved login for ${login.site} and continue: ${yes}` : yes, "No, leave it"],
           });
         }
         const handoffButtons =
@@ -3716,6 +3867,12 @@ async function runD1Pipeline(
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Failed to load page";
       await d1AppendAudit(db, { runId, actor: "browser", type: "browse_blocked", summary: reason });
+      if (err instanceof BrowserGone && picked) {
+        return finish(parsed.intent, "completed", `That browser has closed, so I'd have to start again on **${picked.sites[0]}**.`, { followUps: [`I'll sign in myself on ${picked.sites[0]}: ${picked.task}`, "No, leave it"] });
+      }
+      if (/\b429\b|rate limit|time limit exceeded/i.test(reason)) {
+        return finish(parsed.intent, "completed", "My browser has used up its free time for today, or is busy. Try again in a minute, or tomorrow.", { followUps: [] });
+      }
       return finish(parsed.intent, "completed", `Couldn't browse \`${rawUrl}\`: ${reason}.`, {
         usedTools: ["Headless Browser"],
       });
@@ -5743,7 +5900,32 @@ app.post("/api/upload-pdf", async (c) => {
   return c.json({ ...result, totalPages: extracted.totalPages, pdfSuspicions: extracted.suspicions });
 });
 
-const VISION_MODEL = "@cf/llava-hf/llava-1.5-7b-hf";
+const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it"; // Apache 2.0
+const VISION_BACKUP = "@cf/llava-hf/llava-1.5-7b-hf";
+const PHOTO_PROMPT = "Copy every word and number you can read in this image, keeping the lines. Then describe what it shows in two sentences.";
+
+function photoDataUrl(bytes: Uint8Array, mime: string): string {
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${mime};base64,${btoa(raw)}`;
+}
+
+/** What a photo says and shows. The better model first, the older one if it is busy. */
+async function readPhoto(run: (model: string, input: Record<string, unknown>) => Promise<unknown>, bytes: Uint8Array, mime: string): Promise<string> {
+  const out = (await run(VISION_MODEL, {
+    messages: [{ role: "user", content: [{ type: "text", text: PHOTO_PROMPT }, { type: "image_url", image_url: { url: photoDataUrl(bytes, mime) } }] }],
+    max_tokens: 1500,
+    chat_template_kwargs: { enable_thinking: false },
+  }).catch((err) => {
+    console.warn("photo model failed", err instanceof Error ? err.message.slice(0, 200) : "");
+    return null;
+  })) as { response?: string; choices?: Array<{ message?: { content?: string } }> } | null;
+  const said = out?.choices?.[0]?.message?.content ?? out?.response;
+  if (typeof said === "string" && said.trim()) return said.trim();
+  const old = (await run(VISION_BACKUP, { image: [...bytes], prompt: PHOTO_PROMPT, max_tokens: 300 })) as { description?: string };
+  if (!old?.description) throw new Error("No description");
+  return old.description;
+}
 
 /** A message with up to four attached photos, PDFs or text files. The files are read first, then Annie answers as usual. */
 app.post("/api/attachments", async (c) => {
@@ -5772,15 +5954,10 @@ app.post("/api/attachments", async (c) => {
     readable,
     {
       extractPdf: (bytes) => extractSafePdfText(bytes),
-      describeImage: async (bytes) => {
-        if (!ai || typeof ai.run !== "function") throw new Error("Workers AI binding unavailable");
-        const out = (await ai.run(VISION_MODEL, {
-          image: [...bytes],
-          prompt: "Describe this image in two sentences and copy any text you can read in it.",
-          max_tokens: 300,
-        })) as { description?: string };
-        if (!out?.description) throw new Error("No description");
-        return out.description;
+      describeImage: async (bytes, mime) => {
+        const run = ai?.run?.bind(ai);
+        if (!run) throw new Error("Workers AI binding unavailable");
+        return readPhoto(run, bytes, mime);
       },
     }
   );
@@ -5795,7 +5972,7 @@ app.post("/api/attachments", async (c) => {
     sessionUid ?? (typeof rawSender === "string" && rawSender.trim() ? rawSender.trim().slice(0, 128) : "web-sandbox");
   const forwardedHost = c.req.header("x-forwarded-host");
   const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
-  const text = [message, prepared.promptBlock].filter(Boolean).join("\n\n");
+  const text = message || (prepared.items.length === 1 ? "What is in this file?" : "What is in these files?");
   const result = await runD1Pipeline(
     c.env.DB,
     {
@@ -5807,7 +5984,7 @@ app.post("/api/attachments", async (c) => {
     },
     await resolveHttpUserId(c, senderId),
     "UTC",
-    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin }
+    { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, vectorizeBinding: c.env.VECTORIZE, userHub: c.env.USER_HUB, origin, files: prepared.promptBlock || undefined }
   );
   return c.json({ ...result, attachments: prepared.items.map((i) => ({ name: i.name, kind: i.kind, note: i.note })), attachmentErrors: prepared.errors });
 });
@@ -7007,6 +7184,24 @@ app.post("/api/hooks/:token", async (c) => {
   return c.json({ ok: res.ok, automationId: spec.id, summary: res.summary });
 });
 
+// The link to a browser left open for someone. The page comes first, so an app that previews links never touches the browser itself.
+const takeoverPage = (title: string, body: string, status = 200) =>
+  new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e11;color:#f4f6f8;font:600 17px/1.5 Nunito,system-ui,sans-serif}main{max-width:420px;padding:24px}h1{font-size:28px;line-height:1.15;margin:0 0 12px}button{width:100%;min-height:52px;margin-top:16px;border:0;border-radius:26px;background:#f4f6f8;color:#14161b;font:800 16px Nunito,system-ui,sans-serif;cursor:pointer}</style><main><h1>${title}</h1>${body}</main></html>`,
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://live.browser.run" } }
+  );
+const takeoverGone = () => takeoverPage("This link has closed", "<p>Go back to Annie and ask her again.</p>", 404);
+app.get("/api/browser/:code", async (c) => {
+  const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
+  if (!open) return takeoverGone();
+  const site = open.site.replace(/[^a-z0-9.-]/gi, "");
+  return takeoverPage("Annie's browser", `<p>She has <b>${site}</b> open for you. Do your part, then go back to your chat and say you're done.</p><p><b>Did someone send you this link?</b> Close it. Whoever asked Annie would be signed in as you.</p><form method="post"><button>Open it</button></form>`);
+});
+app.post("/api/browser/:code", async (c) => {
+  const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
+  return open ? c.redirect(open.liveUrl, 303) : takeoverGone();
+});
+
 app.get("/files/:id", async (c) => {
   const id = c.req.param("id");
   const file = /^[a-f0-9]{32}$/.test(id) ? await readDocument(c.env.DB, id) : null;
@@ -7166,7 +7361,10 @@ app.get("/auth/google", async (c) => {
     response_type: "code",
     access_type: "offline",
     prompt: "consent",
-    scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly",
+    // Tasks is asked for on its own, so ordinary sign-in is untouched.
+    ...(c.req.query("tasks") === "1"
+      ? { scope: "openid email profile https://www.googleapis.com/auth/tasks", include_granted_scopes: "true" }
+      : { scope: "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/webmasters.readonly" }),
     state,
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -7220,7 +7418,7 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
       );
     }
 
-    const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+    const tok = (await tokenRes.json()) as { access_token?: string; refresh_token?: string; scope?: string };
     if (!tok.access_token) return c.json({ error: "No access_token returned" }, 400);
 
     // Resolve real per-user Google identity so every signed-in user has an isolated Annie vault
@@ -7259,11 +7457,16 @@ async function finishGoogleSignIn(c: Context<{ Bindings: WorkerEnv }>, state: st
     const encAccess = encryptSecret(tok.access_token);
     const encRefresh = tok.refresh_token ? encryptSecret(tok.refresh_token) : null;
 
-    for (const [provider, scopes] of [
-      ["google_gmail", "gmail.readonly"],
-      ["google_calendar", "calendar.events"],
-      ["google_search_console", "webmasters.readonly"],
-    ]) {
+    // Only what Google says was granted. Without a scope list, assume the ordinary sign-in.
+    const granted = (part: string) => !tok.scope || tok.scope.includes(part);
+    const connections = [
+      ["google_gmail", "gmail.readonly", granted("auth/gmail")],
+      ["google_calendar", "calendar.events", granted("auth/calendar")],
+      ["google_search_console", "webmasters.readonly", granted("auth/webmasters")],
+      ["google_tasks", "tasks", Boolean(tok.scope?.split(" ").includes("https://www.googleapis.com/auth/tasks"))],
+    ] as const;
+    for (const [provider, scopes, has] of connections) {
+      if (!has) continue;
       await c.env.DB.prepare(
         `INSERT INTO oauth_connections (id, user_id, provider, encrypted_access_token, encrypted_refresh_token, scopes, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
