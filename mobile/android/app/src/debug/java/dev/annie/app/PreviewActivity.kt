@@ -18,13 +18,15 @@ import uniffi.annie_core.Action
 import uniffi.annie_core.Button
 import uniffi.annie_core.Card
 import uniffi.annie_core.Row
+import uniffi.annie_core.Step
+import uniffi.annie_core.StepState
 import uniffi.annie_core.Style
 import java.time.LocalDate
 import java.time.ZoneId
 
 /**
  * Debug builds only: every chat card with sample data, to hold against the mockup.
- * adb shell am start -n dev.annie.app/.PreviewActivity --ei at 3   (0 is a long answer)
+ * adb shell am start -n dev.annie.app/.PreviewActivity --ei at 3   (0 and 1 are a long job, 2 is a long answer)
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -35,6 +37,8 @@ class PreviewActivity : ComponentActivity() {
         setContent {
             AnnieTheme {
                 Surface(color = MaterialTheme.colorScheme.background) { LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(at), contentPadding = PaddingValues(14.dp, 56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    item { ProgressSteps(listOf(Step("Checking your calendar", StepState.DONE), Step("Finding related emails", StepState.DOING), Step("Making the document", StepState.WAITING))) }
+                    item { ProgressSteps(listOf(Step("Searching the web", StepState.DONE))) }
                     item { FormattedText(uniffi.annie_core.formatText(ANSWER), onSend = {}) }
                     items(cards()) { CardView(it, { true }, {}) }
                 } }

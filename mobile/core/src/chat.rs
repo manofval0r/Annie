@@ -60,12 +60,38 @@ fn multipart(boundary: &str, text: &str, files: &[Upload]) -> Vec<u8> {
     out
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum StepState {
+    Done,
+    Doing,
+    Waiting,
+}
+
+/// One part of a long job.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Step {
+    pub label: String,
+    pub state: StepState,
+}
+
+fn step(v: &Value) -> Option<Step> {
+    let state = match v["state"].as_str()? {
+        "done" => StepState::Done,
+        "doing" => StepState::Doing,
+        "waiting" => StepState::Waiting,
+        _ => return None,
+    };
+    v.filled("label").map(|label| Step { label, state })
+}
+
 /// What happens while Annie works on a reply. Called from a background thread.
 #[uniffi::export(with_foreign)]
 pub trait Progress: Send + Sync {
     /// This run can now be stopped.
     fn started(&self, run_id: String);
     fn step(&self, text: String);
+    /// Where a long job stands, all of it each time. Shown as a list while there is no reply yet.
+    fn steps(&self, steps: Vec<Step>);
     /// More of the reply.
     fn text(&self, more: String);
 }
@@ -352,6 +378,7 @@ impl Session {
                 match event.as_str() {
                     "run" => progress.started(data.text("runId")),
                     "step" => progress.step(ui::words(&data.text("intent"))),
+                    "progress" => progress.steps(data.list("steps").iter().filter_map(step).take(12).collect()),
                     "delta" => progress.text(data["text"].as_str().unwrap_or_default().to_string()),
                     "done" | "error" => ending = Some((event.clone(), data)),
                     _ => {}

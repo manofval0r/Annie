@@ -357,7 +357,7 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                 annie.working?.let { w ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cat(44.dp, busy = true)
-                        Text(w.step, Modifier.weight(1f).padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                        Text(w.steps.firstOrNull { it.state == uniffi.annie_core.StepState.DOING }?.label ?: w.step, Modifier.weight(1f).padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
                         TextButton(annie::stop, enabled = w.runId != null) { Text("Stop") }
                     }
                 }
@@ -426,6 +426,8 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
         if (working != null && working.text.isNotEmpty()) item("working") {
             FormattedText(remember(working.text) { formatText(working.text) }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp))
         }
+        // A long job shows its steps where the answer will be, and makes way for it.
+        else if (working != null && working.steps.isNotEmpty()) item("steps") { Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) { ProgressSteps(working.steps) } }
         items(rows.zip(rowKeys(rows)).asReversed(), { it.second }) { (row, _) ->
             if (row is String) { Box(Modifier.widthIn(max = 720.dp)) { GroupHeading(row) }; return@items }
             val m = row as uniffi.annie_core.Message

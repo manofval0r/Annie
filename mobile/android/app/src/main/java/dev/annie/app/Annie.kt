@@ -36,7 +36,7 @@ import uniffi.annie_core.findUpdate
 import uniffi.annie_core.isDecision
 
 /** A reply on its way. */
-data class Working(val step: String = "Thinking", val text: String = "", val runId: String? = null)
+data class Working(val step: String = "Thinking", val text: String = "", val runId: String? = null, val steps: List<uniffi.annie_core.Step> = emptyList())
 
 /**
  * What the screens show. There is one for the whole process, so turning the phone or a trip to the
@@ -320,6 +320,7 @@ class Annie private constructor(private val context: Context) {
 
     private inner class Report : Progress {
         override fun started(runId: String) = onMain { working = working?.copy(runId = runId, text = "") }
+        override fun steps(steps: List<uniffi.annie_core.Step>) = onMain { working = working?.copy(steps = steps) }
         override fun step(text: String) = onMain { working = working?.copy(step = text) }
         override fun text(more: String) = onMain { working = working?.let { it.copy(text = it.text + more) } }
     }

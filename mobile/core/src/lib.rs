@@ -10,7 +10,7 @@ mod session;
 mod ui;
 mod update;
 
-pub use chat::{Message, Progress, Screen, ScreenData};
+pub use chat::{Message, Progress, Screen, ScreenData, Step, StepState};
 pub use commands::{CommandList, Shortcut, Tag};
 pub use devices::{Device, DeviceList};
 pub use http::set_device_name;

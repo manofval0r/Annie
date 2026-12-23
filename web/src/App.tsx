@@ -2,6 +2,8 @@ import { shrinkPhoto } from "./lib/shrink";
 import { NameAsk } from "./components/NameAsk";
 import { AnswerActions } from "./components/AnswerActions";
 import { LoginLink } from "./components/SecureLogin";
+import { ProgressSteps, readSteps, type Step } from "./components/ProgressSteps";
+import { CatBadge } from "./components/CatBadge";
 import { ChatExport, type ExportMode } from "./components/ChatExport";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -136,12 +138,12 @@ function inferWorkingStatus(text: string): string {
   // The server writes a whole document before it answers, so say what she is doing meanwhile.
   const document = /\b(pdf|word (doc|document|file)|docx)\b/.exec(lower);
   if (document && /\b(make|create|write|put|turn|save|export|draft|give|send)\b/.test(lower)) return document[1] === "pdf" ? "Writing your PDF..." : "Writing your Word file...";
-  if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Arming background watcher...";
-  if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening headless Chromium...";
-  if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Negotiating via A2A v1.0...";
-  if (/\b(plan\s+(?:my|the)\s+(?:month|week|day|schedule)|organize\s+(?:my|the))\b/.test(lower)) return "Building your schedule plan...";
-  if (/\b(search\s+(?:the\s+)?web|tell\s+me\s+more|read\s+(?:the\s+)?full\s+email|google\s+)\b/.test(lower)) return "Searching inbox & open web...";
-  if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Fetching news from feeds...";
+  if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Setting up the watch...";
+  if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening the page...";
+  if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Looking for seats and tables...";
+  if (/\b(plan\s+(?:my|the)\s+(?:month|week|day|schedule)|organize\s+(?:my|the))\b/.test(lower)) return "Planning around your calendar...";
+  if (/\b(search\s+(?:the\s+)?web|tell\s+me\s+more|read\s+(?:the\s+)?full\s+email|google\s+)\b/.test(lower)) return "Looking it up...";
+  if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Reading the news...";
   if (/\b(gmail|email|inbox|mail)\b/.test(lower)) return "Searching your Gmail...";
   if (/\b(calendar|remind|schedule|event|meeting|due)\b/.test(lower)) return "Checking Google Calendar...";
   if (/\b(brief|weather|today)\b/.test(lower)) return "Building your daily brief...";
@@ -363,6 +365,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [workingStatus, setWorkingStatus] = useState<string>("Thinking...");
   const [composerDraft, setComposerDraft] = useState<string>("");
+  // What a long job has done, is doing and has left, as the server reports it.
+  const [steps, setSteps] = useState<Step[]>([]);
   const [activeTools, setActiveTools] = useState<string[]>([]);
   const [toolIndex, setToolIndex] = useState(0);
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
@@ -939,6 +943,7 @@ export default function App() {
     setBusy(true);
     const statusText = inferWorkingStatus(text);
     setWorkingStatus(statusText);
+    setSteps([]);
     setActiveTools([statusText.replace(/\.\.\.$/, "")]);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -1029,6 +1034,8 @@ export default function App() {
                     prev.map((m) => (m.id === targetId ? { ...m, text: m.text + delta } : m))
                   );
                 }
+              } else if (currentEvent === "progress") {
+                setSteps(readSteps(payload));
               } else if (currentEvent === "done") {
                 finished = true;
                 applyDone(payload as MessageResponse, streamMsgId);
@@ -2097,14 +2104,9 @@ export default function App() {
                       );
                     })}
                     {busy && messages[messages.length - 1]?.role === "user" && (
-                      <div className="w-full max-w-2xl animate-pulse space-y-2.5 rounded-2xl border border-[var(--a-mute)]/15 bg-[var(--a-bar)] p-4">
-                        <div className="flex items-center gap-2 text-[12px] font-bold text-[var(--a-ink)]">
-                          <span className="h-2 w-2 rounded-full bg-[var(--a-inv)]" />
-                          <span>{workingStatus}</span>
-                        </div>
-                        <div className="h-3 w-3/4 rounded bg-[var(--a-card)]" />
-                        <div className="h-3 w-1/2 rounded bg-[var(--a-card)]" />
-                      </div>
+                      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
+                        {steps.length > 0 ? <ProgressSteps steps={steps} /> : <CatBadge state="busy">{workingStatus.replace(/\.\.\.$/, "")}</CatBadge>}
+                      </motion.div>
                     )}
                     <div ref={chatBottomRef} className="h-40 shrink-0" aria-hidden="true" />
                   </div>

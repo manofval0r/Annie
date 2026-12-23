@@ -12,6 +12,9 @@ impl Progress for Log {
     fn step(&self, text: String) {
         self.0.lock().unwrap().push(format!("step {text}"));
     }
+    fn steps(&self, steps: Vec<Step>) {
+        self.0.lock().unwrap().extend(steps.iter().map(|s| format!("{:?}: {}", s.state, s.label)));
+    }
     fn text(&self, more: String) {
         self.0.lock().unwrap().push(more);
     }
@@ -45,6 +48,15 @@ fn a_reply_streams_in_and_stays() {
     let after = open(p.store, p.cache, vec![]);
     let last = after.session.messages().pop().unwrap();
     assert_eq!((last.chips, last.card.unwrap().title), (vec!["Thanks".to_string()], "Watching x.com".into()));
+}
+
+#[test]
+fn a_long_job_says_where_it_stands() {
+    let p = signed_in(vec![Ok((200, "event: progress\ndata: {\"steps\":[{\"label\":\"Checking your calendar\",\"state\":\"done\"},{\"label\":\"Searching the web\",\"state\":\"doing\"},{\"label\":\"Odd\",\"state\":\"asleep\"}]}\n\nevent: done\ndata: {\"runId\":\"r-1\",\"reply\":\"Done.\"}\n\n"))]);
+    write(&p, "Plan my trip");
+    let log = Log::default();
+    p.session.deliver(&log).unwrap();
+    assert_eq!(*log.0.lock().unwrap(), ["Done: Checking your calendar", "Doing: Searching the web"]);
 }
 
 #[test]
