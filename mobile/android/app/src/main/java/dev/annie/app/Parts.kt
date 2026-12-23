@@ -175,6 +175,7 @@ private fun CardBody(card: Card, enabled: (Action) -> Boolean, onAction: (Action
             }
         }
     }
+    if (card.kind == "todo") return Ticks(card, enabled, onAction)
     if (card.kind != "email_draft" && card.kind != "calendar") rows.forEachIndexed { i, row ->
         if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (card.kind == "emails") MailRow(row, enabled, onAction) else RowView(row, enabled, onAction)

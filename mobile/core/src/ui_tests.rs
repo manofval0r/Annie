@@ -10,7 +10,7 @@ fn sent(b: &Button) -> &str {
 #[test]
 fn every_card_the_server_sends_is_drawn() {
     for (kind, extra) in [
-        ("connect", json!({})), ("calendar", json!({})), ("emails", json!({})), ("briefing", json!({})), ("news_prefs", json!({})),
+        ("connect", json!({})), ("todo", json!({ "list": "shopping" })), ("calendar", json!({})), ("emails", json!({})), ("briefing", json!({})), ("news_prefs", json!({})),
         ("browser", json!({})), ("a2a", json!({})), ("watcher", json!({})), ("plan", json!({})), ("search", json!({})),
         ("currency", json!({ "amount": 1, "converted": 2 })), ("email_detail", json!({})), ("email_draft", json!({})),
         ("subscriptions", json!({})), ("automation", json!({})), ("weather", json!({})), ("web_booking", json!({})),
@@ -222,4 +222,13 @@ fn a_conversion_reads_from_one_currency_to_the_other() {
 fn a_browser_handed_over_offers_the_way_back_and_never_watches_the_private_link() {
     let c = card(&json!({ "type": "browser", "takeover": true, "url": "https://anny-bre.pages.dev/api/browser/ab", "domain": "flix.test" })).unwrap();
     assert_eq!(c.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Open my browser", "I'm done"]);
+}
+
+#[test]
+fn a_tick_keeps_an_item_whole() {
+    let c = card(&json!({ "type": "todo", "list": "shopping", "items": ["mac and cheese", "a 6\" pan"], "where": "Google Tasks" })).unwrap();
+    assert_eq!((c.title.as_str(), c.meta.as_str(), c.rows.len()), ("Shopping list", "Google Tasks", 2));
+    let said = |i: usize| match &c.rows[i].buttons[0].action { Action::Send { text } => text.clone(), a => panic!("{a:?}") };
+    assert_eq!(said(0), "Tick off \"mac and cheese\" from my shopping list");
+    assert_eq!(said(1), "Tick off \"a 6 pan\" from my shopping list");
 }

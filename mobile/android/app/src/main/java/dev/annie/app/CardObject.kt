@@ -46,6 +46,7 @@ import java.util.Locale
  * so it can carry the real date.
  */
 enum class CardArtwork(@param:RawRes val enter: Int, @param:RawRes val loop: Int) {
+    LIST(R.raw.object_list_enter, R.raw.object_list_loop),
     BELL(R.raw.object_bell_enter, R.raw.object_bell_loop),
     MAIL(R.raw.object_mail_enter, R.raw.object_mail_loop),
     COIN(R.raw.object_coin_enter, R.raw.object_coin_loop),
@@ -56,6 +57,7 @@ enum class CardArtwork(@param:RawRes val enter: Int, @param:RawRes val loop: Int
 }
 
 fun objectFor(card: Card): CardArtwork? = when (card.kind) {
+    "todo" -> CardArtwork.LIST
     "reminder" -> CardArtwork.BELL
     "emails", "email_detail", "email_draft" -> CardArtwork.MAIL
     "currency" -> if (card.title.contains("NGN") || card.figure.contains("₦")) CardArtwork.NAIRA else CardArtwork.COIN

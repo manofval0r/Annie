@@ -53,6 +53,7 @@ class PreviewActivity : ComponentActivity() {
         Card(kind, meta, status, tiles, title, note, figure, rows, buttons, approval, at)
 
     private fun cards() = listOf(
+        card("todo", "Shopping list", meta = "Google Tasks", rows = listOf("Milk", "Eggs", "Mac and cheese").map { row(it, "", null, b("Done")) }),
         card("reminder", "Call mum", status = "On the lookout", note = "Today, in 8 hours", at = on(18), buttons = listOf(b("Undo"), b("Change"))),
         card("email_draft", "Send this email?", meta = "To ife@example.com", status = "Needs your OK", rows = listOf(row("Running late", "Hi Ife, I'm stuck in traffic and will be there by 1:30. Sorry! Go ahead and order.")), buttons = listOf(b("Send", Style.PRIMARY), b("Don't")), approval = true),
         card("calendar", "This week", rows = listOf(row("Design review", "10:00 AM · Studio B", on(10)), row("Lunch with Ife", "1:00 PM · Terra Kulture", on(13)), row("Dentist", "9:00 AM", on(9, 1))), buttons = listOf(b("Add event"))),

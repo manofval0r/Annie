@@ -3,10 +3,11 @@
 import "@fontsource-variable/nunito";
 import { hub, type Stage } from "../living/stage";
 import { Bell, Calendar, Coin, Envelope } from "../components/objects/icons";
+import { List } from "../components/objects/list";
 import { Clock, Hourglass, Page } from "../components/objects/icons2";
 
 const MAKE: Record<string, (e: HTMLElement, c: HTMLCanvasElement) => Stage> = {
-  bell: Bell, mail: Envelope, calendar: (e, c) => Calendar(e, c, [["", 0]].map(() => ["", ""] as unknown as [string, number]), ""), coin: (e, c) => Coin(e, c, "paw", "paw"), naira: (e, c) => Coin(e, c, "$", "₦"), page: Page, clock: (e, c) => Clock(e, c, 8), sand: (e, c) => Hourglass(e, c, 0.4),
+  bell: Bell, list: List, mail: Envelope, calendar: (e, c) => Calendar(e, c, [["", 0]].map(() => ["", ""] as unknown as [string, number]), ""), coin: (e, c) => Coin(e, c, "paw", "paw"), naira: (e, c) => Coin(e, c, "$", "₦"), page: Page, clock: (e, c) => Clock(e, c, 8), sand: (e, c) => Hourglass(e, c, 0.4),
 };
 const made: Record<string, { stage: Stage; canvas: HTMLCanvasElement }> = {};
 declare global { interface Window { frame: (kind: string, t: number) => string; ready: boolean } }
