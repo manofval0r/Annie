@@ -118,6 +118,7 @@ const USER_TABLES = [
   "saved_logins",
   "list_items",
   "recent_files",
+  "open_browsers",
   "shown_emails",
   "documents",
 ];

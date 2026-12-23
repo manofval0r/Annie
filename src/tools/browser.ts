@@ -507,6 +507,8 @@ export interface InteractiveBrowseResult {
   handoffReason?: string;
   /** With "approval_needed": the kind of thing to ask them about. */
   needs?: SiteYes;
+  /** The browser is still open under `sessionId`. `liveUrl` lets whoever holds it use that browser, so it is a secret. */
+  open?: { sessionId: string; sites: string[]; liveUrl?: string };
   screenshotDataUrl?: string;
   steps: BrowserStepTrace[];
   sessionId?: string;
@@ -580,8 +582,10 @@ export function detectChallengeOrPayment(
       // A "Buy now" on an ordinary product page is not a checkout; pressing it is stopped separately.
       (paymentUrl && el.role === "button" && isPaymentActionLabel(el.label, true))
   );
+  // "Thank you, order confirmed" keeps the checkout's address and words, but there is nothing left to pay.
+  const paid = /\b(?:thank you for|order (?:is )?confirmed|booking (?:is )?confirmed|payment (?:was )?(?:successful|received|complete))\b/i.test(combinedText) && !paymentInput;
   const paymentGateDetected =
-    paymentHost || paymentInput || (paymentUrl && PAYMENT_GATE_RE.test(combinedText));
+    !paid && (paymentHost || paymentInput || (paymentUrl && PAYMENT_GATE_RE.test(combinedText)));
 
   return { challengeDetected, paymentGateDetected };
 }
@@ -720,6 +724,10 @@ export interface InteractiveTaskOptions {
   maxSteps?: number;
   /** The user approved typing personal data and submitting forms for this task. Payments are never allowed. */
   allowPersonalData?: boolean;
+  /** Keep the browser open when the person is needed, and make a private link to it when they must act there. */
+  takeover?: boolean;
+  /** Carry on in the browser left open under `sessionId`. The sites it may be on: where it began and where it stopped. */
+  resume?: { sites: string[] };
   /** The one kind of consequential press they said yes to, for this run only. */
   yes?: SiteYes;
   signal?: AbortSignal;
@@ -737,6 +745,8 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
   const from = window.scrollY > 200 ? Math.floor(full.length * Math.min(1, window.scrollY / tall)) : 0;
   const bodyText = full.slice(from, from + 3200);
   const hasPasswordInput = Boolean(document.querySelector("input[type='password']"));
+  // The box for a code sent to the person's phone or email.
+  const hasCodeInput = Array.from(document.querySelectorAll("input[autocomplete='one-time-code'], input[name*='otp' i], input[id*='otp' i], input[name*='verificationcode' i]")).some((el) => el.type !== "hidden" && el.offsetParent !== null);
   const nodes = Array.from(document.querySelectorAll("a[href], button, input, select, textarea, [role='button'], [role='link']"));
   const elements = [];
   let ref = 1;
@@ -771,13 +781,28 @@ const OBSERVE_PAGE_SCRIPT = `(() => {
     el.setAttribute("data-annie-ref", String(ref));
     const role = el.getAttribute("role") || (presses ? "button" : tag === "a" ? "link" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : "button");
     const href = tag === "a" ? (el.getAttribute("href") || "").slice(0, 160) : undefined;
-    const secretish = type === "password" || /pass|pwd|secret|otp|pin/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
+    const secretish = type === "password" || /pass|pwd|secret|otp|pin|card|cvv|cvc|cc-|one-time/i.test((el.getAttribute("name") || "") + (el.id || "") + (el.getAttribute("autocomplete") || "") + (el.getAttribute("aria-label") || ""));
     const value = secretish ? (el.value ? "(filled)" : "") : tag === "input" || tag === "select" || tag === "textarea" ? String(el.value || "").slice(0, 60) : undefined;
     elements.push({ ref, role, label: label || tag, tag, type, href, value });
     ref += 1;
   }
-  return { title, finalUrl, bodyText, hasPasswordInput, elements };
+  return { title, finalUrl, bodyText, hasPasswordInput, hasCodeInput, elements };
 })()`;
+
+/** How long a browser waits for the person. It counts towards the day's free browser time, so it is short. */
+export const TAKEOVER_MS = 5 * 60_000;
+
+/** The browser left open for the person has closed. */
+export class BrowserGone extends Error {}
+
+/** Stops the person can clear by doing something in the browser themselves. A blocked site is not one. */
+const PERSON_CAN = new Set(["sign_in_required", "login_failed", "login_not_allowed", "captcha_challenge", "payment_required", "code_needed", "elsewhere"]);
+
+/** Closes a browser left open, if it still is. */
+export async function closeBrowser(binding: unknown, sessionId: string): Promise<void> {
+  const puppeteer = (await import("@cloudflare/puppeteer")).default as unknown as { connect(b: unknown, id: string): Promise<{ close(): Promise<void> }> };
+  await puppeteer.connect(binding, sessionId).then((b) => b.close()).catch(() => {});
+}
 
 /**
  * Bounded multi-step interactive browser agent (`Observe -> Act -> Verify`) on Cloudflare Browser Rendering.
@@ -832,12 +857,14 @@ export async function runInteractiveBrowserTask(
           try {
             browser = await puppeteer.connect(options.browserBinding, options.sessionId);
           } catch {
-            browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+            if (options.resume) throw new BrowserGone("That browser has closed.");
+            browser = await puppeteer.launch(options.browserBinding, { keep_alive: options.takeover ? TAKEOVER_MS : 120_000 });
           }
         } else {
-          browser = await puppeteer.launch(options.browserBinding, { keep_alive: 120_000 });
+          browser = await puppeteer.launch(options.browserBinding, { keep_alive: options.takeover ? TAKEOVER_MS : 120_000 });
         }
       } catch (cfErr) {
+        if (cfErr instanceof BrowserGone) throw cfErr;
         if (cdpEndpoint && typeof puppeteer.connect === "function") {
           browser = await puppeteer.connect({ browserWSEndpoint: cdpEndpoint });
         } else {
@@ -849,7 +876,9 @@ export async function runInteractiveBrowserTask(
     }
     activeSessionId = typeof browser.sessionId === "function" ? browser.sessionId() : undefined;
 
-    const page = await browser.newPage();
+    const left = options.resume ? ((await browser.pages()) as any[]).filter((p) => /^https:/.test(p.url())).at(-1) : null;
+    if (options.resume && !left) throw new BrowserGone("That browser has closed.");
+    const page = left ?? (await browser.newPage());
     if (typeof page.setViewport === "function") {
       await page.setViewport({ width: 1280, height: 720 });
     }
@@ -871,10 +900,11 @@ export async function runInteractiveBrowserTask(
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
+      if (!left) await page.goto(check.url.toString(), { waitUntil: "domcontentloaded", timeout: 14_000 });
 
       const captureShot = async (): Promise<string | undefined> => {
-        if (typeof page.screenshot !== "function") return undefined;
+        // After the person has used it, the page may show their card or a code.
+        if (left || typeof page.screenshot !== "function") return undefined;
         const img = await page.screenshot({ type: "jpeg", quality: 52, encoding: "base64" }).catch(() => null);
         return typeof img === "string" && img.length > 0 && img.length < 350_000
           ? `data:image/jpeg;base64,${img}`
@@ -884,7 +914,7 @@ export async function runInteractiveBrowserTask(
       let lastObs: PageObservation | null = null;
       let passwordsTyped = 0;
       // Signed in as someone, the browser stays on their site: a page cannot send it, or what it saw, elsewhere.
-      const home = options.login?.site ?? (usedSavedSession ? initialDomain : null);
+      const home = options.login ? [options.login.site] : options.resume ? options.resume.sites : usedSavedSession ? [initialDomain] : null;
       const scrub = (text: string): string => (options.login && options.login.password.length > 3 ? text.split(options.login.password).join("[password]") : text);
       const settle = async () => {
         if (typeof page.waitForNetworkIdle === "function") await page.waitForNetworkIdle({ idleTime: 400, timeout: 3_000 }).catch(() => {});
@@ -901,6 +931,7 @@ export async function runInteractiveBrowserTask(
           }
         }
       };
+      const work = async (): Promise<InteractiveBrowseResult> => {
       for (let step = 1; step <= maxSteps; step++) {
         if (options.signal?.aborted) throw new Error("Run aborted: killed_by_user");
 
@@ -909,12 +940,13 @@ export async function runInteractiveBrowserTask(
           finalUrl: string;
           bodyText: string;
           hasPasswordInput: boolean;
+          hasCodeInput?: boolean;
           elements: InteractiveElement[];
         };
         raw.title = scrub(raw.title ?? "");
         raw.bodyText = scrub(raw.bodyText ?? "");
         raw.finalUrl = scrub(raw.finalUrl ?? "");
-        raw.elements = (raw.elements ?? []).map((el) => ({ ...el, label: scrub(el.label ?? ""), ...(el.value ? { value: scrub(el.value) } : {}), ...(el.href ? { href: scrub(el.href) } : {}) }));
+        raw.elements = (raw.elements ?? []).map((el) => ({ ...el, label: scrub(el.label ?? ""), ...(el.value ? { value: left ? "(filled)" : scrub(el.value) } : {}), ...(el.href ? { href: scrub(el.href) } : {}) }));
         const currentUrl = raw.finalUrl || check.url.toString();
         const currentDomain = (() => {
           try {
@@ -943,6 +975,23 @@ export async function runInteractiveBrowserTask(
           };
         }
 
+        if (left && step === 1 && !options.resume!.sites.some((h) => staysOn(currentDomain, h))) {
+          trace.push({ step, action: "handoff:elsewhere", url: currentDomain, title: raw.title || currentDomain });
+          return {
+            status: "handoff",
+            url: currentUrl.slice(0, 200),
+            domain: currentDomain,
+            title: raw.title || currentDomain,
+            handoffReason: "elsewhere",
+            answer: `The browser is still on **${currentDomain}**. Finish there first, then tell me.`,
+            steps: trace,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
         const san = sanitiseExternalData(raw.bodyText || raw.title || currentUrl);
         for (const s of san.suspicions) allSuspicions.add(s);
 
@@ -958,7 +1007,7 @@ export async function runInteractiveBrowserTask(
 
         const gates = detectChallengeOrPayment(currentUrl, raw.title, san.clean, cleanElements);
         const requiresAuth =
-          raw.hasPasswordInput || /\/(?:login|signin|sign-in|auth|sso)\b/i.test(currentUrl);
+          raw.hasPasswordInput || !left && /\/(?:login|signin|sign-in|auth|sso)\b/i.test(currentUrl);
 
         const obs: PageObservation = {
           url: currentUrl,
@@ -990,6 +1039,23 @@ export async function runInteractiveBrowserTask(
             screenshotDataUrl: await captureShot(),
             steps: trace,
             sessionId: activeSessionId,
+            suspicions: Array.from(allSuspicions),
+            latencyMs: Date.now() - started,
+            mode: "headless-chromium",
+            usedSavedSession,
+          };
+        }
+
+        if (raw.hasCodeInput) {
+          trace.push({ step, action: "handoff:code_needed", url: obs.url, title: obs.title });
+          return {
+            status: "handoff",
+            url: obs.url,
+            domain: obs.domain,
+            title: obs.title,
+            handoffReason: "code_needed",
+            answer: `**${obs.domain}** wants the code it sent to your phone or email.`,
+            steps: trace,
             suspicions: Array.from(allSuspicions),
             latencyMs: Date.now() - started,
             mode: "headless-chromium",
@@ -1181,7 +1247,7 @@ export async function runInteractiveBrowserTask(
           trace.push({ step, action: `select[${action.ref}]${selected ? "" : ":failed"}`, url: obs.url, title: obs.title });
         } else if (action.type === "goto") {
           const nextCheck = validateBrowseUrl(action.url);
-          if (!nextCheck.ok || (home && !staysOn(nextCheck.url.hostname, home))) {
+          if (!nextCheck.ok || (home && !home.some((h) => staysOn(nextCheck.url.hostname, h)))) {
             trace.push({ step, action: "goto:blocked", url: obs.url, title: obs.title });
             continue;
           }
@@ -1210,13 +1276,38 @@ export async function runInteractiveBrowserTask(
         mode: "headless-chromium",
         usedSavedSession,
       };
+      };
+
+      const result = await work();
+      const theirs = PERSON_CAN.has(result.handoffReason ?? "");
+      if (!options.takeover || !activeSessionId || !(theirs || result.needs)) return result;
+      let liveUrl: string | undefined;
+      if (theirs) {
+        try {
+          const cdp = await page.createCDPSession();
+          const live = (await cdp.send("Cloudflare.getLiveView", { mode: "tab", expiresInMs: TAKEOVER_MS })) as { devtoolsFrontendUrl?: string };
+          liveUrl = live.devtoolsFrontendUrl;
+        } catch (err) {
+          console.warn("no live view", err instanceof Error ? err.message.slice(0, 160) : "");
+        }
+        // Without a link there is nothing for them to open, so do not leave it running.
+        if (!liveUrl) {
+          keepWarm = false;
+          return result;
+        }
+      }
+      keepWarm = true;
+      const began = options.resume?.sites ?? [initialDomain.replace(/^www\./, "")];
+      const paying = result.handoffReason === "payment_required" || result.handoffReason === "elsewhere";
+      const stopped = result.domain.replace(/^www\./, "");
+      return { ...result, open: { sessionId: activeSessionId, sites: paying || began.some((h) => staysOn(stopped, h)) ? began : [...began, stopped], liveUrl } };
     } finally {
       options.signal?.removeEventListener("abort", onAbort);
     }
   } finally {
     if (browser) {
       if (keepWarm && typeof browser.disconnect === "function") {
-        browser.disconnect();
+        await browser.disconnect();
       } else if (typeof browser.close === "function") {
         await browser.close().catch(() => {});
       }

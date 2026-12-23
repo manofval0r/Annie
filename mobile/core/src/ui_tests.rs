@@ -217,3 +217,9 @@ fn a_conversion_reads_from_one_currency_to_the_other() {
     assert_eq!(c.title, "USD to NGN");
     assert!(c.note.starts_with("for "));
 }
+
+#[test]
+fn a_browser_handed_over_offers_the_way_back_and_never_watches_the_private_link() {
+    let c = card(&json!({ "type": "browser", "takeover": true, "url": "https://anny-bre.pages.dev/api/browser/ab", "domain": "flix.test" })).unwrap();
+    assert_eq!(c.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Open my browser", "I'm done"]);
+}
