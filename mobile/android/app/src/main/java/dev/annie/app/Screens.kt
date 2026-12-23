@@ -365,7 +365,7 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                     // Long drafts scroll here, so the message box always stays in reach.
                     CardView(
                         approval, { annie.online || it !is Action.Send }, onAction,
-                        Modifier.ledge("ok-approval").padding(bottom = 8.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                        Modifier.padding(bottom = 8.dp), ledge = "ok-approval", maxHeight = 340.dp,
                     )
                 }
                 if (!annie.online) Text(
@@ -457,7 +457,7 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
             if (card.kind == "secure_login") SecureLoginCard(card.title, card.meta, annie, Modifier.padding(top = 12.dp).ledge("card-${m.id}"))
-            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp).ledge("card-${m.id}"))
+            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp), ledge = "card-${m.id}")
         }
         if (newest && annie.working == null) TextButton({ annie.send("Not what I meant") }) { Text("Not what I meant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))

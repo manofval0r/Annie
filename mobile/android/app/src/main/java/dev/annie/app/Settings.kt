@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,9 @@ import uniffi.annie_core.Action
 import uniffi.annie_core.Screen
 import uniffi.annie_core.Row as RowData
 
+/** The colour of "all is well"; her eyes smile in it. */
+val BADGE_OK = Color(0xFF4ADE80)
+
 /** Two square eyes that glance about and blink; her state is their colour. */
 @Composable
 private fun BadgeEyes(colour: Color) {
@@ -50,7 +54,8 @@ private fun BadgeEyes(colour: Color) {
         val shut = t.value in 0.93f..0.97f
         val look = when { t.value < 0.45f -> 0f; t.value < 0.7f -> 1.5f; else -> -1.5f }
         for (x in listOf(0f, 12f)) {
-            if (shut) drawRect(colour, Offset(x * u, 4 * u), Size(8 * u, 2 * u))
+            if (colour == BADGE_OK) for ((dx, dy) in listOf(0f to 5f, 2f to 3f, 4f to 1f, 6f to 3f, 8f to 5f)) drawRect(colour, Offset((x + dx * 0.8f) * u, dy * u), Size(1.9f * u, 2.6f * u))
+            else if (shut) drawRect(colour, Offset(x * u, 4 * u), Size(8 * u, 2 * u))
             else {
                 drawRect(colour, Offset(x * u, 0f), Size(8 * u, 8 * u))
                 drawRect(Color(0xFF0D0E11), Offset((x + 2.5f + look) * u, 2 * u), Size(3 * u, 5 * u))
@@ -61,16 +66,19 @@ private fun BadgeEyes(colour: Color) {
 
 /** The mockup's status badge: a dark tag with two ears. */
 @Composable
-fun EarBadge(text: String, dot: Color? = null, modifier: Modifier = Modifier) {
-    val tag = Color(0xFF0D0E11)
+fun EarBadge(text: String, dot: Color? = null, modifier: Modifier = Modifier, tag: Color = Color(0xFF0D0E11)) {
+    val ink = if (tag.luminance() > 0.5f) Color(0xFF14161B) else Color.White
     // A badge that waits on an answer is worth a longer look.
     Column(modifier.ledge((if (text.contains("OK") || text.startsWith("Waiting")) "ok-" else "tag-") + uniqueKey())) {
-        Canvas(Modifier.padding(start = 10.dp).size(28.dp, 8.dp)) {
-            val w = size.width
-            val h = size.height
-            drawPath(Path().apply { moveTo(0f, h); lineTo(w * 0.14f, 0f); lineTo(w * 0.36f, h); close(); moveTo(w * 0.64f, h); lineTo(w * 0.86f, 0f); lineTo(w, h); close() }, tag)
+        // Her ears, in the same square steps as the rest of her.
+        Canvas(Modifier.padding(start = 5.dp).size(36.dp, 8.dp)) {
+            val u = size.width / 36f
+            for ((i, top) in listOf(2, 0, 2, 4, 6).withIndex()) {
+                drawRect(tag, Offset(i * 2 * u, top * u), Size(2 * u + 0.5f, (8 - top) * u + 0.5f))
+                drawRect(tag, Offset((34 - i * 2) * u, top * u), Size(2 * u + 0.5f, (8 - top) * u + 0.5f))
+            }
         }
-        Surface(shape = RoundedCornerShape(10.dp), color = tag, contentColor = Color.White) {
+        Surface(shape = RoundedCornerShape(4.dp), color = tag, contentColor = ink) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 BadgeEyes(dot ?: Color(0xFFF4F6F8))
                 Text(text, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)

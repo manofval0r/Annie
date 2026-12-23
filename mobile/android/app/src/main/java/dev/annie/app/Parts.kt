@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.DropdownMenuItem
@@ -139,66 +140,46 @@ private fun whenText(iso: String): String {
 }
 
 @Composable
-fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
-        Column {
-        val scene = hasScene(card)
-        if (scene) CardScene(card)
-        Column(Modifier.padding(16.dp)) {
-            if (scene && (card.kind == "email_detail" || card.kind == "browser") && card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyLarge)
-            if (!scene) CardHeader(card)
-            if (!scene && card.figure.isNotEmpty()) Text(card.figure, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp))
-            if (!scene && card.note.isNotEmpty()) Text(card.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            card.tiles.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { tile ->
-                        Surface(Modifier.weight(1f).heightIn(min = 48.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Text(tile.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                                Text(tile.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
+fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier, ledge: String? = null, maxHeight: Dp = Dp.Unspecified) {
+    val art = objectFor(card)
+    // The object stands above the card's top edge, so the card starts lower. Only the card is a ledge.
+    Box(modifier.fillMaxWidth()) {
+        Surface(Modifier.padding(top = if (art == null) 0.dp else 44.dp).fillMaxWidth().then(if (ledge != null) Modifier.ledge(ledge) else Modifier), RoundedCornerShape(Corner.card), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
+            Column(if (maxHeight == Dp.Unspecified) Modifier else Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+                if (hasScene(card)) CardScene(card) else CardHead(card, art != null)
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 16.dp)) { CardBody(card, enabled, onAction) }
             }
-            card.rows.forEachIndexed { i, row ->
-                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (card.kind == "emails") MailRow(row, enabled, onAction) else RowView(row, enabled, onAction)
-            }
-            if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 8.dp), fill = true)
         }
-        }
+        if (art != null) CardObject(art, Modifier.align(Alignment.TopEnd))
     }
 }
 
-/** Icon, title, the small line under it, and where it stands. */
 @Composable
-private fun CardHeader(card: Card) {
-    if (card.title.isEmpty()) return
-    val art = when (card.kind) {
-        "weather", "briefing" -> SUN
-        "calendar", "plan" -> CAL
-        "automation" -> BELL
-        "currency", "subscriptions" -> COIN
-        else -> null
-    }
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (art != null) {
-            Surface(Modifier.padding(end = 12.dp).size(36.dp), RoundedCornerShape(10.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
-                Box(contentAlignment = Alignment.Center) { Pixels(art, 20.dp) }
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(card.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-            if (card.meta.isNotEmpty()) Text(card.meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (card.status.isNotEmpty()) {
-            Surface(Modifier.padding(start = 8.dp), CircleShape, MaterialTheme.colorScheme.surfaceContainerHighest) {
-                Text(card.status, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+private fun CardBody(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit) {
+    if (card.kind == "email_detail" && card.note.isNotEmpty()) Text(card.note, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge)
+    if (card.kind == "email_draft") MailPaper(card)
+    if (card.kind == "calendar") WeekOf(card)
+    val rows = if (card.kind == "watcher") { WasNow(card); card.rows.filter { it.title != "Was" && it.title != "Now" } } else card.rows
+    card.tiles.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pair.forEach { tile ->
+                Surface(Modifier.weight(1f).heightIn(min = 48.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(tile.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text(tile.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }
+    if (card.kind != "email_draft" && card.kind != "calendar") rows.forEachIndexed { i, row ->
+        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (card.kind == "emails") MailRow(row, enabled, onAction) else RowView(row, enabled, onAction)
+    }
+    if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 10.dp), fill = true)
 }
+
+/** Icon, title, the small line under it, and where it stands. */
 
 @Composable
 fun FormattedText(blocks: List<Block>, modifier: Modifier = Modifier, onSend: ((String) -> Unit)? = null) {

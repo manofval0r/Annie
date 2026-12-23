@@ -73,7 +73,11 @@ export class Stage {
   }
 }
 
+let running = false;
+/** Starts the one drawing loop. Calling it again does nothing, so every scene can ask for it. */
 export function run(before) {
+  if (running) return;
+  running = true;
   let lost = 0, prev = 0, last = 0, gaps = [];
   const loop = (real) => {
     requestAnimationFrame(loop);

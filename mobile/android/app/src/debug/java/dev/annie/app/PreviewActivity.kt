@@ -1,0 +1,63 @@
+package dev.annie.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import uniffi.annie_core.Action
+import uniffi.annie_core.Button
+import uniffi.annie_core.Card
+import uniffi.annie_core.Row
+import uniffi.annie_core.Style
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * Debug builds only: every chat card with sample data, to hold against the mockup.
+ * adb shell am start -n dev.annie.app/.PreviewActivity --ei at 3
+ */
+class PreviewActivity : ComponentActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        Prefs.init(this)
+        enableEdgeToEdge()
+        val at = intent.getIntExtra("at", 0)
+        setContent {
+            AnnieTheme {
+                LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), rememberLazyListState(at), contentPadding = PaddingValues(14.dp, 56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    items(cards()) { CardView(it, { true }, {}) }
+                }
+            }
+        }
+    }
+
+    private fun b(label: String, style: Style = Style.PLAIN) = Button(label, style, Action.Send(label), null)
+    private fun on(hour: Int, day: Long = 0) = LocalDate.now().plusDays(day).atTime(hour, 0).atZone(ZoneId.systemDefault()).toInstant().toString()
+    private fun row(title: String, detail: String, at: String? = null, vararg buttons: Button) = Row(title, detail, at, buttons.toList())
+    private fun card(kind: String, title: String, meta: String = "", status: String = "", note: String = "", figure: String = "", rows: List<Row> = emptyList(), buttons: List<Button> = emptyList(), approval: Boolean = false, at: String? = null, tiles: List<Row> = emptyList()) =
+        Card(kind, meta, status, tiles, title, note, figure, rows, buttons, approval, at)
+
+    private fun cards() = listOf(
+        card("reminder", "Call mum", status = "On the lookout", note = "Today, in 8 hours", at = on(18), buttons = listOf(b("Undo"), b("Change"))),
+        card("email_draft", "Send this email?", meta = "To ife@example.com", status = "Needs your OK", rows = listOf(row("Running late", "Hi Ife, I'm stuck in traffic and will be there by 1:30. Sorry! Go ahead and order.")), buttons = listOf(b("Send", Style.PRIMARY), b("Don't")), approval = true),
+        card("calendar", "This week", rows = listOf(row("Design review", "10:00 AM · Studio B", on(10)), row("Lunch with Ife", "1:00 PM · Terra Kulture", on(13)), row("Dentist", "9:00 AM", on(9, 1))), buttons = listOf(b("Add event"))),
+        card("currency", "USD to NGN", figure = "₦154,320", note = "for $100"),
+        card("currency", "EUR to GBP", figure = "£86.20", note = "for €100"),
+        card("emails", "Unread", figure = "2 emails", rows = listOf(row("Your flight", "Air Peace · Boarding is at 6:30 AM.", null, b("Read"), b("Reply")), row("Invoice 204", "Ada Obi · Here is December's invoice.", null, b("Read")))),
+        card("watcher", "Watching jumia.com.ng", note = "PS5", rows = listOf(row("Was", "₦612,000"), row("Now", "₦589,000")), buttons = listOf(b("Open page"))),
+        card("file", "Trip plan.pdf", note = "Ready to download. The link works for 7 days.", buttons = listOf(b("Open"))),
+        card("automation", "Morning news", status = "Running", rows = listOf(row("Next run", "", on(8, 1))), buttons = listOf(b("All automations"))),
+        card("weather", "Lagos", figure = "31°C", note = "Sunny, 10% chance of rain"),
+        card("briefing", "Today", meta = "Your brief", figure = "31°C", note = "mostly dry, 0% chance of rain", rows = listOf(row("Call mum", "Today at 5:00 PM")), buttons = listOf(b("Plan my day", Style.PRIMARY))),
+    )
+}
