@@ -264,6 +264,8 @@ class Annie private constructor(private val context: Context) {
                 // The server takes at most 5 MB a file, so a bigger one is never read into memory.
                 val files = work {
                     picks.mapNotNull { p ->
+                        // Photos are made smaller here, so one from a good camera is never refused.
+                        shrunk(context, p.uri)?.let { return@mapNotNull Upload(p.name.substringBeforeLast('.') + ".jpg", it) }
                         runCatching {
                             context.contentResolver.openInputStream(p.uri)?.use { s ->
                                 val bytes = s.readNBytes(MAX_FILE + 1)
