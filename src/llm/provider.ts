@@ -772,7 +772,7 @@ const SYSTEM_INTENT_PROMPT =
   " Asking about weather or rain, or 'what's on' after talk of films or events, is web_search; manage_automation is only for being asked to keep doing something." +
   " If nothing fits, use 'help' rather than forcing a tool." +
   " When two or three different actions are equally likely and a wrong guess would matter, do not guess: return 'help' with params.question (one short question) and params.choices (2 or 3 complete requests the person could send, each able to stand alone). Never ask when the meaning is reasonably clear." +
-  " For 'help' that is small talk or a short question you can answer from this conversation or from steady general knowledge, also put the answer in params.reply (plain markdown, at most 60 words). Leave params.reply out for anything live, personal, uncertain or long, and never say in it that you have done something." +
+  " For 'help' that is small talk or a short question you can answer from this conversation or from steady general knowledge, also put the answer in params.reply (plain markdown, at most 60 words). Leave params.reply out for anything live, personal, uncertain or long, and never say in it that you have done something. Questions about what the person told you before are recall_memory, not help." +
   " When one request needs two or more of calendar, mail, web search and making a document, add params.steps=true.";
 
 const COMPLEX_PROMPT_RE = /\b(plan|itinerary|budget|renewal|invoice|bill|subscription|insurance|briefing|compare|analy[sz]e|multiple|weekend)\b/i;
