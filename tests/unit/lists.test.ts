@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { askedList, runList } from "../../src/core/lists.js";
+import { askedList, moveLists, ownLists, runList } from "../../src/core/lists.js";
+import { ensurePlanTables } from "../../src/core/plans.js";
+import { googleLists } from "../../src/tools/google-tasks.js";
 import { snoozeMinutes } from "../../src/core/snooze.js";
 import { askedDocument, makePptx, slidePages } from "../../src/tools/documents.js";
 
@@ -18,7 +20,8 @@ function makeD1() {
 describe("lists", () => {
   it("adds, reads back, ticks off and keeps people apart", async () => {
     const db = makeD1();
-    const say = (who: string, text: string) => runList(db, who, askedList(text)!);
+    await ensurePlanTables(db);
+    const say = async (who: string, text: string) => (await runList(ownLists(db, who), askedList(text)!))?.text;
     expect(await say("a", "Add milk, eggs and bread to my shopping list")).toContain("- eggs");
     await say("a", "add Milk to my grocery list");
     expect(await say("a", "what's on my shopping list?")).toBe("**Your shopping list**\n- milk\n- eggs\n- bread");
@@ -28,8 +31,46 @@ describe("lists", () => {
     expect(await say("a", "clear my shopping list")).toContain("2 items");
   });
   it("leaves other requests alone", async () => {
+    expect(askedList('Tick off "mac and cheese" from my shopping list')).toMatchObject({ items: ["mac and cheese"] });
     for (const t of ["add lunch with Sam to my calendar", "find me a list of films", "what did I put on the list of things for work yesterday?"]) expect(askedList(t)).toBeNull();
-    expect(await runList(makeD1(), "a", askedList("show me the price list")!)).toBeNull();
+    const db = makeD1();
+    await ensurePlanTables(db);
+    expect(await runList(ownLists(db, "a"), askedList("show me the price list")!)).toBeNull();
+  });
+});
+
+describe("Google Tasks", () => {
+  it("moves the lists there once, adds in order and ticks off instead of deleting", async () => {
+    const lists = [{ id: "d", title: "My Tasks" }];
+    const tasks: Array<{ id: string; list: string; title: string; status?: string }> = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+      const path = input.replace("https://tasks.googleapis.com/tasks/v1", "");
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (path.startsWith("/users/@me/lists")) {
+        if (init.method === "POST") lists.push({ id: `l${lists.length}`, title: body.title });
+        return Response.json(init.method === "POST" ? lists.at(-1) : { items: lists });
+      }
+      const [, list, task] = path.match(/^\/lists\/([^/]+)\/tasks(?:\/([^?]+))?/)!;
+      if (init.method === "PATCH") Object.assign(tasks.find((t) => t.id === task)!, body);
+      else if (init.method === "POST") tasks.unshift({ id: `t${tasks.length}`, list, title: body.title });
+      return Response.json({ items: tasks.filter((t) => t.list === list && t.status !== "completed") });
+    }) as typeof fetch;
+    try {
+      const db = makeD1();
+      await ensurePlanTables(db);
+      const own = ownLists(db, "a");
+      await runList(own, askedList("add milk and eggs to my shopping list")!);
+      await moveLists(own, googleLists("t"));
+      expect(await own.all()).toEqual([]);
+      expect((await runList(googleLists("t"), askedList("what's on my shopping list")!))?.text).toBe("**Your shopping list**\n- milk\n- eggs");
+      expect((await runList(googleLists("t"), askedList('tick off "milk" from my shopping list')!))?.text).toContain("Removed milk.");
+      expect(tasks.find((t) => t.title === "milk")?.status).toBe("completed");
+      await runList(googleLists("t"), askedList("add a task to call mum and dad")!);
+      expect(tasks[0]).toMatchObject({ list: "@default".replace("@", "%40"), title: "call mum and dad" });
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 });
 

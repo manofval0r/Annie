@@ -36,6 +36,7 @@ export async function ensurePlanTables(db: D1Database): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS about_me (user_id TEXT PRIMARY KEY, city TEXT NOT NULL, cinema TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS saved_logins (user_id TEXT NOT NULL, site TEXT NOT NULL, username_enc TEXT NOT NULL, password_enc TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, site))").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS list_items (user_id TEXT NOT NULL, list TEXT NOT NULL, item TEXT NOT NULL COLLATE NOCASE, created_at TEXT NOT NULL, PRIMARY KEY (user_id, list, item))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS recent_files (user_id TEXT PRIMARY KEY, block TEXT NOT NULL, created_at TEXT NOT NULL)").run();
   ready.add(db);
 }
 

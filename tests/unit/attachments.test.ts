@@ -104,10 +104,10 @@ describe("POST /api/attachments input checks", { timeout: 30_000 }, () => {
 });
 
 describe("limits and guests", () => {
-  it("names the limit in KB for text files", async () => {
+  it("names the one limit for text files too", async () => {
     const deps = { describeImage: async () => "x", extractPdf: async () => ({ ok: false as const, error: "x" }) };
-    const out = await prepareAttachments([{ name: "big.txt", bytes: text("a".repeat(300 * 1024)) }], deps);
-    expect(out.errors.join(" ")).toMatch(/200 KB/);
+    const out = await prepareAttachments([{ name: "big.txt", bytes: text("a".repeat(6 * 1024 * 1024)) }], deps);
+    expect(out.errors.join(" ")).toMatch(/5 MB/);
     expect(out.errors.join(" ")).not.toMatch(/0 MB/);
   });
 
