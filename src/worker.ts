@@ -1,5 +1,5 @@
 import { plainText } from "./core/plain-text.js";
-import { needsAgent, runAgent, type AgentStep } from "./core/agent.js";
+import { flagGuesses, needsAgent, runAgent, type AgentStep } from "./core/agent.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
@@ -1017,7 +1017,7 @@ async function runD1Pipeline(
     ...buildAgUiEvent("RUN_STARTED", runId, { channel: msg.channel }),
   }).catch(() => {});
 
-  const meter = { tokens: 0 };
+  const meter = { tokens: 0, calls: 0 };
   const finish = async (
     intent: string,
     status: string,
@@ -1034,7 +1034,9 @@ async function runD1Pipeline(
     [k: string]: unknown;
   }> => {
     await addTokens(db, userId, meter.tokens, now).catch(() => {});
+    if (meter.calls) await d1AppendAudit(db, { runId, actor: "system", type: "model_usage", summary: `${meter.calls} model call(s), ${meter.tokens} tokens` }).catch(() => {});
     meter.tokens = 0;
+    meter.calls = 0;
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
     // The question #ask puts is answered first; #draft applies when the held message then runs.
@@ -1471,7 +1473,7 @@ async function runD1Pipeline(
     const agent = await runAgent({
       task: effectiveInput,
       today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
-      call: (system, user) => callJsonModel(system, user),
+      call: (system, user) => callJsonModel(system, user, undefined, meter),
       onProgress: extra.onProgress,
       tools: {
         calendar: async (range) => {
@@ -3405,11 +3407,16 @@ async function runD1Pipeline(
       };
     };
 
-    // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
+    // Search first and keep the sources: the answer can then be checked. The model's own search, which
+    // often returns none, is only for when ordinary search finds little.
     const searchDiags: string[] = [];
-    const grounded =
-      (await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags)) ??
-      (await searchWithGroqBrowserSearch(searchInput, conversationCtx, undefined, searchDiags));
+    const enrichedQuery = enrichLocalSearchQuery(searchInput, conversationCtx);
+    const searchRes = await searchWebOpen(enrichedQuery);
+    const solid = searchRes.results.length > 0 && !searchRes.source.startsWith("Open Web Search");
+    const grounded = solid
+      ? null
+      : ((process.env.GEMINI_SEARCH_MODEL ? await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags) : null) ??
+        (await searchWithGroqBrowserSearch(searchInput, conversationCtx, undefined, searchDiags)));
     if (grounded) {
       await d1AppendAudit(db, {
         runId,
@@ -3434,9 +3441,6 @@ async function runD1Pipeline(
       });
     }
 
-    // 3. Fallback: Open-Source Web Search (DDG + Google News RSS 30d + Wiki/HN) enriched with date + location
-    const enrichedQuery = enrichLocalSearchQuery(searchInput, conversationCtx);
-    const searchRes = await searchWebOpen(enrichedQuery);
     const diagSuffix = searchDiags.length > 0 ? ` [${searchDiags.join(",")}]` : "";
     await d1AppendAudit(db, {
       runId,
@@ -3481,8 +3485,9 @@ async function runD1Pipeline(
       extra.onDelta
     );
 
-    const finalFallbackText =
-      synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`;
+    const finalFallbackText = synth?.text
+      ? flagGuesses(synth.text, `${contextBlock}\n${searchInput}`)
+      : searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`;
     const fallbackTurnExtras = await saveTurnContextAndActions(finalFallbackText);
 
     return finish(parsed.intent, "completed", finalFallbackText, {
@@ -3582,7 +3587,7 @@ async function runD1Pipeline(
           cookies: savedCookies,
           login: login ?? undefined,
           maxSteps: login ? 8 : 5,
-          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5),
+          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5, undefined, meter),
         });
         await d1AppendAudit(db, {
           runId,
@@ -3665,7 +3670,7 @@ async function runD1Pipeline(
           { ...conversationCtx, history: [] }
         );
         replyText =
-          synth?.text ||
+          (synth?.text && flagGuesses(synth.text, `${browsed.summary}\n${sanitised.clean}`)) ||
           `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`;
       }
 
@@ -3818,7 +3823,7 @@ async function runD1Pipeline(
     const rawText = String(parsed.params.rawText || sanitised.clean);
     const compiled =
       compileAutomationFromText(rawText, now, timeZone || "Africa/Lagos") ??
-      (await compileAutomationWithLlm(rawText, now, timeZone || "Africa/Lagos"));
+      (await compileAutomationWithLlm(rawText, now, timeZone || "Africa/Lagos", meter));
     let specBase: Omit<AutomationSpec, "id" | "userId" | "createdAt">;
     if (compiled) {
       specBase = compiled;
@@ -4303,7 +4308,7 @@ async function runD1Pipeline(
         goal: prompt,
         browse: runInteractiveBrowserTask,
         browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL },
-        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10),
+        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10, undefined, meter),
         onUpdate: (c) => {
           void notifyUserHub(extra.userHub, userId, { type: "web_booking_update", runId, card: c });
         },

@@ -74,9 +74,17 @@ function parse(raw: string | null): { tool: AgentTool | "final"; args: Record<st
 
 /** Times and money in the answer that no tool result mentioned: the model made them up. */
 export function ungroundedDetails(answer: string, results: string): string[] {
-  const seen = results.toLowerCase().replace(/\s+/g, "");
-  const found = answer.match(/\b\d{1,2}[:.]\d{2}\s?(?:am|pm)?|[₦$€£]\s?\d[\d,.]*/gi) ?? [];
-  return [...new Set(found.map((f) => f.trim()))].filter((f) => !seen.includes(f.toLowerCase().replace(/\s+/g, "")));
+  // "7pm", "7:00 PM" and "07:00pm" are the same time.
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, "").replace(/(^|[^\d:.])(\d{1,2})(am|pm)/g, "$1$2:00$3").replace(/(^|[^\d])0(\d[:.]\d\d)/g, "$1$2");
+  const seen = norm(results.replace(/(\d)\s+(am|pm)\b/gi, "$1$2").replace(/\s+/g, "|"));
+  const found = answer.match(/\b\d{1,2}[:.]\d{2}(?:\s?(?:am|pm))?|[₦$€£]\s?\d(?:[\d,.]*\d)?/gi) ?? [];
+  return [...new Set(found.map((f) => f.trim()))].filter((f) => !seen.includes(norm(f)));
+}
+
+/** The answer, with a line naming anything in it that the sources never said. */
+export function flagGuesses(answer: string, results: string): string {
+  const guessed = ungroundedDetails(answer, results);
+  return guessed.length ? `${answer}\n\n_Check these: ${guessed.join(", ")} did not come from what I found._` : answer;
 }
 
 const clean = (text: string) => text.replace(/<<<|>>>/g, "");
@@ -108,8 +116,7 @@ export async function runAgent(opts: {
       if (!answer) return null;
       steps.forEach((s) => (s.state = "done"));
       report();
-      const guessed = ungroundedDetails(answer, notes.join("\n"));
-      return { answer: guessed.length ? `${answer}\n\n_Check these: ${guessed.join(", ")} did not come from what I found._` : answer, steps, used, file };
+      return { answer: flagGuesses(answer, notes.join("\n")), steps, used, file };
     }
     if (last) {
       if (Date.now() > deadline) break;

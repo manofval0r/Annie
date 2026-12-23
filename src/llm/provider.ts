@@ -637,6 +637,11 @@ export interface UpcomingReminderContext {
   eventAt: string;
 }
 
+export interface Meter {
+  tokens: number;
+  calls: number;
+}
+
 export interface ConversationContext {
   history?: ChatContextTurn[];
   channel?: string;
@@ -650,7 +655,7 @@ export interface ConversationContext {
   /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
   memory?: string;
   /** Adds up what this turn's model calls cost. */
-  meter?: { tokens: number };
+  meter?: Meter;
   /** From #short or #detail. */
   lengthHint?: "short" | "detail";
 }
@@ -1196,9 +1201,16 @@ function buildContextPrefix(ctx?: ConversationContext): string {
   return parts.length > 0 ? `${parts.join("\n")}\n\nCurrent user message: ` : "";
 }
 
-/** The provider's own count where it gives one, and otherwise about four characters to a token. */
-function count(ctx: ConversationContext | undefined, reported: number | undefined, ...texts: string[]): void {
-  if (ctx?.meter) ctx.meter.tokens += reported || Math.ceil(texts.join("").length / 4);
+type Usage = { total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+
+/** Tokens that count against the allowance: cached prompt text does not. */
+const spent = (u?: Usage) => (u?.total_tokens ? u.total_tokens - (u.prompt_tokens_details?.cached_tokens ?? 0) : undefined);
+
+/** One model call: the provider's own count where it gives one, and otherwise about four characters to a token. */
+function count(meter: Meter | undefined, reported: number | undefined, ...texts: string[]): void {
+  if (!meter) return;
+  meter.calls++;
+  meter.tokens += reported || Math.ceil(texts.join("").length / 4);
 }
 
 async function callOpenAiCompat(
@@ -1254,10 +1266,10 @@ async function callOpenAiCompat(
       if (provider === "groq" && (res.status === 429 || res.status >= 500)) markCooldown("groq");
       return null;
     }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number } };
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
     content = data.choices?.[0]?.message?.content;
     model = answeredBy(res) ?? model;
-    count(ctx, data.usage?.total_tokens, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
+    count(ctx?.meter, spent(data.usage), SYSTEM_INTENT_PROMPT, rawText, content ?? "");
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     if (provider === "groq") markCooldown("groq");
@@ -1324,7 +1336,7 @@ async function callGemini(
       usageMetadata?: { totalTokenCount?: number };
     };
     content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    count(ctx, data.usageMetadata?.totalTokenCount, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
+    count(ctx?.meter, data.usageMetadata?.totalTokenCount, SYSTEM_INTENT_PROMPT, rawText, content ?? "");
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     markCooldown("gemini");
@@ -1516,7 +1528,7 @@ export async function generateQuickReply(
         temperature: 0.3,
         max_tokens: 1400,
         messages,
-        ...(onDelta ? { stream: true } : {}),
+        ...(onDelta ? { stream: true, stream_options: { include_usage: true } } : {}),
       };
       // Prevent reasoning models (gpt-oss) from burning the token budget before finishing visible text
       if (/gpt-oss|deepseek|qwen/i.test(model)) {
@@ -1531,17 +1543,22 @@ export async function generateQuickReply(
       });
       if (res.ok) {
         if (onDelta && res.body) {
+          let used: number | undefined;
           const streamed = await readSseStream(
             res.body,
-            (d) => (d as { choices?: Array<{ delta?: { content?: string } }> })?.choices?.[0]?.delta?.content,
+            (d) => {
+              const chunk = d as { choices?: Array<{ delta?: { content?: string } }>; usage?: Usage; x_groq?: { usage?: Usage } };
+              used = spent(chunk.usage ?? chunk.x_groq?.usage) ?? used;
+              return chunk.choices?.[0]?.delta?.content;
+            },
             onDelta
           );
-          count(ctx, undefined, systemPrompt, userText, streamed ?? "");
+          count(ctx?.meter, used, ...messages.map((m) => m.content), streamed ?? "");
           if (streamed) return { text: streamed, provider: "Groq Brain" };
         } else {
-          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { total_tokens?: number } };
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
           const text = data.choices?.[0]?.message?.content?.trim();
-          count(ctx, data.usage?.total_tokens, systemPrompt, userText, text ?? "");
+          count(ctx?.meter, spent(data.usage), ...messages.map((m) => m.content), text ?? "");
           if (text) return { text, provider: "Groq Brain" };
         }
       }
@@ -1577,19 +1594,22 @@ export async function generateQuickReply(
       });
       if (res.ok) {
         if (onDelta && res.body) {
+          let used: number | undefined;
           const streamed = await readSseStream(
             res.body,
-            (d) =>
-              (d as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })?.candidates?.[0]
-                ?.content?.parts?.[0]?.text,
+            (d) => {
+              const chunk = d as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: { totalTokenCount?: number } };
+              used = chunk.usageMetadata?.totalTokenCount ?? used;
+              return chunk.candidates?.[0]?.content?.parts?.[0]?.text;
+            },
             onDelta
           );
-          count(ctx, undefined, systemPrompt, userText, streamed ?? "");
+          count(ctx?.meter, used, systemPrompt, ...contents.map((m) => m.parts[0].text), streamed ?? "");
           if (streamed) return { text: streamed, provider: "Gemini Brain" };
         } else {
           const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; usageMetadata?: { totalTokenCount?: number } };
           const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-          count(ctx, data.usageMetadata?.totalTokenCount, systemPrompt, userText, text ?? "");
+          count(ctx?.meter, data.usageMetadata?.totalTokenCount, systemPrompt, ...contents.map((m) => m.parts[0].text), text ?? "");
           if (text) return { text, provider: "Gemini Brain" };
         }
       }
@@ -1747,6 +1767,7 @@ export async function searchWithGeminiGrounding(
           };
         }>;
       };
+      count(ctx?.meter, (data as { usageMetadata?: { totalTokenCount?: number } }).usageMetadata?.totalTokenCount, systemPrompt, userQuery);
       const candidate = data.candidates?.[0];
       const text = (candidate?.content?.parts ?? [])
         .map((p) => p.text || "")
@@ -1845,8 +1866,10 @@ export async function searchWithGroqBrowserSearch(
     }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: Usage;
     };
     const text = data.choices?.[0]?.message?.content?.trim();
+    count(ctx?.meter, spent(data.usage), systemPrompt, userQuery, text ?? "");
     if (!text) {
       diagOut?.push("groq_search:empty");
       return null;
@@ -1872,7 +1895,8 @@ export async function planBrowserAction(
   obs: PageObservation,
   trace: BrowserStepTrace[],
   maxSteps = 5,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  meter?: Meter
 ): Promise<BrowserStepAction | null> {
   const stepNum = trace.length + 1;
   const historyNote =
@@ -1904,7 +1928,8 @@ export async function planBrowserAction(
           redirect: "manual",
         });
         if (res.ok) {
-          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
+          count(meter, spent(data.usage), BROWSER_PLANNER_PROMPT, userPrompt);
           const parsed = parseBrowserActionJson(data.choices?.[0]?.message?.content || "");
           if (parsed) return parsed;
         }
@@ -1937,6 +1962,7 @@ export async function planBrowserAction(
           const data = (await res.json()) as {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
+          count(meter, undefined, BROWSER_PLANNER_PROMPT, userPrompt);
           const parsed = parseBrowserActionJson(data.candidates?.[0]?.content?.parts?.[0]?.text || "");
           if (parsed) return parsed;
         }
@@ -1959,7 +1985,8 @@ const AUTOMATION_COMPILER_PROMPT =
 export async function compileAutomationWithLlm(
   rawText: string,
   now = new Date(),
-  defaultTimezone = "Africa/Lagos"
+  defaultTimezone = "Africa/Lagos",
+  meter?: Meter
 ): Promise<Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null> {
   const mode = (process.env.LLM_PROVIDER || "mock").toLowerCase();
   if (mode === "mock") return null;
@@ -1988,6 +2015,7 @@ export async function compileAutomationWithLlm(
         });
         if (res.ok) {
           const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+          count(meter, undefined, AUTOMATION_COMPILER_PROMPT, userPrompt);
           const rawJson = safeParseJsonObject(data.candidates?.[0]?.content?.parts?.[0]?.text || "");
           const validated = rawJson ? validateCompiledAutomation(rawJson, now, defaultTimezone) : null;
           if (validated) return validated;
@@ -2019,7 +2047,8 @@ export async function compileAutomationWithLlm(
         redirect: "manual",
       });
       if (res.ok) {
-        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
+        count(meter, spent(data.usage), AUTOMATION_COMPILER_PROMPT, userPrompt);
         const rawJson = safeParseJsonObject(data.choices?.[0]?.message?.content || "");
         const validated = rawJson ? validateCompiledAutomation(rawJson, now, defaultTimezone) : null;
         if (validated) return validated;
@@ -2033,7 +2062,7 @@ export async function compileAutomationWithLlm(
 }
 
 /** One JSON-answering model call for the agent loop. Falls through the free models via chatFetch; null when none answers. */
-export async function callJsonModel(system: string, user: string, signal?: AbortSignal): Promise<string | null> {
+export async function callJsonModel(system: string, user: string, signal?: AbortSignal, meter?: Meter): Promise<string | null> {
   const key = (process.env.GROQ_API_KEY || "").trim();
   if (!key || (process.env.LLM_PROVIDER || "").toLowerCase() === "mock") return null;
   try {
@@ -2055,7 +2084,10 @@ export async function callJsonModel(system: string, user: string, signal?: Abort
       redirect: "manual",
     });
     if (!res.ok) return null;
-    return ((await res.json()) as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? null;
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
+    const content = data.choices?.[0]?.message?.content ?? null;
+    count(meter, spent(data.usage), system, user, content ?? "");
+    return content;
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     return null;
