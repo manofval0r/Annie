@@ -1,3 +1,4 @@
+import { eventDay } from "../lib/eventDay";
 import { BookingCard } from "./BookingCard";
 import { CardTop } from "./CardTop";
 import { SecureLoginCard } from "./SecureLogin";
@@ -443,7 +444,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   if (card.type === "calendar") {
     // As the mockup: the week as a strip with a dot where something is on, then each day with its things.
     const day = (d: Date) => d.toDateString();
-    const dated = card.events.map((ev) => ({ ...ev, d: new Date(ev.start) })).filter((ev) => !Number.isNaN(ev.d.getTime()));
+    const dated = card.events.map((ev) => ({ ...ev, d: eventDay(ev.start) })).filter((ev) => !Number.isNaN(ev.d.getTime()));
     const first = dated[0]?.d ?? new Date();
     const monday = new Date(first); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     const week = Array.from({ length: 7 }, (_, k) => { const d = new Date(monday); d.setDate(monday.getDate() + k); return d; });
