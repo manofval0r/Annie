@@ -325,6 +325,7 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
     val approval = last?.card?.takeIf { it.approval && annie.working == null }
 
     val list = rememberLazyListState()
+    val voice = rememberVoice(annie)
     val scope = rememberCoroutineScope()
     val grouping = remember(annie.messages) { Grouping(annie.messages) }
     var dialAt by remember { mutableIntStateOf(0) }
@@ -374,8 +375,9 @@ private fun ChatScreen(annie: Annie, drawer: DrawerState, modifier: Modifier) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                VoiceBar(voice)
                 PickedFiles(picks)
-                Composer(annie, focus, picks) { drawer.blank = false }
+                Composer(annie, voice, focus, picks) { drawer.blank = false }
             }
         }
         if (push > 0.dp) Box(Modifier.fillMaxSize().offset(y = push).pointerInput(Unit) { detectTapGestures { drawer.open = false } })
@@ -467,7 +469,7 @@ private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie,
 }
 
 @Composable
-private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pick>, sent: () -> Unit) {
+private fun Composer(annie: Annie, voice: Voice, focus: FocusRequester, picks: MutableList<Pick>, sent: () -> Unit) {
     // "/" and "#" open menus only when typed; a picked shortcut or tag becomes a chip above the text.
     var cmd by remember { mutableStateOf<String?>(null) }
     val tags = remember { mutableStateListOf<String>() }
@@ -479,7 +481,9 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
     LaunchedEffect(trig?.slash, trig?.query) { expanded = false }
     val menu = trig?.let { if (it.slash) InputMenu.slash(shortcuts, it.query, expanded) else InputMenu.hash(allTags, tags, it.query, chosen) }
 
+    val mic = withMicrophone({ annie.notice = "Annie can't hear until you allow the microphone in your phone's settings." }, voice::dictate)
     val send = {
+        voice.stop()
         val text = InputMenu.compose(cmd, tags, annie.draft)
         annie.draft = ""
         cmd = null
@@ -561,7 +565,9 @@ private fun Composer(annie: Annie, focus: FocusRequester, picks: MutableList<Pic
                                 field()
                             },
                         )
-                        FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null || picks.isNotEmpty()) { Icon(Icons.Send, "Send") }
+                        // Nothing to send yet: the same place is where you talk.
+                        if (annie.draft.isBlank() && cmd == null && picks.isEmpty() && voice.available && voice.talk == Talk.OFF) IconButton(mic, Modifier.size(48.dp)) { Icon(Line.Mic, "Talk to Annie", Modifier.size(24.dp)) }
+                        else FilledIconButton(send, Modifier.size(48.dp), enabled = annie.draft.isNotBlank() || cmd != null || picks.isNotEmpty()) { Icon(Icons.Send, "Send") }
                     }
                 }
             }
