@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { run, type Stage } from "../living/stage";
 
 /** The mockup's 3D objects, one per kind of card. Loaded only when a card shows one. */
-export type ObjectKind = "bell" | "mail" | "calendar" | "coin" | "page" | "clock" | "sand" | "plane" | "bubble";
+export type ObjectKind = "bell" | "mail" | "calendar" | "coin" | "page" | "clock" | "sand" | "plane" | "bubble" | "list";
 
 const make: Record<ObjectKind, (el: HTMLElement, c: HTMLCanvasElement, extra?: unknown) => Promise<Stage>> = {
   bell: async (e, c) => (await import("./objects/icons")).Bell(e, c),
@@ -16,6 +16,7 @@ const make: Record<ObjectKind, (el: HTMLElement, c: HTMLCanvasElement, extra?: u
   page: async (e, c) => (await import("./objects/icons2")).Page(e, c),
   clock: async (e, c, x) => (await import("./objects/icons2")).Clock(e, c, (x as number | undefined) ?? 8),
   sand: async (e, c, x) => (await import("./objects/icons2")).Hourglass(e, c, (x as number | undefined) ?? 0.4),
+  list: async (e, c) => (await import("./objects/list")).List(e, c),
   plane: async (e, c) => (await import("./objects/icons2")).Plane(e, c),
   bubble: async (e, c) => (await import("./objects/icons2")).Bubble(e, c),
 };

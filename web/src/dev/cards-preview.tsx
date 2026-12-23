@@ -12,6 +12,7 @@ import { ChatInlineCard, type UiCard } from "../components/ChatCards";
 
 const at = (h: number) => { const d = new Date(); d.setHours(h, 0, 0, 0); return d.toISOString(); };
 const CARDS: UiCard[] = [
+  { type: "todo", list: "shopping", items: ["Milk", "Eggs", "Mac and cheese"], where: "Google Tasks" },
   { type: "reminder", reminderId: "r1", title: "Call mum", at: at(18), when: "Today, in 8 hours" },
   { type: "email_draft", approvalId: "a1", to: "ife@example.com", subject: "Running late", body: "Hi Ife, I'm stuck in traffic and will be there by 1:30. Sorry! Go ahead and order." },
   { type: "calendar", rangeLabel: "This week", connected: true, events: [
