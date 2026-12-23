@@ -69,6 +69,8 @@ export type UiCard =
       requiresAuth?: boolean;
       usedSavedSession?: boolean;
       handoffReason?: string;
+      /** `url` opens Annie's own browser for the person, not the website. */
+      takeover?: boolean;
       stepsCount?: number;
     }
   | {
@@ -164,7 +166,8 @@ export type UiCard =
     }
   | { type: "reminder"; reminderId: string; title: string; at: string; when: string }
   | { type: "secure_login"; site: string; then: string }
-  | { type: "file"; name: string; format: "pdf" | "docx"; url: string }
+  | { type: "todo"; list: string; items: string[]; where?: string }
+  | { type: "file"; name: string; format: "pdf" | "docx" | "pptx"; url: string }
   | {
       type: "subscriptions";
       monthlyBurn: Record<string, number>;
@@ -187,6 +190,38 @@ export type UiCard =
       mapsUrl?: string;
       webhookPath?: string;
     };
+
+/** A list to tick off. Each tick is an ordinary message, so it works the same wherever the list is kept. */
+function TodoCard({ card, busy, onSend }: { card: Extract<UiCard, { type: "todo" }>; busy?: boolean; onSend: (text: string) => void }) {
+  const [done, setDone] = useState<string[]>([]);
+  return (
+    <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
+      <CardTop scene="file" title={`${card.list[0].toUpperCase()}${card.list.slice(1)} list`} meta={`${card.items.length} left${card.where ? ` · ${card.where}` : ""}`} />
+      <ul className="p-2">
+        {card.items.map((item) => {
+          const ticked = done.includes(item);
+          return (
+            <li key={item}>
+              <button
+                type="button"
+                disabled={busy || ticked}
+                aria-label={`Tick off ${item}`}
+                onClick={() => {
+                  setDone((d) => [...d, item]);
+                  onSend(`Tick off "${item.replace(/"/g, "")}" from my ${card.list} list`);
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-full px-3 text-left text-[15px] font-bold hover:bg-white/5"
+              >
+                <span aria-hidden className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-white/40 text-[13px] ${ticked ? "bg-[#f4f6f8] text-[#14161b]" : ""}`}>{ticked ? "✓" : ""}</span>
+                <span className={`min-w-0 break-words ${ticked ? "line-through opacity-50" : ""}`}>{item}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 interface ChatCardProps {
   card: UiCard;
@@ -618,7 +653,9 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--a-ink)]/25 bg-[var(--a-card)] px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-[12px] font-extrabold text-[var(--a-ink)]">
-                  {card.handoffReason === "payment_required"
+                  {card.takeover
+                    ? "Your turn in my browser"
+                    : card.handoffReason === "payment_required"
                     ? "Paused at Checkout (Payments Blocked)"
                     : card.handoffReason === "captcha_challenge"
                       ? "Human Verification Required"
@@ -626,7 +663,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                 </div>
                 <div className="text-[11.5px] text-[var(--a-mute)]">
                   {card.stepsCount ? `Completed ${card.stepsCount} step${card.stepsCount === 1 ? "" : "s"} · ` : ""}
-                  Continue directly on {card.domain} to finish safely.
+                  {card.takeover ? `Do your part on ${card.domain}, then tell me you’re done.` : `Continue directly on ${card.domain} to finish safely.`}
                 </div>
               </div>
               <a
@@ -635,7 +672,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--a-inv)] px-3.5 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-inv)]/85"
               >
-                Finish in Browser
+                {card.takeover ? "Open my browser" : "Finish in Browser"}
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>
@@ -1049,6 +1086,10 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
+  if (card.type === "todo") {
+    return <TodoCard card={card} busy={busy} onSend={onSendPrompt} />;
+  }
+
   if (card.type === "secure_login") {
     return <SecureLoginCard site={card.site} then={card.then} busy={busy} onSend={onSendPrompt} />;
   }
@@ -1057,7 +1098,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     const href = safeHref(card.url);
     return (
       <div className="relative mt-12 w-full rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
-        <CardTop scene="file" title={card.name} meta={`${card.format === "pdf" ? "PDF" : "Word document"} · the link works for 7 days`} />
+        <CardTop scene="file" title={card.name} meta={`${card.format === "pdf" ? "PDF" : card.format === "pptx" ? "Slides" : "Word document"} · the link works for 7 days`} />
         {href && (
           <div className="p-3">
             <a href={href} className="flex min-h-[48px] items-center justify-center rounded-full bg-[#f4f6f8] px-4 text-[14.5px] font-extrabold text-[#14161b]">Download</a>
