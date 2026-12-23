@@ -28,7 +28,7 @@ enum class Talk { OFF, DICTATE, LISTEN, THINK, SPEAK, TAP }
  * Something is waiting for a yes. That is always a tap: a voice in the room, or Annie's own, must never
  * send an email, delete, pay or sign in.
  */
-fun needsTap(m: Message?): Boolean = m != null && !m.mine && (m.card?.approval == true || m.card?.kind == "secure_login" || m.chips.any { it.startsWith("Yes", ignoreCase = true) })
+fun needsTap(m: Message?): Boolean = m != null && !m.mine && (m.card?.approval == true || m.card?.kind == "secure_login" || m.card?.buttons.orEmpty().any { it.label == "I'm done" } || m.chips.any { it.startsWith("Yes", ignoreCase = true) })
 
 /** An answer as she would say it: no marks, no addresses, tables left to the screen, and not the whole of a long one. */
 fun spoken(blocks: List<Block>, limit: Int = 600): String {
