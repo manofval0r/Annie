@@ -123,7 +123,7 @@ export function VoiceBar({ dictating, c, onConverse, onStopDictating }: { dictat
     tap: ["wait", "Your tap, please", "Yes and no are always a tap. Tap here to keep talking"],
   } as const)[c.talk];
   return (
-    <div className="pointer-events-auto mb-2 rounded-[var(--a-r-card)] bg-[var(--a-card)] p-3.5 text-[var(--a-ink)] shadow-xl ring-1 ring-[var(--a-line)]">
+    <div data-ledge className="pointer-events-auto mb-2 rounded-[var(--a-r-card)] bg-[var(--a-card)] p-3.5 text-[var(--a-ink)] shadow-xl ring-1 ring-[var(--a-line)]">
       <div className="flex items-center gap-3">
         <button type="button" onClick={c.talk === "off" ? onStopDictating : c.poke} className="flex min-w-0 flex-1 items-center gap-3 text-left">
           <span className="grid h-8 w-[46px] shrink-0 place-items-center rounded-[4px] bg-[var(--a-line)]"><CatEyes state={eyes} /></span>

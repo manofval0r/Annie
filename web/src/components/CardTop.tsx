@@ -26,7 +26,7 @@ export function CardTop({ scene, title, meta, figure, note, badge, codes, childr
   // "6:00 PM" draws its PM small, as the mockup does.
   const big = figure?.match(/^(.*?)\s?(AM|PM|am|pm)$/);
   return (
-    <div className="relative px-5 pb-2 pt-5">
+    <div data-card-top className="relative px-5 pb-2 pt-5">
       <CardObject kind={OBJECT[scene]} extra={codes?.map(symbol)} />
       <h3 className="pr-[146px] text-[22px] font-extrabold leading-[1.15] tracking-[-0.3px] [overflow-wrap:anywhere]">{title}</h3>
       {meta && <p className="pr-[130px] text-[15px] font-semibold text-[var(--a-mute)]">{meta}</p>}

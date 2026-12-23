@@ -45,7 +45,7 @@ export function ServiceWall({ services, onTry }: { services: Service[]; onTry: (
           {services.map((s, i) => {
             const wide = i === 0;
             return (
-              <button key={s.id} type="button" onClick={() => { s.onOpen?.(); setOpenId(s.id); }}
+              <button data-ledge key={s.id} type="button" onClick={() => { s.onOpen?.(); setOpenId(s.id); }}
                 className={`group relative flex min-h-[210px] flex-col items-start overflow-hidden p-4 text-left ${wide ? "col-span-2" : ""}`}
                 style={{ background: COLOUR[s.id], color: s.id === "calendar" ? "#1B1E26" : "#fff" }}>
                 <b className="relative z-[1] text-[21px] font-black leading-tight">{s.name}</b>
@@ -61,7 +61,7 @@ export function ServiceWall({ services, onTry }: { services: Service[]; onTry: (
         <h2 className="bg-[var(--a-card)] px-4 py-3 text-[13px] font-extrabold text-[var(--a-mute)]">Already built in. Tap one to try it.</h2>
         <div className="grid grid-cols-2 sm:grid-cols-5">
           {BUILT_IN.map(([name, line, prompt, colour, Icon]) => (
-            <button key={name} type="button" onClick={() => onTry(prompt)} className="group relative flex min-h-[132px] flex-col items-start overflow-hidden p-3.5 text-left text-white" style={{ background: colour }}>
+            <button data-ledge key={name} type="button" onClick={() => onTry(prompt)} className="group relative flex min-h-[132px] flex-col items-start overflow-hidden p-3.5 text-left text-white" style={{ background: colour }}>
               <b className="relative z-[1] text-[15px] font-black leading-tight">{name}</b>
               <span className="relative z-[1] mt-0.5 text-[12px] opacity-80">{line}</span>
               <Icon aria-hidden="true" strokeWidth={1.6} className="absolute -bottom-3 -right-2 size-[84px] opacity-35 transition-transform duration-300 group-hover:-rotate-12 group-hover:scale-110 motion-reduce:transform-none" />

@@ -26,7 +26,7 @@ export function ProgressSteps({ steps }: { steps: Step[] }) {
   const all: Step[] = steps.every((s) => s.state === "done") ? [...steps, { label: "Writing your answer", state: "doing" }] : steps;
   const doing = all.find((s) => s.state === "doing");
   return (
-    <div className="w-full max-w-[420px] rounded-[var(--a-r-card)] bg-[var(--a-card)] px-[18px] py-4 text-[var(--a-ink)]">
+    <div data-ledge className="w-full max-w-[420px] rounded-[var(--a-r-card)] bg-[var(--a-card)] px-[18px] py-4 text-[var(--a-ink)]">
       <div className="flex items-baseline justify-between">
         <b className="text-[17px] font-extrabold tracking-[-0.2px]">Working on it</b>
         {/* A quick job needs no clock. */}
