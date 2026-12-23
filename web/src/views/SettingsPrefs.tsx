@@ -1,3 +1,4 @@
+import { CatToggle } from "../components/CatParts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hourLabel, QuietDial } from "../components/QuietDial";
 import { SavedLogins } from "../components/SecureLogin";
@@ -99,7 +100,6 @@ export function SettingsPrefs() {
   return (
     <>
       <AboutMe />
-      <SavedLogins />
       <section aria-labelledby="set-quiet" className="mt-8">
         <h2 id="set-quiet" className="px-2 pb-2.5 text-[19px] font-extrabold">Quiet hours</h2>
         <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-4">
@@ -111,16 +111,7 @@ export function SettingsPrefs() {
                   <span className="text-[16px] font-bold tracking-normal text-[var(--a-mute)]">to</span>
                   <span>{hourLabel(q.end)}</span>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={q.enabled}
-                  aria-label="Quiet hours"
-                  onClick={() => change({ enabled: !q.enabled })}
-                  className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${q.enabled ? "bg-[#2FB58A]" : "bg-[var(--a-line)]"}`}
-                >
-                  <span className={`absolute left-1 top-1 h-6 w-6 rounded-full bg-[var(--a-ink)] transition-transform ${q.enabled ? "translate-x-6" : ""}`} />
-                </button>
+                <CatToggle on={q.enabled} label="Quiet hours" onChange={() => change({ enabled: !q.enabled })} />
               </div>
               <QuietDial start={q.start} end={q.end} enabled={q.enabled} onChange={(s, e) => change({ start: s, end: e })} />
               <p className="mt-3 text-[14px] font-semibold leading-snug text-[var(--a-mute)]">
@@ -161,14 +152,18 @@ export function SettingsPrefs() {
           {briefErr && <p className="mt-3 text-[13.5px] font-bold text-[var(--a-err)]" role="alert">{briefErr}</p>}
         </div>
       </section>
+
+      <SavedLogins />
     </>
   );
 }
 
-/** Where she is and where she likes to watch films. Saves when you leave a field. */
+/** Where you are and where you like to watch films: what is set, and a field only while it is being changed. */
 function AboutMe() {
   const [about, setAbout] = useState<{ city: string; cinema: string } | null>(null);
-  const [said, setSaid] = useState("");
+  const [editing, setEditing] = useState<"city" | "cinema" | null>(null);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
   useEffect(() => {
     fetch("/api/about")
       .then((r) => (r.ok ? r.json() : null))
@@ -176,21 +171,38 @@ function AboutMe() {
       .catch(() => {});
   }, []);
   if (!about) return null;
-  const save = () =>
-    fetch("/api/about", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(about) })
-      .then((r) => setSaid(r.ok ? "Saved" : "Couldn't save. Try again."))
-      .catch(() => setSaid("Couldn't reach Annie. Try again."));
+  const save = async () => {
+    if (!editing) return;
+    const next = { ...about, [editing]: text.trim() };
+    const ok = await fetch("/api/about", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) }).then((r) => r.ok).catch(() => false);
+    if (!ok) return setErr("Couldn’t save. Try again.");
+    setAbout(next);
+    setEditing(null);
+  };
+  const button = "min-h-[44px] shrink-0 rounded-full border border-[var(--a-edge)] px-[18px] text-[14px] font-extrabold";
   return (
     <section aria-labelledby="set-about" className="mt-8">
       <h2 id="set-about" className="px-2 pb-2.5 text-[19px] font-extrabold">About me</h2>
-      <div className="grid gap-3 rounded-[var(--a-r-card)] bg-[var(--a-card)] p-4 sm:grid-cols-2">
-        {([["city", "City"], ["cinema", "Favourite cinema"]] as const).map(([key, label]) => (
-          <label key={key} className="text-[13.5px] font-extrabold">
-            {label}
-            <input value={about[key]} maxLength={80} onChange={(e) => { setSaid(""); setAbout({ ...about, [key]: e.target.value }); }} onBlur={() => void save()} className="mt-1 min-h-[48px] w-full rounded-full border border-[var(--a-edge)] bg-transparent px-4 text-[16px] font-semibold" />
-          </label>
+      <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)]">
+        {([["city", "City", "For weather, places and times"], ["cinema", "Favourite cinema", "Where she looks for tickets first"]] as const).map(([key, label, why]) => (
+          <div key={key} className="border-t border-[var(--a-line)] py-3 pl-[18px] pr-3 first:border-t-0">
+            {editing === key ? (
+              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+                <input autoFocus value={text} maxLength={80} aria-label={label} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setEditing(null)} className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[var(--a-edge)] bg-transparent px-4 text-[16px] font-semibold" />
+                <button type="submit" className={`${button} bg-[var(--a-inv)] text-[var(--a-on)]`}>Save</button>
+              </form>
+            ) : (
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[16px] font-extrabold">{about[key] || label}</div>
+                  <div className="text-[14px] font-semibold text-[var(--a-mute)]">{about[key] ? label : why}</div>
+                </div>
+                <button type="button" className={button} onClick={() => { setErr(""); setText(about[key]); setEditing(key); }}>{about[key] ? "Change" : "Add"}</button>
+              </div>
+            )}
+          </div>
         ))}
-        <p role="status" className="min-h-[18px] px-1 text-[13px] font-bold text-[var(--a-mute)] sm:col-span-2">{said}</p>
+        {err && <p role="alert" className="px-[18px] pb-3 text-[13.5px] font-bold text-[var(--a-err)]">{err}</p>}
       </div>
     </section>
   );

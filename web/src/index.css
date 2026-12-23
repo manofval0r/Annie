@@ -164,3 +164,17 @@
 @keyframes cm-blink { 0%, 100% { transform: scaleY(1); } 93% { transform: scaleY(0.08); } 96% { transform: scaleY(1); } }
 @keyframes cm-sweep { 25% { transform: translate(5px, 3px); } 75% { transform: translate(-5px, 3px); } }
 @media (prefers-reduced-motion: reduce) { .cm-bob, .cm-pulse, .cm-look, .cm-blink, .cm-sweep { animation: none; } }
+
+/* Settings: the sky that sets light or dark. --k is 0 by day, 1 by night. From the mockup's .skysw. */
+.annie-sky { position: relative; height: 148px; overflow: hidden; touch-action: pan-y; cursor: grab; background: linear-gradient(#7fa9c8, #e9dcc4); border-radius: var(--a-r-card) var(--a-r-card) 0 0; }
+.annie-sky::before { content: ""; position: absolute; inset: 0; background: linear-gradient(#070b18, #1d2f55); opacity: var(--k); transition: opacity .5s; }
+.annie-sky .stars { position: absolute; inset: 0; opacity: var(--k); transition: opacity .5s; background: radial-gradient(1.4px 1.4px at 12% 30%, #fff, #0000), radial-gradient(1px 1px at 24% 62%, #fff, #0000), radial-gradient(1.6px 1.6px at 37% 22%, #fff, #0000), radial-gradient(1px 1px at 48% 48%, #fff, #0000), radial-gradient(1.3px 1.3px at 60% 18%, #fff, #0000), radial-gradient(1px 1px at 70% 55%, #fff, #0000), radial-gradient(1.4px 1.4px at 92% 26%, #fff, #0000); }
+.annie-sky .hills { position: absolute; inset: auto 0 0; width: 100%; height: 56px; }
+.annie-sky .hills path { transition: fill .5s; }
+.annie-sky .far { fill: color-mix(in srgb, #16254a calc(var(--k) * 100%), #93aa92); }
+.annie-sky .near { fill: color-mix(in srgb, #0c1830 calc(var(--k) * 100%), #5f7f58); }
+.annie-sky .ball { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; left: calc(18% + var(--k) * 64%); top: calc(44% - (var(--k) - var(--k) * var(--k)) * 64%); border-radius: 50%; background: radial-gradient(circle at 42% 38%, #fff2c4, #ffc04a 62%, #f39a25); box-shadow: 0 0 44px #ffd58a88; transition: left .5s cubic-bezier(.3, .9, .3, 1), top .5s; }
+.annie-sky .ball u { position: absolute; inset: 0; border-radius: 50%; opacity: var(--k); transition: opacity .5s; background: radial-gradient(circle at 32% 36%, #b9c4d8 0 13%, #0000 14%), radial-gradient(circle at 62% 60%, #bcc7da 0 17%, #0000 18%), radial-gradient(circle at 66% 27%, #c0cadb 0 8%, #0000 9%), radial-gradient(circle at 42% 38%, #f5f7fb, #cfd8e8 70%, #a9b6cd); }
+.annie-sky .word { position: absolute; left: 18px; bottom: 12px; color: #fff; font-weight: 900; font-size: 24px; letter-spacing: -.03em; text-shadow: 0 1px 10px #0008; }
+.annie-sky.live *, .annie-sky.live::before { transition: none; }
+@media (prefers-reduced-motion: reduce) { .annie-sky *, .annie-sky::before { transition: none !important; } }

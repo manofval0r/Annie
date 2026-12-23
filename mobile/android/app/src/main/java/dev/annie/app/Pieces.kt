@@ -1,5 +1,6 @@
 package dev.annie.app
 
+import androidx.compose.ui.graphics.Path
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -290,7 +291,11 @@ private fun SkySwitch(dark: Boolean, set: (Boolean) -> Unit) {
                 val x = size.width * (.18f + .64f * k); val y = size.height * (.44f - (k - k * k) * .64f)
                 drawCircle(lerp(Color(0xFFFFC04A), Color(0xFFE6ECFA), k), 32.dp.toPx(), Offset(x, y))
                 if (k > .5f) for ((cx, cy, r) in listOf(Triple(-10f, -6f, 7f), Triple(8f, 9f, 9f), Triple(10f, -12f, 4f))) drawCircle(Color(0xFFB9C4D8).copy(alpha = k), r.dp.toPx(), Offset(x + cx.dp.toPx(), y + cy.dp.toPx()))
-                drawRect(lerp(Color(0xFF5F7F58), Color(0xFF0C1830), k), Offset(0f, size.height - 18.dp.toPx()), Size(size.width, 18.dp.toPx()))
+                // Two rows of hills, drawn on the mockup's 372 by 60 strip.
+                val w = size.width / 372f; val h = 56.dp.toPx() / 60f; val top = size.height - 56.dp.toPx()
+                fun hill(day: Long, night: Long, shape: Path.() -> Unit) = drawPath(Path().apply(shape), lerp(Color(day), Color(night), k))
+                hill(0xFF93AA92, 0xFF16254A) { moveTo(0f, top + 34 * h); cubicTo(60 * w, top + 8 * h, 120 * w, top + 20 * h, 176 * w, top + 30 * h); cubicTo(232 * w, top + 40 * h, 296 * w, top + 8 * h, size.width, top + 24 * h); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+                hill(0xFF5F7F58, 0xFF0C1830) { moveTo(0f, top + 46 * h); cubicTo(70 * w, top + 28 * h, 130 * w, top + 50 * h, 196 * w, top + 42 * h); cubicTo(262 * w, top + 34 * h, 306 * w, top + 30 * h, size.width, top + 46 * h); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
             }
             Text(if (dark) "Dark" else "Light", Modifier.align(Alignment.BottomStart).padding(18.dp, 0.dp, 0.dp, 22.dp), color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
         }
@@ -326,13 +331,13 @@ fun Choice(options: List<Pair<String, String>>, current: String, set: (String) -
 }
 
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+fun Group(title: String, content: @Composable () -> Unit) {
     Text(title, Modifier.padding(start = 8.dp, top = 26.dp, bottom = 10.dp).semantics { heading() }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
     Surface(Modifier.fillMaxWidth().ledge("set-$title"), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) { Column { content() } }
 }
 
 @Composable
-private fun Row2(name: String, line: String, last: Boolean = false, right: @Composable () -> Unit) {
+fun Row2(name: String, line: String, last: Boolean = false, right: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
@@ -369,45 +374,45 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
             Text("Settings", Modifier.padding(horizontal = 8.dp).semantics { heading() }, fontWeight = FontWeight.Black, fontSize = 42.sp, letterSpacing = (-1.5).sp)
             Surface(Modifier.fillMaxWidth().padding(top = 18.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cat(62.dp)
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    CatFace(78.dp)
+                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
                         val a = annie.account
                         // What they asked to be called, never the whole address.
                         val name = calledMe.ifEmpty { if (a is Account.SignedIn) a.user.email.substringBefore('@') else "Guest" }
                         Text(name, fontWeight = FontWeight.Black, fontSize = 26.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        TextButton({ naming = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                            Text(if (calledMe.isEmpty()) "What should I call you?" else "Change what I call you", fontWeight = FontWeight.ExtraBold)
-                        }
-                        EarBadge(if (a is Account.SignedIn) "Signed in" else "Guest for a week", if (a is Account.SignedIn) Color(0xFF4ADE80) else Color(0xFFF2A93B), Modifier.align(Alignment.End))
+                        Text(if (a is Account.SignedIn) a.user.email else "Sign in to keep your chats", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        EarBadge(if (a is Account.SignedIn) "Signed in" else "Guest for a week", if (a is Account.SignedIn) BADGE_OK else Color(0xFFFDD663), Modifier.padding(top = 6.dp), MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
-            AboutMe(annie)
-            SavedLogins(annie)
-            PlanCard(annie, Modifier.padding(top = 12.dp))
             Group("Look") {
                 SkySwitch(dark) { Prefs.theme = if (it) "dark" else "light"; Prefs.save() }
                 Row(Modifier.padding(top = 8.dp, start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Theme", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("light" to "Light", "dark" to "Dark", "system" to "Phone"), Prefs.theme) { Prefs.theme = it; Prefs.save() } } }
                 Row(Modifier.padding(vertical = 8.dp).padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Text", Modifier.width3(), fontWeight = FontWeight.ExtraBold); Box(Modifier.weight(1f)) { Choice(listOf("0.92" to "Small", "1.0" to "Normal", "1.3" to "Large"), Prefs.text.toString().let { s -> listOf("0.92", "1.0", "1.3").minByOrNull { kotlin.math.abs(it.toFloat() - Prefs.text) } ?: s }) { Prefs.text = it.toFloat(); Prefs.save() } } }
             }
+            Text("Your plan", Modifier.padding(start = 8.dp, top = 26.dp, bottom = 10.dp).semantics { heading() }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+            PlanCard(annie)
+            AboutMe(annie)
+            Group("Quiet hours") { QuietDial(annie) }
+            Group("Your brief") { BriefChips(annie) }
             Group("Annie") {
                 Row2("Show the cat", "Turn off for a quieter Annie, with no cat anywhere") { CatSwitch(Prefs.showCat, { Prefs.showCat = it; Prefs.save() }) }
                 Row2("Let her move", "She blinks, waves her tail and gets about") { CatSwitch(Prefs.animate, { Prefs.animate = it; Prefs.save() }) }
-                Row2("Vibrate", "When you pet her, or you answer her", last = true) { CatSwitch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
+                Row2("Vibrate", "When you pet her, or you answer her") { CatSwitch(Prefs.vibrate, { Prefs.vibrate = it; Prefs.save() }) }
+                Row2("What she calls you", calledMe.ifEmpty { "Nothing yet" }) { SmallButton(if (calledMe.isEmpty()) "Add" else "Change") { naming = true } }
+                Row2("Ask before sending", "Email and bookings", last = true) { EarBadge("Always", BADGE_OK, Modifier.padding(end = 6.dp), MaterialTheme.colorScheme.outlineVariant) }
             }
-            Group("Quiet hours") { QuietDial(annie) }
-            Group("Your brief") { BriefChips(annie) }
+            SavedLogins(annie)
             Group("Devices") {
                 val all = linkedDevices(annie).all
                 all.take(3).forEach { DeviceLine(it) }
-                Row2("All devices", if (all.size > 1) "${all.size} linked. See, add or remove them" else "Add Telegram, see where you are signed in", last = true) { TextButton({ devicesOpen = true }) { Text("Open", fontWeight = FontWeight.ExtraBold) } }
+                Row2("All devices", if (all.size > 1) "${all.size} linked. See, add or remove them" else "Add Telegram, see where you are signed in", last = true) { SmallButton("Open") { devicesOpen = true } }
             }
             Group("Account") {
-                Row2("Clear this chat", "Annie keeps what she has remembered") { TextButton({ annie.clearMessages(); onBack() }) { Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) } }
-                if (annie.account !is Account.SignedIn) Row2("Sign in with Google", "Starts fresh. A guest's chats don't move across yet") { TextButton(annie::startSignIn) { Text("Sign in", fontWeight = FontWeight.ExtraBold) } }
-                Row2("Sign out", if (annie.account is Account.SignedIn) "Back to the start screen" else "Leave guest mode") { TextButton(annie::signOut) { Text("Sign out", fontWeight = FontWeight.ExtraBold) } }
+                Row2("Clear this chat", "Annie keeps what she has remembered") { SmallButton("Clear", danger = true) { annie.clearMessages(); onBack() } }
+                if (annie.account !is Account.SignedIn) Row2("Sign in with Google", "Starts fresh. A guest's chats don't move across yet") { SmallButton("Sign in", go = annie::startSignIn) }
                 if (annie.account is Account.SignedIn) Row2("Delete my account", "Removes your chats, reminders, notes and connections for good", last = true) {
-                    TextButton({ deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.ExtraBold) }
+                    SmallButton("Delete", danger = true) { deleting = true }
                 }
             }
             Group("This app") {
@@ -426,6 +431,7 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                     ) { Text(when { annie.updating -> "Updating…"; annie.checking -> "Checking"; annie.update != null -> "Restart to finish"; else -> "Check for updates" }, fontWeight = FontWeight.ExtraBold) }
                 }
             }
+            OutlinedButton(annie::signOut, Modifier.fillMaxWidth().padding(top = 22.dp).heightIn(min = 54.dp)) { Text(if (annie.account is Account.SignedIn) "Sign out" else "Leave guest mode", fontWeight = FontWeight.ExtraBold) }
         }
         Surface(onBack, Modifier.statusBarsPadding().padding(10.dp).size(50.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
             Box(contentAlignment = Alignment.Center) { Icon(Line.Back, "Back", Modifier.size(24.dp)) }

@@ -51,10 +51,10 @@ private fun DrawScope.paw(cx: Float, cy: Float, r: Float, colour: Color) {
     for ((dx, dy) in listOf(-0.72f to -0.28f, -0.26f to -0.66f, 0.26f to -0.66f, 0.72f to -0.28f)) drawCircle(colour, r * 0.22f, Offset(cx + dx * r, cy + dy * r))
 }
 
-/** How much is used, as a trail of ten paw prints: each is a tenth of the allowance. */
+/** What is left, as a trail of ten paw prints: each is a tenth of the allowance, and red means nearly out. */
 @Composable
-fun PawTrail(used: Float, modifier: Modifier = Modifier) {
-    val done = if (used >= 1f) MaterialTheme.colorScheme.error else Color(0xFFF2A93B)
+fun PawTrail(left: Float, modifier: Modifier = Modifier) {
+    val done = if (left < 0.1f) MaterialTheme.colorScheme.error else Color(0xFFF2A93B)
     val rest = MaterialTheme.colorScheme.outlineVariant
     Canvas(modifier.fillMaxWidth().height(34.dp)) {
         val step = size.width / 10f
@@ -64,7 +64,7 @@ fun PawTrail(used: Float, modifier: Modifier = Modifier) {
             val cy = size.height / 2f + if (i % 2 == 0) r * 0.22f else -r * 0.22f
             paw(cx, cy, r, rest)
             // The paw she is on fills from the left, so small use still shows.
-            val part = (used * 10f - i).coerceIn(0f, 1f)
+            val part = (left * 10f - i).coerceIn(0f, 1f)
             if (part > 0f) clipRect(right = cx - r + 2 * r * part) { paw(cx, cy, r, done) }
         }
     }

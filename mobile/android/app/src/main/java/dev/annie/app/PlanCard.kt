@@ -56,7 +56,7 @@ private fun short(n: UInt): String = when {
     else -> "$n"
 }
 
-/** What is left, said large, over the paws already used. */
+/** What is left, said large, over as many paws. They are walked off as it is used, as on the web. */
 @Composable
 private fun Meter(label: String, a: Allowance) {
     val part = (a.used.toFloat() / a.limit.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -65,7 +65,7 @@ private fun Meter(label: String, a: Allowance) {
             Text(label, Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
             Text("%.1f%% left".format((1f - part) * 100), fontWeight = FontWeight.Black, fontSize = 20.sp)
         }
-        PawTrail(part, Modifier.padding(vertical = 4.dp))
+        PawTrail(1f - part, Modifier.padding(vertical = 4.dp))
         Text("${short(a.used)} of ${short(a.limit)} tokens used", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

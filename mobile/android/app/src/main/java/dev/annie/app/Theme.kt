@@ -24,7 +24,8 @@ private val Dark = darkColorScheme(
     primary = Color(0xFFF4F6F8), onPrimary = Color(0xFF0D0E11),
     background = Color(0xFF0D0E11), onBackground = Color(0xFFF4F6F8),
     surface = Color(0xFF0D0E11), onSurface = Color(0xFFF4F6F8),
-    surfaceVariant = Color(0xFF1A1C20), onSurfaceVariant = Color(0xFFA8B0B8),
+    // One step off surfaceContainerHigh on purpose: were they equal, Material would dim the text on every card.
+    surfaceVariant = Color(0xFF1A1C21), onSurfaceVariant = Color(0xFFA8B0B8),
     surfaceContainer = Color(0xFF14161A), surfaceContainerHigh = Color(0xFF1A1C20), surfaceContainerHighest = Color(0xFF23262C),
     secondary = Color(0xFFF4F6F8), secondaryContainer = Color(0xFF2A2E35), onSecondaryContainer = Color(0xFFF4F6F8),
     outline = Color(0xFF4A515C), outlineVariant = Color(0xFF2A2E35),
@@ -34,7 +35,7 @@ private val Light = lightColorScheme(
     primary = Color(0xFF14161C), onPrimary = Color(0xFFFFFFFF),
     background = Color(0xFFFFFFFF), onBackground = Color(0xFF14161C),
     surface = Color(0xFFFFFFFF), onSurface = Color(0xFF14161C),
-    surfaceVariant = Color(0xFFECEEF1), onSurfaceVariant = Color(0xFF545C69),
+    surfaceVariant = Color(0xFFECEEF2), onSurfaceVariant = Color(0xFF545C69),
     surfaceContainer = Color(0xFFF5F6F8), surfaceContainerHigh = Color(0xFFECEEF1), surfaceContainerHighest = Color(0xFFE2E5EA),
     secondary = Color(0xFF14161C), secondaryContainer = Color(0xFFDFE3E8), onSecondaryContainer = Color(0xFF14161C),
     outline = Color(0xFF8A929E), outlineVariant = Color(0xFFDADEE4),
