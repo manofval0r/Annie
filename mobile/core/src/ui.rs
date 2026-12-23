@@ -269,6 +269,18 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.title = v.text("site");
             c.meta = v.text("then");
         }
+        // The screen draws the ticks. Each row's one button says it is done.
+        "todo" => {
+            let list = v.text("list");
+            let mut name = list.chars();
+            c.title = name.next().map(|f| format!("{}{} list", f.to_uppercase(), name.as_str())).unwrap_or_else(|| "List".into());
+            c.meta = v.text("where");
+            c.rows = v.list("items").iter().filter_map(Value::as_str).map(|item| Row {
+                // The quotes keep "mac and cheese" one thing.
+                buttons: vec![send("Done", format!("Tick off \"{}\" from my {list} list", item.replace('"', "")))],
+                ..row(item, "")
+            }).collect();
+        }
         "file" => {
             c.title = v.text("name");
             c.note = "Ready to download. The link works for 7 days.".into();

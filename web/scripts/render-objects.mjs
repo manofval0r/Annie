@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The entrance plays once, then the loop. Seconds on the object's own clock.
-const KINDS = { bell: [4.5, 4.5 + (2 * Math.PI) / 5.2], mail: [3.2, 5.7], calendar: [0, 0], coin: [3.2, 5.7], naira: [3.2, 5.7], page: [1.2, 6.65], clock: [3, 7], sand: [1.6, 4.1] };
+const KINDS = { list: [1, 6], bell: [4.5, 4.5 + (2 * Math.PI) / 5.2], mail: [3.2, 5.7], calendar: [0, 0], coin: [3.2, 5.7], naira: [3.2, 5.7], page: [1.2, 6.65], clock: [3, 7], sand: [1.6, 4.1] };
 const ENTER = 20, LOOP = 20; // frames a second
 const [out, ...only] = process.argv.slice(2);
 const kinds = only.length ? only : Object.keys(KINDS);
