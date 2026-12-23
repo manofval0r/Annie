@@ -195,6 +195,15 @@ interface ChatCardProps {
   onSendPrompt: (prompt: string) => void;
 }
 
+/** "2 minutes ago", "just now". */
+function ago(iso: string): string {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (!Number.isFinite(m) || m < 1) return "just now";
+  if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} hour${h === 1 ? "" : "s"} ago` : new Date(iso).toLocaleDateString();
+}
+
 function safeHref(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -397,46 +406,70 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   }
 
   if (card.type === "calendar") {
+    // As the mockup: the week as a strip with a dot where something is on, then each day with its things.
+    const day = (d: Date) => d.toDateString();
+    const dated = card.events.map((ev) => ({ ...ev, d: new Date(ev.start) })).filter((ev) => !Number.isNaN(ev.d.getTime()));
+    const first = dated[0]?.d ?? new Date();
+    const monday = new Date(first); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const week = Array.from({ length: 7 }, (_, k) => { const d = new Date(monday); d.setDate(monday.getDate() + k); return d; });
+    const today = day(new Date());
+    const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString(undefined, o);
+    const range = `${week[0].getDate()} to ${fmt(week[6], { day: "numeric", month: "long" })}`;
+    const days = [...new Set(dated.map((ev) => day(ev.d)))].map((k) => ({ d: new Date(k), items: dated.filter((ev) => day(ev.d) === k) }));
+    const hue = (source: string) => (source === "google" ? "#5E9CF0" : "#A78BFA");
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/20 bg-[var(--a-bg)]">
-        <CardTop scene="day" title={card.rangeLabel} figure={card.events.length ? `${card.events.length} planned` : undefined}>
-          <button type="button" onClick={() => onAskDraft("Add to my Google Calendar: ")} className="mt-2.5 inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white px-3 text-[12px] font-extrabold text-[#14161B]">
-            <CalendarPlus className="h-3.5 w-3.5" />
-            Add event
-          </button>
-        </CardTop>
-        {card.events.length === 0 ? (
-          <div className="px-4 py-3 text-[13px] text-[var(--a-mute)]">Nothing scheduled for {card.rangeLabel.toLowerCase()}.</div>
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)] pb-3">
+        <CardTop scene="day" title={card.rangeLabel} meta={range} />
+        <div className="mx-4 mt-2 grid grid-cols-7 gap-1 rounded-[12px] bg-[var(--a-ink)]/[0.06] p-1.5">
+          {week.map((d) => {
+            const on = day(d) === today;
+            const count = dated.filter((ev) => day(ev.d) === day(d));
+            return (
+              <div key={d.toISOString()} className={`flex flex-col items-center rounded-[8px] py-1.5 ${on ? "bg-[#F4F6F8] text-[#14161B]" : ""}`}>
+                <span className={`text-[11px] font-bold ${on ? "" : "text-[var(--a-mute)]"}`}>{fmt(d, { weekday: "narrow" })}</span>
+                <span className="text-[18px] font-extrabold leading-tight">{d.getDate()}</span>
+                <span className="mt-0.5 flex h-[5px] gap-[2px]">{count.slice(0, 3).map((ev) => <i key={ev.id} className="h-[5px] w-[5px] rounded-[1px]" style={{ background: hue(ev.source) }} />)}</span>
+              </div>
+            );
+          })}
+        </div>
+        {days.length === 0 ? (
+          <div className="px-5 py-3 text-[14px] font-semibold text-[var(--a-mute)]">Nothing on {card.rangeLabel.toLowerCase()}.</div>
         ) : (
-          <div className="annie-scroll max-h-[280px] divide-y divide-[var(--a-mute)]/10 overflow-y-auto">
-            {card.events.map((ev) => (
-              <div key={ev.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-bold text-[var(--a-ink)]">{ev.title}</div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--a-mute)]">
-                    <span>{ev.timeLabel}</span>
-                    {ev.location && (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3 w-3" />
-                        {ev.location}
-                      </span>
-                    )}
-                  </div>
+          <div className="annie-scroll mx-4 mt-2 max-h-[320px] overflow-y-auto">
+            {days.map(({ d, items }) => (
+              <div key={d.toISOString()} className="flex gap-3 border-t border-[var(--a-line)] py-3 first:border-t-0">
+                <div className="flex w-[52px] shrink-0 flex-col items-center">
+                  <span className="text-[13px] font-extrabold">{fmt(d, { weekday: "short" })}</span>
+                  <span className="mt-0.5 w-full rounded-[8px] bg-[#F4F6F8] text-center text-[22px] font-black leading-[36px] text-[#14161B]">{d.getDate()}</span>
+                  {day(d) === today && <span className="mt-1 text-[12px] font-extrabold">Today</span>}
                 </div>
-                <span className="shrink-0 text-[11px] font-bold text-[var(--a-mute)]">
-                  {ev.source === "google" ? "Google" : "Annie"}
-                </span>
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  {items.map((ev) => (
+                    <div key={ev.id} className="flex gap-3">
+                      <span className="w-[66px] shrink-0 whitespace-nowrap text-right text-[14px] font-extrabold">{ev.timeLabel}</span>
+                      <span className="min-w-0">
+                        <b className="block text-[15px] font-extrabold leading-tight">{ev.title}</b>
+                        <span className="text-[13px] font-semibold text-[var(--a-mute)]">
+                          <span className="font-extrabold" style={{ color: hue(ev.source) }}>{ev.source === "google" ? "Calendar" : "Reminder"}</span>
+                          {ev.location ? `, ${ev.location}` : ""}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </div>
         )}
+        <button type="button" onClick={() => onAskDraft("Add to my Google Calendar: ")} className="mx-4 mt-2 min-h-[44px] rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold">Add event</button>
       </div>
     );
   }
 
   if (card.type === "emails") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/20 bg-[var(--a-bg)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="mail" title={card.label ? `Gmail · ${card.label}` : "Unread inbox"} figure={`${card.unreadCount} email${card.unreadCount === 1 ? "" : "s"}`} />
         {card.items.length === 0 ? (
           <div className="px-4 py-3 text-[13px] text-[var(--a-mute)]">Zero unread messages.</div>
@@ -892,12 +925,12 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
 
   if (card.type === "watcher") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
-        <CardTop scene="watch" title={`Watching ${card.domain}`} meta={card.lastCheckedAt ? `Last checked ${new Date(card.lastCheckedAt).toLocaleString()}` : "Checked every 5 minutes"} />
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
+        <CardTop scene="watch" badge={["busy", "On the lookout"]} title={`Watching ${card.domain}`} meta={card.lastCheckedAt ? `Checked ${ago(card.lastCheckedAt)}` : "Checked every 5 minutes"} />
         {(card.was || card.now) && (
           <div className="space-y-1 px-4 py-3 text-[13px] text-[var(--a-ink)]">
-            {card.was && <div className="text-[var(--a-mute)]">Was: {card.was}</div>}
-            {card.now && <div className="font-bold">Now: {card.now}</div>}
+            {card.was && <div className="text-[14px] font-semibold text-[var(--a-mute)]">Was <s>{card.was}</s></div>}
+            {card.now && <div className="text-[20px] font-extrabold">Now {card.now}</div>}
           </div>
         )}
       </div>
@@ -906,7 +939,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
 
   if (card.type === "plan") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="day" title={card.horizonLabel} meta={`${card.totalEvents} event${card.totalEvents === 1 ? "" : "s"} · ${card.connected ? "Google Calendar" : "Annie reminders"}`} />
         <div className="grid grid-cols-1 gap-3 p-4 lg:grid-cols-2">
           <MonthlyCalendarWidget monthIso={card.monthIso} events={card.events ?? []} onAskDraft={onAskDraft} />
@@ -946,7 +979,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
 
   if (card.type === "currency") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="money" title={`${card.from} to ${card.to}`} meta={`${card.source} · ${card.date}`} figure={`${card.converted.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.to}`} note={`for ${card.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${card.from}`} />
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <span className="font-mono text-[12px] text-[var(--a-mute)]">1 {card.from} = {card.rate.toFixed(4)} {card.to}</span>
@@ -961,7 +994,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
 
   if (card.type === "search") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="search" title={card.query} meta={card.source} />
         <div className="annie-scroll max-h-[300px] divide-y divide-[var(--a-mute)]/10 overflow-y-auto">
           {card.results.map((r) => {
@@ -1006,8 +1039,8 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   if (card.type === "reminder") {
     const button = "min-h-[48px] flex-1 rounded-full px-4 text-[14.5px] font-extrabold disabled:opacity-50";
     return (
-      <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
-        <CardTop scene="day" title={card.title} meta={card.when} />
+      <div className="relative mt-12 w-full rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
+        <CardTop scene="reminder" title={card.title} badge={["watch", "On the lookout"]} figure={new Date(card.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} note={card.when} />
         <div className="flex gap-2 p-3">
           <button type="button" disabled={busy} onClick={() => onSendPrompt(`Undo reminder ${card.reminderId}`)} className={`${button} border border-white/20`}>Undo</button>
           <button type="button" disabled={busy} onClick={() => onAskDraft(`Move "${card.title}" to `)} className={`${button} bg-[#f4f6f8] text-[#14161b]`}>Change</button>
@@ -1023,7 +1056,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   if (card.type === "file") {
     const href = safeHref(card.url);
     return (
-      <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
+      <div className="relative mt-12 w-full rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
         <CardTop scene="file" title={card.name} meta={`${card.format === "pdf" ? "PDF" : "Word document"} · the link works for 7 days`} />
         {href && (
           <div className="p-3">
@@ -1036,7 +1069,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
 
   if (card.type === "email_detail") {
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="mail" title={card.subject} meta={`From ${card.from}${card.date ? ` · ${card.date}` : ""}`} />
         <div className="annie-scroll max-h-[240px] overflow-y-auto px-4 py-3 text-[12.5px] leading-relaxed text-[var(--a-ink)] whitespace-pre-wrap">
           {card.excerpt}
@@ -1082,58 +1115,36 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   }
 
   if (card.type === "email_draft") {
+    // As the mockup: the letter on white paper, then the two choices. Nothing goes until Send.
+    const pill = "min-h-[48px] flex-1 rounded-full px-4 text-[15px] font-extrabold disabled:opacity-40";
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
-        <CardTop scene="mail" title={card.subject} meta={`To ${card.to}`} />
-        <div className="annie-scroll max-h-[220px] overflow-y-auto px-4 py-3 text-[13px] leading-relaxed text-[var(--a-ink)] whitespace-pre-wrap">
-          {card.body}
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)] pb-4">
+        <CardTop scene="mail" title="Send this email?" badge={approvalChoice !== "pending" ? (approvalChoice === "approved" ? ["ok", "Sent"] : ["off", "Not sent"]) : ["wait", "Needs your OK"]} />
+        <div className="mx-4 mt-3 rounded-[12px] bg-[#FFFDF9] px-4 py-1 text-[#14161B]">
+          <div className="flex gap-4 border-b border-[#14161B]/10 py-2.5 text-[14.5px]"><span className="w-[58px] font-semibold text-[#5B6270]">To</span><b className="min-w-0 break-all">{card.to}</b></div>
+          <div className="flex gap-4 border-b border-[#14161B]/10 py-2.5 text-[14.5px]"><span className="w-[58px] font-semibold text-[#5B6270]">Subject</span><b className="min-w-0">{card.subject}</b></div>
+          <div className="annie-scroll max-h-[220px] overflow-y-auto whitespace-pre-wrap py-3 text-[15px] font-semibold leading-relaxed">{card.body}</div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--a-mute)]/15 px-4 py-3">
-          
-          <div className="flex items-center gap-1.5">
-            {approvalChoice === "approved" ? (
-              <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--a-ok)]/35 bg-[var(--a-ok)]/15 px-3 text-[12px] font-extrabold text-[var(--a-ok)]">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Approved &amp; Sent
-              </span>
-            ) : approvalChoice === "declined" ? (
-              <span className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-3 text-[12px] font-bold text-[var(--a-mute)]">
-                Draft Discarded
-              </span>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setApprovalChoice("approved");
-                    onSendPrompt(`YES ${card.approvalId}`);
-                  }}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--a-inv)] px-3.5 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-inv)]/85 disabled:opacity-40"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Approve &amp; Send ({card.approvalId})
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setApprovalChoice("declined")}
-                  className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--a-mute)]/25 px-3 text-[12px] font-bold text-[var(--a-mute)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-                >
-                  Discard
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+        {approvalChoice !== "pending" ? (
+          <p className="mx-5 mt-3 text-[14px] font-semibold text-[var(--a-mute)]">{approvalChoice === "approved" ? "Sent. It's in your Sent folder." : "Not sent. The draft is gone."}</p>
+        ) : (
+          <>
+            <p className="mx-5 mt-3 text-[14px] font-semibold text-[var(--a-mute)]">Nothing is sent until you tap Send.</p>
+            <div className="mx-4 mt-3 flex gap-2">
+              <button type="button" disabled={busy} onClick={() => { setApprovalChoice("approved"); onSendPrompt(`YES ${card.approvalId}`); }} className={`${pill} bg-[var(--a-inv)] text-[var(--a-on)]`}>Send</button>
+              <button type="button" disabled={busy} onClick={() => setApprovalChoice("declined")} className={`${pill} border border-[var(--a-edge)]`}>Don’t send</button>
+            </div>
+          </>
+        )}
       </div>
     );
   }
 
+
   if (card.type === "subscriptions") {
     const burnEntries = Object.entries(card.monthlyBurn);
     return (
-      <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bar)]">
+      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
         <CardTop scene="spend" title="Subscriptions" figure={burnEntries.map(([cur, amt]) => `${amt.toFixed(2)} ${cur}`).join(" + ") || undefined} note={burnEntries.length ? "a month" : undefined} />
         {card.items.length === 0 ? (
           <div className="px-4 py-3 text-[13px] text-[var(--a-mute)]">No recurring subscriptions tracked yet.</div>
@@ -1217,7 +1228,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
   const hasCritical = (card.pendingApprovalsCount ?? 0) > 0;
 
   return (
-    <div className="mt-3 overflow-hidden rounded-xl border border-[var(--a-mute)]/20 bg-[var(--a-bg)]">
+    <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
       <CardTop scene="day" title="Today" meta="Your brief" figure={showWeather && card.weather ? `${Math.round(card.weather.tempC)}°C` : undefined} />
       <div className="space-y-2.5 p-4">
       {/* Tier 1: Critical Decisions */}
