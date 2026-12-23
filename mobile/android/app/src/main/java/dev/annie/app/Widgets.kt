@@ -23,7 +23,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 
-/** What the home screen needs to know. Weather and [Next.leaveBy] stay empty until the server gives them. */
+/** What the home screen needs to know. Whatever the server did not say stays empty. */
 data class Glance(val next: Next? = null, val asks: List<Ask> = emptyList(), val place: String? = null, val temp: String? = null, val sky: Sky? = null) {
     data class Next(val title: String, val at: Instant, val place: String = "", val leaveBy: Instant? = null)
     data class Ask(val yes: String, val no: String, val what: String)
@@ -46,14 +46,48 @@ fun glanceOf(sections: List<Section>, now: Instant): Glance {
     return Glance(next, asks)
 }
 
+private fun instant(iso: String?): Instant? = iso?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+
+/** The server's weather and calendar laid over what Autopilot knows. Of a reminder and an event, the sooner is next. */
+fun Glance.with(home: uniffi.annie_core.HomeGlance?, now: Instant): Glance {
+    if (home == null) return this
+    val event = instant(home.at)?.takeIf { it.isAfter(now) }?.let { Glance.Next(home.title ?: "Something in your calendar", it, home.venue.orEmpty(), instant(home.leaveBy)) }
+    return copy(
+        next = listOfNotNull(next, event).minByOrNull { it.at },
+        place = home.place, temp = home.tempC?.let { "${Math.round(it)}°" },
+        sky = when (home.sky) { "clear" -> Sky.CLEAR; "cloud" -> Sky.CLOUD; "rain" -> Sky.RAIN; else -> null },
+    )
+}
+
 object Widgets {
     /** The last thing known, so a widget is never blank while the phone is offline. */
     @Volatile private var known = Glance()
+    // Android closes the app whenever it likes, and what was known goes with it. The launcher keeps the last
+    // picture, so nothing is drawn over it until there is something to say.
+    @Volatile private var loaded = false
+
+    /** Makes sure there is something to draw: from the server, or what the app saved when offline. */
+    suspend fun ready(context: Context, refresh: Boolean) {
+        if (refresh || !loaded) withTimeoutOrNull(20_000) { Annie.get(context).refreshWidgets() }
+        draw(context)
+    }
     // A yes from the home screen takes two taps: the first only arms it. This is what is armed, and until when.
     @Volatile private var armed: Pair<String, Long>? = null
     @Volatile private var sending: String? = null
 
-    fun update(context: Context, sections: List<Section>) { known = glanceOf(sections, Instant.now()); draw(context) }
+    // The server's part comes from its own call; without a new one, the last still holds.
+    @Volatile private var home: uniffi.annie_core.HomeGlance? = null
+
+    fun update(context: Context, sections: List<Section>, fresh: uniffi.annie_core.HomeGlance? = null) {
+        if (fresh != null) home = fresh
+        val now = Instant.now()
+        known = glanceOf(sections, now).with(home, now)
+        loaded = true
+        draw(context)
+    }
+
+    /** Someone else may be using the phone now: nothing of the last person stays on the home screen. */
+    fun forget(context: Context) { known = Glance(); home = null; armed = null; loaded = true; draw(context) }
 
     fun any(context: Context): Boolean = AppWidgetManager.getInstance(context).let { m -> KINDS.any { m.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() } }
 
@@ -74,7 +108,8 @@ object Widgets {
         val h = dp(if (upright) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
         val k = minOf(d, 900f / maxOf(w, h))
         val art = WidgetArt(context, (w * k).toInt(), (h * k).toInt(), k)
-        val g = known
+        // What has started is no longer next.
+        val g = known.let { k -> k.copy(next = k.next?.takeIf { it.at.isAfter(Instant.now()) }) }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         if (kind != AskWidget::class.java) return RemoteViews(context.packageName, R.layout.widget_picture).apply {
             val window = kind == WindowWidget::class.java
@@ -105,6 +140,10 @@ object Widgets {
     )
 
     fun pressed(context: Context, what: String, yes: String, no: String, done: () -> Unit) {
+        if (!loaded) {
+            CoroutineScope(Dispatchers.Default).launch { ready(context, false); loaded = true; pressed(context, what, yes, no, done) }
+            return
+        }
         if (known.asks.none { it.yes == yes } || sending != null) { draw(context); return done() }
         if (what == "arm" || (what == "yes" && armed?.let { it.first == yes && it.second > System.currentTimeMillis() } != true)) {
             armed = yes to System.currentTimeMillis() + 8_000
@@ -121,23 +160,29 @@ object Widgets {
         }
     }
 
-    /** "6:00 PM" today, "Fri 6:00 PM" another day. */
+    /** "6:00 PM" today, "Fri 6:00 PM" this week. From a week on, the date: this Wednesday is not the next one. */
     fun moment(context: Context, at: Instant): String {
-        val time = DateFormat.getTimeFormat(context).format(Date(at.toEpochMilli()))
-        val day = at.atZone(ZoneId.systemDefault()).toLocalDate()
-        return if (day == LocalDate.now()) time else "${DateFormat.format("EEE", Date(at.toEpochMilli()))} $time"
+        val date = Date(at.toEpochMilli())
+        val time = DateFormat.getTimeFormat(context).format(date)
+        return when (java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), at.atZone(ZoneId.systemDefault()).toLocalDate())) {
+            0L -> time
+            in 1L..6L -> "${DateFormat.format("EEE", date)} $time"
+            else -> DateFormat.format(DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "dMMM"), date).toString()
+        }
     }
 }
 
 /** Each kind asks for fresh news when the launcher says so, about every half hour. */
 abstract class AnnieWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, m: AppWidgetManager, ids: IntArray) {
-        Widgets.draw(context)
         val hold = goAsync()
-        CoroutineScope(Dispatchers.Default).launch { withTimeoutOrNull(20_000) { Annie.get(context).refreshWidgets() }; hold.finish() }
+        CoroutineScope(Dispatchers.Default).launch { Widgets.ready(context, true); hold.finish() }
     }
 
-    override fun onAppWidgetOptionsChanged(context: Context, m: AppWidgetManager, id: Int, o: Bundle) = Widgets.draw(context)
+    override fun onAppWidgetOptionsChanged(context: Context, m: AppWidgetManager, id: Int, o: Bundle) {
+        val hold = goAsync()
+        CoroutineScope(Dispatchers.Default).launch { Widgets.ready(context, false); hold.finish() }
+    }
 }
 
 class WindowWidget : AnnieWidget()

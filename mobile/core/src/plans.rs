@@ -78,6 +78,12 @@ impl Session {
         Ok(())
     }
 
+    /// The weather and the next thing in the calendar, for the home screen. Call off the main thread.
+    pub fn glance(&self, time_zone: String) -> Result<HomeGlance, AnnieError> {
+        let zone: String = time_zone.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/_-".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        Ok(home_glance(&parse(&self.request("GET", &format!("/api/glance?tz={zone}"), None)?)?))
+    }
+
     /// Her city and favourite cinema, in that order; empty when not set. Call off the main thread.
     pub fn about(&self) -> Result<Vec<String>, AnnieError> {
         let v: serde_json::Value = parse(&self.request("GET", "/api/about", None)?)?;
@@ -113,4 +119,37 @@ impl Session {
 pub struct SavedLogin {
     pub site: String,
     pub username: String,
+}
+
+/// What the home-screen widgets show. Anything the server did not know is `None`.
+#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+pub struct HomeGlance {
+    pub place: Option<String>,
+    pub temp_c: Option<f64>,
+    /// clear, cloud or rain.
+    pub sky: Option<String>,
+    pub title: Option<String>,
+    /// ISO times, with their offset.
+    pub at: Option<String>,
+    pub venue: Option<String>,
+    pub leave_by: Option<String>,
+}
+
+fn home_glance(v: &serde_json::Value) -> HomeGlance {
+    let text = |v: &serde_json::Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let (w, n) = (&v["weather"], &v["next"]);
+    HomeGlance { place: text(&w["place"]), temp_c: w["tempC"].as_f64(), sky: text(&w["sky"]), title: text(&n["title"]), at: text(&n["at"]), venue: text(&n["place"]), leave_by: text(&n["leaveBy"]) }
+}
+
+#[cfg(test)]
+mod glance_tests {
+    use super::*;
+
+    #[test]
+    fn says_what_it_knows_and_no_more() {
+        let v = json!({ "weather": { "place": "Lagos", "tempC": 31, "sky": "clear" }, "next": { "title": "Dinner", "at": "2026-12-23T19:00:00+01:00", "place": "", "leaveBy": null } });
+        let g = home_glance(&v);
+        assert_eq!((g.place.as_deref(), g.temp_c, g.title.as_deref(), g.venue, g.leave_by), (Some("Lagos"), Some(31.0), Some("Dinner"), None, None));
+        assert_eq!(home_glance(&json!({ "weather": null, "next": null })), HomeGlance::default());
+    }
 }

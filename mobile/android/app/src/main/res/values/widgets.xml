@@ -3,4 +3,5 @@
     <string name="widget_window">Annie at her window, and what comes next</string>
     <string name="widget_leave">When to go, and where</string>
     <string name="widget_ask_info">What waits for your yes or no</string>
+    <string name="widget_wait">Annie is waking up</string>
 </resources>

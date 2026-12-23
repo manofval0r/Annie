@@ -170,6 +170,7 @@ class Annie private constructor(private val context: Context) {
     }
 
     private fun forgetScreens() {
+        Widgets.forget(context)
         screens.clear()
         devices = null
         pushRegistered = null
@@ -413,7 +414,9 @@ class Annie private constructor(private val context: Context) {
     suspend fun refreshWidgets() {
         if (account is Account.Nobody || !Widgets.any(context)) return
         val data = runCatching { work { session.screen(Screen.AUTOPILOT, zone()) } }.getOrNull() ?: return
-        Widgets.update(context, data.sections)
+        // Signed-in people only; a guest's widgets do without the weather.
+        val home = runCatching { work { session.glance(zone()) } }.getOrNull()
+        Widgets.update(context, data.sections, home)
     }
 
     /** A yes or no from the home screen: sent at once, never kept for later. Says whether it got there. */
