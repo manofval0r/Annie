@@ -94,7 +94,7 @@ export async function ruleCommand(db: Db, userId: string, args: string, now = ne
 /** The block added to the model's instructions. Empty when there is nothing to add. */
 export async function memoryNote(db: Db, userId: string, message: string, recentSince: string): Promise<string> {
   const [plan, called, rules, found] = await Promise.all([
-    usageOf(db as unknown as Parameters<typeof usageOf>[0], userId).catch(() => null),
+    /\b(?:plans?|usage|limits?|upgrade|pro|max|allowance)\b/i.test(message) ? usageOf(db as unknown as Parameters<typeof usageOf>[0], userId).catch(() => null) : null,
     db.prepare("SELECT name FROM preferred_names WHERE user_id = ?").bind(userId).first<{ name: string }>().catch(() => null),
     listRules(db, userId).catch(() => []),
     searchChat(db, userId, message, recentSince).catch(() => []),

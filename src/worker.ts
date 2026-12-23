@@ -1,5 +1,5 @@
 import { plainText } from "./core/plain-text.js";
-import { needsAgent, runAgent, type AgentStep } from "./core/agent.js";
+import { flagGuesses, needsAgent, runAgent, type AgentStep } from "./core/agent.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
 import { aboutMe, saveAboutMe } from "./core/plans.js";
@@ -125,6 +125,7 @@ import {
   buildHolidayGreeting,
   buildMapsDirectionsUrl,
   compileAutomationFromText,
+  followedRelease,
   computeNextRun,
   computeQuietEndIso,
   formatMorningDigest,
@@ -1017,7 +1018,7 @@ async function runD1Pipeline(
     ...buildAgUiEvent("RUN_STARTED", runId, { channel: msg.channel }),
   }).catch(() => {});
 
-  const meter = { tokens: 0 };
+  const meter = { tokens: 0, calls: 0 };
   const finish = async (
     intent: string,
     status: string,
@@ -1034,7 +1035,9 @@ async function runD1Pipeline(
     [k: string]: unknown;
   }> => {
     await addTokens(db, userId, meter.tokens, now).catch(() => {});
+    if (meter.calls) await d1AppendAudit(db, { runId, actor: "system", type: "model_usage", summary: `${meter.calls} model call(s), ${meter.tokens} tokens` }).catch(() => {});
     meter.tokens = 0;
+    meter.calls = 0;
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
     // The question #ask puts is answered first; #draft applies when the held message then runs.
@@ -1415,6 +1418,9 @@ async function runD1Pipeline(
     activeTurnContext,
   };
 
+  // An answer written from fetched data (mail, calendar, search) needs little of the chat.
+  const dataCtx = { ...conversationCtx, history: recentHistory.slice(-2) };
+
   // Resolve short follow-up replies ("yes", "the second one for Friday", "remind me about #1") against active turn context
   const resolvedFollowUp = !extra.forcedIntent
     ? resolveFollowUpReference(sanitised.clean, activeTurnContext)
@@ -1422,7 +1428,8 @@ async function runD1Pipeline(
   // "Yes, use my saved login for netflix.com and continue: <the task>" is the per-use approval for one saved login.
   const loginYes = sanitised.clean.match(/^yes,?\s+use my saved login for ([a-z0-9.-]+) and continue:\s*([\s\S]+)$/i);
   const approvedLoginSite = loginYes ? normalizeSite(loginYes[1]) : null;
-  const effectiveInput = loginYes ? loginYes[2].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+  const goAhead = sanitised.clean.match(/^yes,? do it:\s*([\s\S]+)$/i);
+  const effectiveInput = loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
@@ -1465,13 +1472,13 @@ async function runD1Pipeline(
   }
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
-  if (!extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/") && needsAgent(effectiveInput)) {
+  const tryAgent = async () => {
     const dayMs = 24 * 3600_000;
     const dayStart = localDayStart(now, timeZone);
     const agent = await runAgent({
       task: effectiveInput,
       today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
-      call: (system, user) => callJsonModel(system, user),
+      call: (system, user) => callJsonModel(system, user, undefined, meter),
       onProgress: extra.onProgress,
       tools: {
         calendar: async (range) => {
@@ -1517,14 +1524,18 @@ async function runD1Pipeline(
         },
       },
     }).catch(() => null);
-    if (agent) {
+    if (!agent) return null;
       const tool: Record<string, string> = { calendar: "Calendar", email: "Gmail", search: "Web search", document: "Documents" };
       return finish("help", "completed", agent.answer + (agent.file ? `\n\nI made [${agent.file.name}](${agent.file.url}). The link works for 7 days.` : ""), {
         usedTools: agent.used.map((u) => tool[u] ?? u),
         followUps: [],
         ...(agent.file ? { uiCard: { type: "file", name: agent.file.name, format: agent.file.format, url: agent.file.url } } : {}),
       });
-    }
+  };
+  const mayUseAgent = !extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/");
+  if (mayUseAgent && needsAgent(effectiveInput)) {
+    const done = await tryAgent();
+    if (done) return done;
   }
 
   const doc = !extra.forcedIntent ? askedDocument(effectiveInput) : null;
@@ -1587,6 +1598,18 @@ async function runD1Pipeline(
     })`,
     payload: tags.private ? { intent: parsed.intent } : parsed,
   });
+
+  // The router saw that this takes several tools. Only for requests that read; actions keep their own path.
+  if (mayUseAgent && !needsAgent(effectiveInput) && parsed.params.steps === true && /^(?:web_search|gmail_check|calendar_list|help|lookup_info|daily_briefing|plan_schedule)$/.test(parsed.intent)) {
+    const done = await tryAgent();
+    if (done) return done;
+  }
+
+  // Not sure, and a wrong guess would change something: ask before doing it.
+  const changes: Record<string, string> = { delete_reminder: "delete a reminder", gmail_action: "act on your email", book_venue: "start a booking", manage_automation: "set up or change something on Autopilot" };
+  if (mayUseAgent && !goAhead && parsed.meta && parsed.confidence < 0.6 && changes[parsed.intent]) {
+    return finish("help", "completed", `I'm not certain. Do you want me to ${changes[parsed.intent]}?`, { followUps: [`Yes, do it: ${effectiveInput.slice(0, 200)}`, "No, just talk"] });
+  }
 
   const choices = quickChoices(parsed.params);
   if (parsed.intent === "help" && choices) {
@@ -2011,7 +2034,7 @@ async function runD1Pipeline(
           : merged.map((e) => `- ${e.title} (${e.timeLabel}${e.location ? `, ${e.location}` : ""})`).join("\n");
       const direct = await generateQuickReply(
         `Current time: ${nowLabel}.\nThe user asked: "${sanitised.clean}".\nUsing ONLY these real calendar events for ${rangeLabel}, answer their exact question in 1-2 short, direct sentences (if they asked for the closest/next event, pick the soonest upcoming event after ${nowLabel}). Do NOT list unrelated events.\n${eventContext}`,
-        conversationCtx
+        dataCtx
       );
       return finish(
         parsed.intent,
@@ -3281,7 +3304,7 @@ async function runD1Pipeline(
               const digest = items.map((it, i) => `${i + 1}. ${it.from} — "${it.subject}" (${it.date}): ${it.snippet}`).join("\n");
               const synth = await generateQuickReply(
                 `The user asked: "${sanitised.clean}".\nHere are the ${items.length} matching Gmail emails:\n${digest}\n\nSummarize ALL ${items.length} matching emails clearly (list the specific roles, senders, and dates found, and finish every bullet completely).`,
-                conversationCtx
+                dataCtx
               );
               return finish(
                 parsed.intent,
@@ -3351,7 +3374,7 @@ async function runD1Pipeline(
 
               const synth = await generateQuickReply(
                 `The user asked: "${sanitised.clean}".\nFirst, explain in 1-2 plain human sentences WHAT this email/sender actually is and WHY they sent it (e.g. if it's a weekly design newsletter, receipt, or promo, explain what the product/company does). Then list only the 3-4 most important highlights or action items cleanly in Markdown (under 170 words). Do not just dump raw bullet text without context.\nSubject: ${subject}\nFrom: ${from}\nBody:\n${sanBody.slice(0, 1800)}`,
-                conversationCtx
+                dataCtx
               );
               return finish(
                 parsed.intent,
@@ -3405,11 +3428,16 @@ async function runD1Pipeline(
       };
     };
 
-    // 2. Primary: Gemini native Google Search Grounding -> Secondary: Groq built-in browser_search
+    // Search first and keep the sources: the answer can then be checked. The model's own search, which
+    // often returns none, is only for when ordinary search finds little.
     const searchDiags: string[] = [];
-    const grounded =
-      (await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags)) ??
-      (await searchWithGroqBrowserSearch(searchInput, conversationCtx, undefined, searchDiags));
+    const enrichedQuery = enrichLocalSearchQuery(searchInput, conversationCtx);
+    const searchRes = await searchWebOpen(enrichedQuery);
+    const solid = searchRes.results.length > 0 && !searchRes.source.startsWith("Open Web Search");
+    const grounded = solid
+      ? null
+      : ((process.env.GEMINI_SEARCH_MODEL ? await searchWithGeminiGrounding(searchInput, conversationCtx, undefined, searchDiags) : null) ??
+        (await searchWithGroqBrowserSearch(searchInput, conversationCtx, undefined, searchDiags)));
     if (grounded) {
       await d1AppendAudit(db, {
         runId,
@@ -3434,9 +3462,6 @@ async function runD1Pipeline(
       });
     }
 
-    // 3. Fallback: Open-Source Web Search (DDG + Google News RSS 30d + Wiki/HN) enriched with date + location
-    const enrichedQuery = enrichLocalSearchQuery(searchInput, conversationCtx);
-    const searchRes = await searchWebOpen(enrichedQuery);
     const diagSuffix = searchDiags.length > 0 ? ` [${searchDiags.join(",")}]` : "";
     await d1AppendAudit(db, {
       runId,
@@ -3477,12 +3502,13 @@ async function runD1Pipeline(
 
     const synth = await generateQuickReply(
       `TODAY'S EXACT DATE: ${todayHuman} (${todayIso}).\nThe user asked: "${searchInput}".\nSTRICT RULES:\n1. NEVER recommend or list any movie, release, or event dated BEFORE ${todayIso} as "upcoming" or "coming soon" — past months (like earlier in ${now.getUTCFullYear()}) have ALREADY PASSED and must be skipped.\n2. Use only verified facts from the results below; when recommending options, give 4 to 6 varied upcoming picks if present.\n3. Close with one short, natural follow-up question offering a concrete next step (e.g. checking showtimes or booking).\n4. Never mention internal tools or say "in the live search results".\nSearch results:\n${contextBlock}`,
-      conversationCtx,
+      dataCtx,
       extra.onDelta
     );
 
-    const finalFallbackText =
-      synth?.text || searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`;
+    const finalFallbackText = synth?.text
+      ? flagGuesses(synth.text, `${contextBlock}\n${searchInput}`)
+      : searchRes.abstract || `Found **${searchRes.results.length}** web results for **${query}**.`;
     const fallbackTurnExtras = await saveTurnContextAndActions(finalFallbackText);
 
     return finish(parsed.intent, "completed", finalFallbackText, {
@@ -3582,7 +3608,7 @@ async function runD1Pipeline(
           cookies: savedCookies,
           login: login ?? undefined,
           maxSteps: login ? 8 : 5,
-          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5),
+          planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, login ? 8 : 5, undefined, meter),
         });
         await d1AppendAudit(db, {
           runId,
@@ -3665,7 +3691,7 @@ async function runD1Pipeline(
           { ...conversationCtx, history: [] }
         );
         replyText =
-          synth?.text ||
+          (synth?.text && flagGuesses(synth.text, `${browsed.summary}\n${sanitised.clean}`)) ||
           `Visited **[${browsed.title}](${browsed.url})** via ${modeLabel} (${browsed.latencyMs}ms).\n\n${browsed.summary.slice(0, 420)}${browsed.summary.length > 420 ? "..." : ""}${qNote}`;
       }
 
@@ -3818,7 +3844,7 @@ async function runD1Pipeline(
     const rawText = String(parsed.params.rawText || sanitised.clean);
     const compiled =
       compileAutomationFromText(rawText, now, timeZone || "Africa/Lagos") ??
-      (await compileAutomationWithLlm(rawText, now, timeZone || "Africa/Lagos"));
+      (await compileAutomationWithLlm(rawText, now, timeZone || "Africa/Lagos", meter));
     let specBase: Omit<AutomationSpec, "id" | "userId" | "createdAt">;
     if (compiled) {
       specBase = compiled;
@@ -3932,7 +3958,19 @@ async function runD1Pipeline(
     const nextLine = specBase.nextRunAt ? `\n- **Next Run:** ${formatHumanDate(specBase.nextRunAt, now, timeZone)}` : "";
     const reply = `Added to **Autopilot**: **${specBase.title}** (\`${specBase.kind}\`).${nextLine}${preLine}${mapsLine}${webhookLine}`;
 
-    return finish(parsed.intent, "completed", reply, {
+    // "...and if it's already out, where can I watch it?" gets an answer now, as well as the daily watch.
+    const release = followedRelease(rawText);
+    let answerNow = "";
+    if (release && /\bif\b[\s\S]*\b(?:already|has|is|it's)\b[\s\S]*\b(?:where|watch)\b|\balready (?:out|released)\b/i.test(rawText)) {
+      const found = await searchWebOpen(`${release} release date where to watch`).catch(() => null);
+      if (found?.results.length) {
+        const lines = found.results.slice(0, 5).map((r) => `${r.title}: ${r.snippet} (${r.domain})`).join("\n");
+        const said = await generateQuickReply(`Today is ${now.toISOString().slice(0, 10)}. Is "${release}" out yet, and where can it be watched? Answer in at most four lines, from these results only.\n${lines}`, dataCtx);
+        if (said) answerNow = `${flagGuesses(said.text, lines)}\n\n`;
+      }
+    }
+
+    return finish(parsed.intent, "completed", answerNow + reply, {
       usedTools: ["Autopilot"],
       uiCard: {
         type: "automation",
@@ -4303,7 +4341,7 @@ async function runD1Pipeline(
         goal: prompt,
         browse: runInteractiveBrowserTask,
         browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL },
-        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10),
+        plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10, undefined, meter),
         onUpdate: (c) => {
           void notifyUserHub(extra.userHub, userId, { type: "web_booking_update", runId, card: c });
         },
@@ -4576,6 +4614,10 @@ async function runD1Pipeline(
   }
 
   // Handle simple everyday conversation and general questions naturally via Hybrid LLM with full multi-turn context
+  // A short answer may have come with the routing, which saves a second call.
+  const already = parsed.intent === "help" && tags.length !== "detail" && typeof parsed.params.reply === "string" ? parsed.params.reply.trim() : "";
+  if (already) return finish(parsed.intent, "completed", already.slice(0, 600), { usedTools: ["Annie Brain"] });
+
   const quick = await generateQuickReply(sanitised.clean, conversationCtx, extra.onDelta);
   if (quick) {
     return finish(parsed.intent, "completed", quick.text, { usedTools: [quick.provider] });
