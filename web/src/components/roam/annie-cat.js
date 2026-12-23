@@ -1,4 +1,4 @@
-// From the approved mockup (docs/mobile/annie-cat.js), unchanged.
+// From the approved mockup (docs/mobile/annie-cat.js), unchanged but for stop().
 /*
  * Annie the cat: one cat that lives in the app's UI.
  *
@@ -914,10 +914,11 @@
       layer.width = Math.round(PW * dpr); layer.height = Math.round(PH * dpr);
       layer.style.width = PW + 'px'; layer.style.height = PH + 'px';
     }
-    new ResizeObserver(resize).observe(phone);
+    const sized = new ResizeObserver(resize); sized.observe(phone); let stopped = false;
     resize();
 
     function loop(t) {
+      if (stopped) return;
       const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
       frameDt = dt; if (PW && layer.style.opacity !== '0') { step(dt); frame(); }
       requestAnimationFrame(loop);
@@ -926,6 +927,7 @@
 
     return {
       emit, resize,
+      stop() { stopped = true; sized.disconnect(); },
       get state() { return { mode: S.mode, surf: S.surf, x: Math.round(S.x), y: Math.round(S.y), behav: S.behav, goal: S.goal && S.goal.s, dir: S.dir, Pc, sleeping: S.sleepT > 0.6, exiting: S.exiting }; },
       surfaces: () => surfs,
       debug: S,

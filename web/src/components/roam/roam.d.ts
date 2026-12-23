@@ -1,5 +1,6 @@
 export interface Walker {
   cat: { debug: Record<string, unknown> & { surf: string; mode: string }; resize(): void };
+  stop(): void;
   work(kind: "think" | "type" | null): void;
   show(on: boolean, from?: { x: number; y: number }): void;
 }

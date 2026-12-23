@@ -43,7 +43,7 @@ export function RoamingCat({ tab, busy, writing, mood }: { tab: string; busy: bo
     };
     // The page first, then the cat.
     const idle = window.setTimeout(() => void start().catch(() => {}), 1500);
-    return () => { gone = true; window.clearTimeout(idle); window.clearInterval(timer); };
+    return () => { gone = true; window.clearTimeout(idle); window.clearInterval(timer); walker.current?.stop(); walker.current = null; };
   }, []);
 
   useEffect(() => { walker.current?.work(busy ? (writing ? "type" : "think") : null); }, [busy, writing]);
