@@ -1,3 +1,4 @@
+import { isItem, parseList, type MdList } from "./mdList";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import katex from "katex";
 import { Check, Code2, Copy, WrapText } from "lucide-react";
@@ -133,7 +134,7 @@ function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   // Matches: [label](url), `code`, \(math\), $math$, **bold**, ~~strike~~, *italic*, or bare https:// URL
   const tokenRe =
-    /(\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|`([^`]+)`|\\\((.+?)\\\)|(?<!\\)\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*|(https?:\/\/[^\s<>()]+))/g;
+    /(\[((?:[^\[\]]|\[[^\]]*\])+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+|mailto:[^\s)]+)\)|`([^`]+)`|\\\((.+?)\\\)|(?<!\\)\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|~~([^~]+)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<!\w)_(?=[^\s_])([^_]+?)(?<=\S)_(?!\w)|(https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let key = 0;
@@ -151,7 +152,7 @@ function renderInline(text: string): ReactNode[] {
           rel="noopener noreferrer"
           className="font-semibold text-[var(--a-ink)] underline decoration-[var(--a-mute)]/60 underline-offset-2 transition hover:decoration-[var(--a-ink)]"
         >
-          {m[2]}
+          {m[2].includes("://") ? m[2] : renderInline(m[2])}
         </a>
       );
     } else if (m[4]) {
@@ -173,27 +174,27 @@ function renderInline(text: string): ReactNode[] {
           <Fragment key={key++}>{m[0]}</Fragment>
         )
       );
-    } else if (m[7]) {
+    } else if (m[7] || m[8]) {
       nodes.push(
         <strong key={key++} className="font-extrabold text-[var(--a-ink)]">
-          {m[7]}
+          {renderInline(m[7] || m[8])}
         </strong>
-      );
-    } else if (m[8]) {
-      nodes.push(
-        <del key={key++} className="text-[var(--a-mute)] line-through">
-          {m[8]}
-        </del>
       );
     } else if (m[9]) {
       nodes.push(
+        <del key={key++} className="text-[var(--a-mute)] line-through">
+          {renderInline(m[9])}
+        </del>
+      );
+    } else if (m[10] || m[11]) {
+      nodes.push(
         <em key={key++} className="italic text-[var(--a-ink)]">
-          {m[9]}
+          {renderInline(m[10] || m[11])}
         </em>
       );
-    } else if (m[10] && isSafeHref(m[10])) {
-      const cleanUrl = m[10].replace(/[.,;!?]+$/, "");
-      const trailing = m[10].slice(cleanUrl.length);
+    } else if (m[12] && isSafeHref(m[12])) {
+      const cleanUrl = m[12].replace(/[.,;!?]+$/, "");
+      const trailing = m[12].slice(cleanUrl.length);
       nodes.push(
         <Fragment key={key++}>
           <a
@@ -284,9 +285,27 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
+/** One list and what is nested in it. Numbers are the ones she wrote, so a list cut in two still counts on. */
+function ListView({ list, deep = false }: { list: MdList; deep?: boolean }) {
+  const Tag = list.ordered ? "ol" : "ul";
+  return (
+    <Tag className={`${deep ? "mt-1 space-y-1" : "my-2 space-y-2"} ${list.ordered ? "list-decimal pl-6" : deep ? "list-[circle] pl-5" : "list-disc pl-5"}`}>
+      {list.items.map((it, i) => (
+        <li key={i} {...(list.ordered ? { value: it.value } : {})} className="pl-0.5 leading-relaxed text-[var(--a-ink)] marker:font-bold marker:text-[var(--a-mute)]">
+          {it.lines.map((l, n) => (n === 0 ? <Fragment key={n}>{renderInline(l)}</Fragment> : <p key={n} className="mt-0.5">{renderInline(l)}</p>))}
+          {it.children.map((c, n) => <ListView key={n} list={c} deep />)}
+        </li>
+      ))}
+    </Tag>
+  );
+}
+
+/** While an answer is still arriving, a code block has no end yet: draw it as code, not as its marks. */
+const closeFence = (text: string) => ((text.match(/^\s*```/gm)?.length ?? 0) % 2 ? `${text}\n\`\`\`` : text);
+
 export function MarkdownText({ content }: { content: string }) {
   // Split into fenced code blocks and prose blocks
-  const segments = content.split(/```([a-zA-Z0-9_+#.-]*)\r?\n([\s\S]*?)```/g);
+  const segments = closeFence(content).split(/```([a-zA-Z0-9_+#.-]*)\r?\n([\s\S]*?)```/g);
   const blocks: ReactNode[] = [];
   let key = 0;
 
@@ -347,7 +366,7 @@ export function MarkdownText({ content }: { content: string }) {
                       <tr key={ri} className="align-top transition-colors hover:bg-[var(--a-card)]/50">
                         {headers.map((_, ci) => (
                           <td key={ci} className="px-3 py-2 leading-relaxed text-[var(--a-ink)]">
-                            {renderInline(row[ci] ?? "")}
+                            {(row[ci] ?? "").split(/<br\s*\/?>/i).map((t, bi) => <Fragment key={bi}>{bi > 0 && <br />}{renderInline(t)}</Fragment>)}
                           </td>
                         ))}
                       </tr>
@@ -380,52 +399,22 @@ export function MarkdownText({ content }: { content: string }) {
             continue;
           }
           // Headings
-          const hMatch = trimmed.match(/^(#{1,4})\s+(.+)/);
+          const hMatch = trimmed.match(/^(#{1,6})\s+(.+)/);
           if (hMatch) {
             const level = hMatch[1].length;
-            const sizeClass = level === 1 ? "text-[17px]" : level === 2 ? "text-[16px]" : "text-[15px]";
+            const sizeClass = level === 1 ? "text-[20px]" : level === 2 ? "text-[18px]" : "text-[16px]";
             blocks.push(
-              <div key={key++} className={`mb-1 mt-2.5 font-extrabold text-[var(--a-ink)] ${sizeClass}`}>
+              <div key={key++} className={`mb-1 mt-3.5 font-extrabold leading-snug first:mt-0 text-[var(--a-ink)] ${sizeClass}`}>
                 {renderInline(hMatch[2])}
               </div>
             );
             idx++;
             continue;
           }
-          // Unordered list
-          if (/^[-*•]\s+/.test(trimmed)) {
-            const items: string[] = [];
-            while (idx < lines.length && /^[-*•]\s+/.test(lines[idx].trim())) {
-              items.push(lines[idx].trim().replace(/^[-*•]\s+/, ""));
-              idx++;
-            }
-            blocks.push(
-              <ul key={key++} className="my-1.5 space-y-1.5 pl-4">
-                {items.map((it, li) => (
-                  <li key={li} className="list-disc text-[var(--a-ink)] marker:text-[var(--a-mute)]">
-                    {renderInline(it)}
-                  </li>
-                ))}
-              </ul>
-            );
-            continue;
-          }
-          // Ordered list
-          if (/^\d+\.\s+/.test(trimmed)) {
-            const items: string[] = [];
-            while (idx < lines.length && /^\d+\.\s+/.test(lines[idx].trim())) {
-              items.push(lines[idx].trim().replace(/^\d+\.\s+/, ""));
-              idx++;
-            }
-            blocks.push(
-              <ol key={key++} className="my-1.5 space-y-1.5 pl-5">
-                {items.map((it, li) => (
-                  <li key={li} className="list-decimal text-[var(--a-ink)] marker:text-[var(--a-mute)]">
-                    {renderInline(it)}
-                  </li>
-                ))}
-              </ol>
-            );
+          if (isItem(line)) {
+            const { list, next } = parseList(lines, idx);
+            blocks.push(...list.map((l) => <ListView key={key++} list={l} />));
+            idx = next;
             continue;
           }
           // Normal paragraph
