@@ -54,6 +54,21 @@
             </intent-filter>
         </service>
 
+        <!-- Home-screen widgets, and the yes and no on one of them. -->
+        <receiver android:name=".WindowWidget" android:exported="false" android:label="Annie's window">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_window" />
+        </receiver>
+        <receiver android:name=".LeaveWidget" android:exported="false" android:label="Leave by">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_leave" />
+        </receiver>
+        <receiver android:name=".AskWidget" android:exported="false" android:label="Yes or no">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask_info" />
+        </receiver>
+        <receiver android:name=".AnswerReceiver" android:exported="false" />
+
         <receiver android:name=".UpdateReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

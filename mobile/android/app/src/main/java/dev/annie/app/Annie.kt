@@ -170,6 +170,7 @@ class Annie private constructor(private val context: Context) {
     }
 
     private fun forgetScreens() {
+        Widgets.forget(context)
         screens.clear()
         devices = null
         pushRegistered = null
@@ -409,11 +410,29 @@ class Annie private constructor(private val context: Context) {
 
     // ---- other screens ----
 
+    /** Fresh news for the home screen. Keeps what it had when the phone is offline or nobody is signed in. */
+    suspend fun refreshWidgets() {
+        if (account is Account.Nobody || !Widgets.any(context)) return
+        val data = runCatching { work { session.screen(Screen.AUTOPILOT, zone()) } }.getOrNull() ?: return
+        // Signed-in people only; a guest's widgets do without the weather.
+        val home = runCatching { work { session.glance(zone()) } }.getOrNull()
+        Widgets.update(context, data.sections, home)
+    }
+
+    /** A yes or no from the home screen: sent at once, never kept for later. Says whether it got there. */
+    suspend fun answerFromWidget(text: String): Boolean {
+        if (!isDecision(text)) return false
+        val sent = runCatching { work { session.decide(text, now(), zone(), Report()) } }.isSuccess
+        scope.launch { messages = shown() }
+        return sent
+    }
+
     fun load(screen: Screen) {
         loading = screen
         scope.launch {
             try {
                 screens[screen] = work { session.screen(screen, zone()) }
+                if (screen == Screen.AUTOPILOT) screens[screen]?.let { Widgets.update(context, it.sections) }
             } catch (e: AnnieException) {
                 if (screen !in screens || e !is AnnieException.Offline) notice = explain(e)
             }

@@ -382,6 +382,12 @@ fun SettingsScreen(annie: Annie, onBack: () -> Unit, onPreferences: () -> Unit =
                 Row2("Ask before sending", "Email and bookings", last = true) { EarBadge("Always", BADGE_OK, Modifier.padding(end = 6.dp), MaterialTheme.colorScheme.outlineVariant) }
             }
             SavedLogins(annie)
+            val home = LocalContext.current.let { c -> android.appwidget.AppWidgetManager.getInstance(c).takeIf { it.isRequestPinAppWidgetSupported }?.let { m -> { kind: Class<*> -> m.requestPinAppWidget(android.content.ComponentName(c, kind), null, null) } } }
+            if (home != null) Group("Home screen") {
+                Row2("Annie's window", "The sky over the bridge, and what comes next") { SmallButton("Add") { home(WindowWidget::class.java) } }
+                Row2("Leave by", "When to go, and where") { SmallButton("Add") { home(LeaveWidget::class.java) } }
+                Row2("Yes or no", "Answer what waits for your OK. A yes takes two taps", last = true) { SmallButton("Add") { home(AskWidget::class.java) } }
+            }
             Group("Devices") {
                 val all = linkedDevices(annie).all
                 all.take(3).forEach { DeviceLine(it) }
