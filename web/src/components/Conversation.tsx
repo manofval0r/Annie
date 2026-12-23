@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CatEyes } from "./CatBadge";
-import { spoken } from "./spoken";
+import { isSpokenYes, spoken } from "./spoken";
 
 /** Annie's newest answer, and whether something in it waits for a yes. */
 export interface Reply { id: string; text: string; needsTap: boolean }
@@ -40,6 +40,18 @@ export function useConversation({ busy, reply, onSend }: { busy: boolean; reply:
     go("off");
   }, []);
 
+  /** A yes was said, not tapped: it goes nowhere, and she says why. */
+  const refuse = useCallback(() => {
+    const mine = ++turn.current;
+    setHeard("");
+    go("speak");
+    const u = new SpeechSynthesisUtterance("I can't take a yes by voice. Tap it on the screen.");
+    u.lang = navigator.language || "en-US";
+    u.onend = u.onerror = () => { if (turn.current === mine) go("tap"); };
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  }, []);
+
   const listen = useCallback(() => {
     const Ctor = recognizer();
     if (!Ctor) return stop();
@@ -57,7 +69,8 @@ export function useConversation({ busy, reply, onSend }: { busy: boolean; reply:
     r.onend = () => {
       if (turn.current !== mine) return;
       const said = words.trim();
-      if (said) {
+      if (said && isSpokenYes(said, Boolean(latest.current.reply?.needsTap))) refuse();
+      else if (said) {
         asked.current = latest.current.reply?.id ?? null;
         go("think");
         latest.current.onSend(said);
@@ -67,7 +80,7 @@ export function useConversation({ busy, reply, onSend }: { busy: boolean; reply:
     setNote("");
     go("listen");
     try { r.start(); } catch { stop("Annie couldn't start listening. Try again."); }
-  }, [stop]);
+  }, [stop, refuse]);
 
   // Her answer is in: she says it, then listens again, or waits for the tap.
   useEffect(() => {

@@ -30,6 +30,19 @@ enum class Talk { OFF, DICTATE, LISTEN, THINK, SPEAK, TAP }
  */
 fun needsTap(m: Message?): Boolean = m != null && !m.mine && (m.card?.approval == true || m.card?.kind == "secure_login" || m.card?.buttons.orEmpty().any { it.label == "I'm done" } || m.chips.any { it.startsWith("Yes", ignoreCase = true) })
 
+private val CONFIRMS = Regex("^yes\\b[\\s,.:!-]*(apr\\b|disconnect|do it|use (my|the) saved|sign in|log ?in|(cancel|delete|submit|change|send|pay|buy|book|confirm)\\b)", RegexOption.IGNORE_CASE)
+private val LIKE_YES = Regex("^(yes|yeah|yep|yup|ok|okay|sure|approve|confirm|go ahead|do it|send it|book it|pay it)\\b", RegexOption.IGNORE_CASE)
+
+/**
+ * True for words that must not be sent because a voice said them: while something waits for a tap, anything like
+ * a yes; at any time, a confirmation the server would act on, which all begin with "yes". A plain "yes please" to
+ * an ordinary question still goes. Same rule as the web's isSpokenYes() (spoken.ts).
+ */
+fun isSpokenYes(text: String, needsTap: Boolean): Boolean {
+    val t = text.trim().trimStart { !it.isLetterOrDigit() }
+    return CONFIRMS.containsMatchIn(t) || (needsTap && LIKE_YES.containsMatchIn(t))
+}
+
 /** An answer as she would say it: no marks, no addresses, tables left to the screen, and not the whole of a long one. */
 fun spoken(blocks: List<Block>, limit: Int = 600): String {
     val parts = blocks.mapNotNull { b ->
@@ -65,6 +78,8 @@ class Voice(private val context: Context) {
     /** What was heard, once it is sure. In a dictation it goes in the box; in a conversation it is sent. */
     var onHeard: (String, Boolean) -> Unit = { _, _ -> }
     var say: (String) -> Unit = {}
+    /** Whether something on the screen is waiting for a yes right now. */
+    var tapNeeded: () -> Boolean = { false }
 
     val available get() = SpeechRecognizer.isRecognitionAvailable(context)
 
@@ -157,7 +172,9 @@ class Voice(private val context: Context) {
                 val dictating = talk == Talk.DICTATE
                 if (text.isBlank()) return stop()
                 heard = text
-                if (dictating) { onHeard(text, false); stop() } else { talk = Talk.THINK; onHeard(text, true) }
+                if (dictating) { onHeard(text, false); stop() }
+                else if (isSpokenYes(text, tapNeeded())) { heard = ""; afterwards = Talk.TAP; speak("I can't take a yes by voice. Tap it on the screen.") }
+                else { talk = Talk.THINK; onHeard(text, true) }
             }
             override fun onError(code: Int) {
                 if (!mine) return

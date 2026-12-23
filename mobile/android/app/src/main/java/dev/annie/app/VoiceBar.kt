@@ -55,6 +55,7 @@ fun rememberVoice(annie: Annie): Voice {
     // How many messages there were when the last thing was said, to know her answer when it comes.
     var asked by remember { mutableIntStateOf(0) }
     voice.say = { annie.notice = it }
+    voice.tapNeeded = { needsTap(annie.messages.lastOrNull()) }
     voice.onHeard = { text, send ->
         if (send) { asked = annie.messages.size; annie.send(text) } else annie.draft = if (before.isBlank()) text else "$before $text"
     }

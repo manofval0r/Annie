@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { spoken } from "../../web/src/components/spoken.js";
+import { isSpokenYes, spoken } from "../../web/src/components/spoken.js";
 
 describe("what Annie says out loud", () => {
   it("reads words, not marks", () => {
@@ -14,5 +14,16 @@ describe("what Annie says out loud", () => {
     expect(said.at(-1)).toBe("The rest is on the screen.");
     expect(said.join(" ").length).toBeLessThan(700);
     expect(spoken("")).toEqual([]);
+  });
+});
+
+describe("a yes said out loud", () => {
+  it("never answers what waits for a tap", () => {
+    for (const t of ["yes", "Yes, send it now", "yeah go on", "OK", "  \"Yes\"", "go ahead", "YES disconnect", "Yes, use my saved login for a.com and continue: book it"]) expect(isSpokenYes(t, true), t).toBe(true);
+    for (const t of ["no", "what does it say", "yesterday's meeting", "change the time to 7", "okra soup"]) expect(isSpokenYes(t, true), t).toBe(false);
+  });
+  it("never confirms anything, even with nothing on the screen", () => {
+    for (const t of ["yes disconnect", "Yes, do it: pay the bill", "yes cancel on netflix.com my plan", "YES apr-1f3c", "yes use my saved login for a.com"]) expect(isSpokenYes(t, false), t).toBe(true);
+    for (const t of ["yes please", "yes, tomorrow too", "ok thanks", "yes and what about Friday"]) expect(isSpokenYes(t, false), t).toBe(false);
   });
 });
