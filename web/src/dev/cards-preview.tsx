@@ -4,6 +4,7 @@ import "../index.css";
 import { createRoot } from "react-dom/client";
 import { MarkdownText } from "../components/MarkdownText";
 import answer from "./answer.md?raw";
+import { SettingsView } from "../views/SettingsView";
 import { ChatInlineCard, type UiCard } from "../components/ChatCards";
 
 const at = (h: number) => { const d = new Date(); d.setHours(h, 0, 0, 0); return d.toISOString(); };
@@ -21,7 +22,23 @@ const CARDS: UiCard[] = [
   { type: "email_detail", subject: "Your flight", from: "Air Peace", date: "Mon", excerpt: "Your flight to Abuja leaves at 7:10 AM." },
 ];
 
+// /cards.html?settings shows Settings, with the server's answers made up.
+const settings = new URLSearchParams(location.search).has("settings");
+if (settings) {
+  const DATA: Record<string, unknown> = {
+    "/api/usage": { plan: "base", owner: false, day: { used: 31200, limit: 80000, resetsAt: at(24) }, week: { used: 98000, limit: 400000, resetsAt: at(24) } },
+    "/api/about": { city: "Lagos", cinema: "" },
+    "/api/preferences/quiet-hours": { quietEnabled: true, quietStart: 22, quietEnd: 7 },
+    "/api/digest/preferences": { preferences: [{ section: "spending", muted: 1, snoozedUntil: null }] },
+    "/api/logins": { logins: [{ site: "jumia.com.ng", username: "tola@example.com", savedAt: at(8) }] },
+  };
+  const real = window.fetch;
+  window.fetch = async (url, init) => { const hit = DATA[String(url).split("?")[0]]; return hit ? new Response(JSON.stringify(hit), { headers: { "content-type": "application/json" } }) : real(url, init); };
+}
+const none = () => {};
+
 createRoot(document.getElementById("root")!).render(
+  settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
   <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
     <MarkdownText content={answer} />
     {CARDS.map((c, i) => <ChatInlineCard key={i} card={c} onAskDraft={() => {}} onSendPrompt={() => {}} />)}

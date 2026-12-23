@@ -91,21 +91,9 @@ fun SavedLogins(annie: Annie) {
     suspend fun load() { annie.savedLogins()?.let { list = it } }
     LaunchedEffect(annie.online) { if (list == null) load() }
     val shown = list ?: return
-    Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(Corner.card), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Saved logins", fontWeight = FontWeight.Black, fontSize = 18.sp)
-            if (shown.isEmpty()) Text("Nothing saved. Annie never sees what you save.", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            shown.forEach { l ->
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(l.site, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                        Text(l.username, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                    TextButton({ scope.launch { annie.deleteLogin(l.site); load() } }, Modifier.heightIn(min = 48.dp)) { Text("Delete") }
-                }
-            }
-            TextButton({ adding = true }, Modifier.heightIn(min = 48.dp), enabled = annie.online) { Text("Add a login") }
-        }
+    Group("Saved logins") {
+        shown.forEach { l -> Row2(l.site, l.username) { SmallButton("Delete", danger = true, enabled = annie.online) { scope.launch { annie.deleteLogin(l.site); load() } } } }
+        Row2(if (shown.isEmpty()) "Nothing saved" else "Another site", "Annie never sees what you save", last = true) { SmallButton("Add", enabled = annie.online) { adding = true } }
     }
     if (adding) AlertDialog(
         onDismissRequest = { adding = false },

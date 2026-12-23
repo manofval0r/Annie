@@ -1,3 +1,6 @@
+import { CatBadge } from "../components/CatBadge";
+import { CatFace } from "../components/CatParts";
+import { Segments, SkySwitch } from "../components/SkySwitch";
 import { PlanUsage } from "../components/PlanUsage";
 import { useState } from "react";
 import { Download, KeyRound, LogOut, Trash2 } from "lucide-react";
@@ -47,9 +50,13 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
       <section aria-labelledby="set-account" className="mt-8">
         <h2 id="set-account" className="px-2 pb-2.5 text-[19px] font-extrabold">Account</h2>
         <div className="overflow-hidden rounded-[var(--a-r-card)] bg-[var(--a-card)]">
-          <div className="px-4 py-4">
-            <div className="text-[22px] font-black leading-tight">{signedIn ? me?.name : "You are not signed in"}</div>
-            <div className="text-[14px] font-semibold text-[var(--a-mute)]">{signedIn ? me?.email ?? "Signed in" : "Sign in to keep your chats and what Annie looks after."}</div>
+          <div className="flex items-center gap-4 p-[18px]">
+            <CatFace />
+            <div className="min-w-0">
+              <div className="truncate text-[26px] font-black leading-tight tracking-[-0.03em]">{signedIn ? me?.name : "Guest"}</div>
+              <div className="text-[15px] font-semibold text-[var(--a-mute)] [overflow-wrap:anywhere]">{signedIn ? me?.email : "Sign in to keep your chats and what Annie looks after."}</div>
+              <div className="mt-1.5"><CatBadge state={signedIn ? "ok" : "wait"}>{signedIn ? "Signed in" : "Not signed in"}</CatBadge></div>
+            </div>
           </div>
           {signedIn ? (
             <>
@@ -77,7 +84,10 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
 
       <LookSection />
 
-      <div className="mt-8"><PlanUsage email={me?.email} /></div>
+      <section aria-labelledby="set-plan" className="mt-8">
+        <h2 id="set-plan" className="px-2 pb-2.5 text-[19px] font-extrabold">Your plan</h2>
+        <PlanUsage email={me?.email} />
+      </section>
 
       {signedIn && <SettingsPrefs />}
 
@@ -152,42 +162,20 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
   );
 }
 
-const LOOKS: Array<{ id: Look; label: string; note: string }> = [
-  { id: "dark", label: "Dark", note: "How Annie has always looked." },
-  { id: "light", label: "Light", note: "White pages, for bright rooms." },
-  { id: "system", label: "System", note: "Follows your phone or computer." },
-];
-
 /** Dark, light, or whatever the device is set to. Kept on this device only, and takes effect at once. */
 function LookSection() {
   const [look, setLookState] = useState<Look>(getLook);
+  const pick = (l: Look) => { setLook(l); setLookState(l); };
+  const dark = look === "system" ? window.matchMedia("(prefers-color-scheme: dark)").matches : look === "dark";
   return (
     <section aria-labelledby="set-look" className="mt-8">
       <h2 id="set-look" className="px-2 pb-2.5 text-[19px] font-extrabold">Look</h2>
-      <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-3">
-        <div role="radiogroup" aria-labelledby="set-look" className="grid grid-cols-3 gap-1.5 rounded-full bg-[var(--a-bg)] p-1.5">
-          {LOOKS.map((l) => {
-            const on = look === l.id;
-            return (
-              <button
-                key={l.id}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => {
-                  setLook(l.id);
-                  setLookState(l.id);
-                }}
-                className={`min-h-[44px] rounded-full px-3 text-[14.5px] font-extrabold transition-colors duration-[var(--a-t1)] ${
-                  on ? "bg-[var(--a-inv)] text-[var(--a-on)]" : "text-[var(--a-mute)] hover:text-[var(--a-ink)]"
-                }`}
-              >
-                {l.label}
-              </button>
-            );
-          })}
+      <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] pb-2">
+        <SkySwitch dark={dark} onPick={(d) => pick(d ? "dark" : "light")} />
+        <div className="flex items-center gap-4 pb-1 pl-[18px] pr-2 pt-2">
+          <b className="w-[58px] font-extrabold">Theme</b>
+          <Segments label="Theme" value={look} onPick={pick} options={[["light", "Light"], ["dark", "Dark"], ["system", "Device"]]} />
         </div>
-        <p className="px-2 pt-2.5 text-[13.5px] font-semibold text-[var(--a-mute)]">{LOOKS.find((l) => l.id === look)?.note}</p>
       </div>
     </section>
   );

@@ -1,3 +1,4 @@
+import { PawMeter } from "./CatParts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Window = { used: number; limit: number; resetsAt: string };
@@ -9,20 +10,14 @@ const pill = "inline-flex min-h-[var(--a-hit)] items-center justify-center round
 
 const short = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
 
-function Dial({ label, w, size = 64 }: { label: string; w: Window; size?: number }) {
-  const part = Math.min(1, w.used / w.limit);
-  const round = 2 * Math.PI * 26;
+/** What is left of one allowance: the share, large, and her paw prints walked off as it is used. */
+function Meter({ label, w }: { label: string; w: Window }) {
+  const part = Math.min(1, w.used / Math.max(1, w.limit));
   return (
-    <div className="flex items-center gap-3" role="img" aria-label={`${label}: ${w.used} of ${w.limit} tokens used`}>
-      <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-        <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" stroke="var(--a-line)" />
-        <circle cx="32" cy="32" r="26" fill="none" strokeWidth="8" strokeLinecap="round" stroke={part >= 1 ? "#d64545" : "var(--a-ink)"} strokeDasharray={`${part * round} ${round}`} transform="rotate(-90 32 32)" />
-        <text x="32" y="37" textAnchor="middle" fontSize="15" fontWeight="900" fill="var(--a-ink)">{Math.round(part * 100)}%</text>
-      </svg>
-      <div>
-        <div className="text-[15px] font-extrabold">{label}</div>
-        <div className="text-[13px] font-semibold text-[var(--a-mute)]">{short(w.used)} of {short(w.limit)} tokens</div>
-      </div>
+    <div className="w-full">
+      <div className="flex items-baseline justify-between"><b className="text-[15px] font-extrabold">{label}</b><b className="text-[20px] font-black tracking-[-0.02em]">{((1 - part) * 100).toFixed(1)}% left</b></div>
+      <div className="py-2"><PawMeter part={part} label={`${label}: ${short(w.used)} of ${short(w.limit)} tokens used`} /></div>
+      <div className="text-[13px] font-semibold text-[var(--a-mute)]">{short(w.used)} of {short(w.limit)} tokens used</div>
     </div>
   );
 }
@@ -61,17 +56,17 @@ export function PlanUsage({ email, compact = false }: { email?: string | null; c
 
   if (!usage?.day) return null;
   // In the chat menu: today only, small. The rest lives in Settings.
-  if (compact) return <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] px-4 py-2.5 text-[var(--a-ink)]"><Dial label="Today" w={usage.day} size={48} /></div>;
+  if (compact) return <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] px-4 py-2.5 text-[var(--a-ink)]"><Meter label="Today" w={usage.day} /></div>;
   return (
-    <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] px-4 py-4 text-[var(--a-ink)]">
+    <div className="rounded-[var(--a-r-card)] bg-[var(--a-card)] p-[18px] text-[var(--a-ink)]">
       <div className="flex items-center gap-3">
-        <div className="flex-1 text-[19px] font-extrabold">{NAMES[usage.plan]} plan</div>
+        <div className="flex-1 text-[22px] font-black tracking-[-0.02em]">{NAMES[usage.plan]} plan</div>
         {usage.owner && <button type="button" onClick={showList} className={pill}>Waitlist</button>}
         {usage.plan !== "max" && <button type="button" onClick={() => { setNote(""); setOpen("upgrade"); }} className={pill}>Upgrade</button>}
       </div>
-      <div className="mt-3 flex flex-wrap gap-6">
-        <Dial label="Today" w={usage.day} size={112} />
-        <Dial label="This week" w={usage.week} size={112} />
+      <div className="mt-4 grid gap-5 sm:grid-cols-2">
+        <Meter label="Today" w={usage.day} />
+        <Meter label="This week" w={usage.week} />
       </div>
       <div className="mt-4 border-t border-[var(--a-line)] pt-3">
         <div className="text-[15.5px] font-extrabold">Rules Annie always keeps</div>
