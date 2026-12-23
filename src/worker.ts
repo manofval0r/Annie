@@ -120,6 +120,7 @@ import {
   checkWatchedUrlSmart,
   isBlockedSessionDomain,
   parseCookieInput,
+  liveSteps,
   runInteractiveBrowserTask,
   validateBrowseUrl,
   type BrowserCookieInput,
@@ -3737,6 +3738,7 @@ async function runD1Pipeline(
           maxSteps,
           yes: siteYes && siteMatches(targetDomain, siteYes.site) ? siteYes.yes : undefined,
           planNextAction: (obs, trace) => planBrowserAction(goal, obs, trace, maxSteps, undefined, meter),
+          onDoing: extra.onProgress && liveSteps(extra.onProgress),
         });
         await d1AppendAudit(db, {
           runId,
@@ -4497,7 +4499,7 @@ async function runD1Pipeline(
         cinema: cinemaRoute.cinema,
         goal: prompt,
         browse: runInteractiveBrowserTask,
-        browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL },
+        browserOptions: { browserBinding: extra.browserBinding, cdpUrl: process.env.BROWSER_CDP_URL, onDoing: extra.onProgress && liveSteps(extra.onProgress) },
         plan: (obs, trace) => planBrowserAction(`Book cinema tickets on ${cinemaRoute.cinema.name}. Stop at payment. Request: ${prompt}`, obs, trace, 10, undefined, meter),
         onUpdate: (c) => {
           void notifyUserHub(extra.userHub, userId, { type: "web_booking_update", runId, card: c });

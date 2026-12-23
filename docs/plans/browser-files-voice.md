@@ -20,7 +20,7 @@ Payments stay blocked, whatever the person says yes to.
 ## Next, in order
 
 1. **Take over the browser. Built 23 Dec 2026.** At a sign-in, one-time code, CAPTCHA or payment, a signed-in person gets a private link (`/api/browser/<code>`), does their part in Annie's browser, and says "I'm done". The link lasts 5 minutes, works for one open browser each, and 3 are allowed a day because the free plan has 10 browser minutes a day for everyone together. Anyone holding the link can use that browser until then, so it is never logged and is stored encrypted. Annie is disconnected while the person types, and field contents are hidden from her afterwards.
-2. Pages inside pages (iframes), used by many ticket and seat maps.
+2. **Pages inside pages (iframes). Built 23 Dec 2026.** She reads and uses the two largest ones on show, such as a seat map. Adverts, robot checks, card forms and hidden frames are left alone. While signed in, only frames from that same site count. A sign-in, code or card field inside one stops her as it would on the page itself.
 3. A second look at each risky step by a separate check that never reads the page, as Chrome does.
 
 ## Open source
