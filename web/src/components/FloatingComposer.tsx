@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { AnnieMascot } from "./AnnieMascot";
+import { VoiceBar, useConversation, type Reply } from "./Conversation";
 import { AttachButton, Chips, accept, type Pick } from "./AttachTray";
 import {
   addTag,
@@ -78,6 +79,8 @@ interface FloatingComposerProps {
   mascotMood?: "rest" | "nap" | "purr" | "zoomies";
   statusLabel?: string;
   inputHistory?: string[];
+  /** Her newest answer, for when you are talking rather than typing. */
+  reply?: Reply | null;
 }
 
 export function FloatingComposer({
@@ -90,6 +93,7 @@ export function FloatingComposer({
   mascotMood,
   statusLabel,
   inputHistory = [],
+  reply = null,
 }: FloatingComposerProps) {
   const [text, setText] = useState("");
   const [activeCmd, setActiveCmd] = useState<string | null>(null);
@@ -97,6 +101,7 @@ export function FloatingComposer({
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [savedDraft, setSavedDraft] = useState("");
   const [listening, setListening] = useState(false);
+  const talking = useConversation({ busy: Boolean(disabled), reply, onSend: (t) => void onSend(t) });
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -556,6 +561,18 @@ export function FloatingComposer({
           )}
         </AnimatePresence>
 
+        <VoiceBar
+          dictating={listening}
+          c={talking}
+          onStopDictating={() => void toggleVoice()}
+          onConverse={() => {
+            // What was dictated so far stays in the box; the conversation starts fresh.
+            if (recRef.current) recRef.current.onend = null;
+            recRef.current?.stop();
+            setListening(false);
+            talking.start();
+          }}
+        />
         <Chips picks={picks} onRemove={removePick} note={pickNote} />
         <div
           className={`flex w-full min-w-0 items-center gap-1.5 rounded-[32px] transition-shadow sm:gap-2.5 ${dragging ? "ring-2 ring-[var(--a-ok)]" : ""}`}
@@ -659,7 +676,7 @@ export function FloatingComposer({
 
             {/* Right-anchored action buttons (never wrap away from right edge) */}
             <div className="flex shrink-0 items-center gap-1">
-            {canRecordAudio && (!canSend || listening) && (
+            {canRecordAudio && talking.talk === "off" && (!canSend || listening) && (
               <button
                 type="button"
                 onClick={() => void toggleVoice()}
@@ -677,7 +694,7 @@ export function FloatingComposer({
             )}
             <button
               type="submit"
-              hidden={canRecordAudio && (!canSend || listening)}
+              hidden={canRecordAudio && (talking.talk !== "off" || !canSend || listening)}
               disabled={!canSend}
               aria-label="Send message"
               className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--a-inv)] text-[var(--a-on)] transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40 sm:h-11 sm:w-11"

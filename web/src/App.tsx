@@ -915,6 +915,15 @@ export default function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [messages.length, busy, tab, historyRevealed]);
 
+  // Her newest answer, for a spoken conversation. What waits for a yes is never answered by voice.
+  const newestReply = useMemo(() => {
+    const m = [...messages].reverse().find((x) => x.role === "annie");
+    if (!m) return null;
+    const card = m.uiCard;
+    const needsTap = Boolean(card && (card.type === "email_draft" || card.type === "secure_login" || (card.type === "a2a" && card.approvalId) || (card.type === "browser" && card.takeover))) || Boolean(m.followUps?.some((f) => /^yes\b/i.test(f)));
+    return { id: m.id, text: m.text, needsTap };
+  }, [messages]);
+
   const handleSend = async (text: string) => {
     if (busy) return;
     const trimmedCmd = text.trim().toLowerCase();
@@ -2585,6 +2594,7 @@ export default function App() {
               showCat={historyRevealed && messages.length > 0}
               mascotMood={mascotMood}
               statusLabel={workingStatus}
+              reply={newestReply}
               inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
             />
           </>
