@@ -1,4 +1,4 @@
-// From the approved mockup (docs/mobile/design/showcase/src/roam.js). Changed: import paths, and the places she may stand.
+// From the approved mockup (docs/mobile/design/showcase/src/roam.js). Changed: import paths, the places she may stand, and stop().
 // What 2D Annie does with her day. One idea: she likes the highest spot on the screen. She starts at
 // the bottom, works out a way up over whatever is there (cards, badges, buttons), stops to look about
 // between jumps, and settles at the top. There she stays, and every 13 seconds she shifts: lies down,
@@ -61,13 +61,16 @@ export function roam(phone, { layer, hit, getTab, typing, ceiling = () => 0 }) {
     const bag = shifts > 6 ? ['sleep', 'sleep', 'loaf', null] : ['loaf', 'loaf', null, null, 'groom', 'yawn'], pick = bag.filter((p) => p !== was)[Math.floor(Math.random() * bag.filter((p) => p !== was).length)];
     d.pose = null; if (pick === 'yawn') d.yawn = 1.5; else if (pick === 'groom') { d.pose = 'groom'; poseEnd = t + 4900; } else d.pose = pick ?? null;
   }
-  phone.addEventListener('scroll', () => { scrolled = now(); }, { capture: true, passive: true });
+  const over = new AbortController();
+  phone.addEventListener('scroll', () => { scrolled = now(); }, { capture: true, passive: true, signal: over.signal });
   hit.addEventListener('pointerdown', () => { S().pose = null; shifts = 0; next = now() + SHIFT; });
-  setInterval(() => {                                            // never stranded on the floor
+  const floor = setInterval(() => {                                            // never stranded on the floor
     const d = S(), b = cat.surfaces().dock || cat.surfaces().tabs; if (d.surf !== 'floor' || d.mode === 'carried' || !b) return; Object.assign(d, { mode: 'air', jump: null, vx: 0, vy: 0, exiting: 0, x: phone.clientWidth * .4, y: b.y - 40 });
   }, 300);
   return {
     cat,
+    /** The page is gone: stop drawing and let go of it. */
+    stop() { over.abort(); clearInterval(floor); cat.stop(); },
     /** The element she is on, when she is on one. */
     get at() { const d = S(), e = shown && d.mode === 'ground' ? cat.surfaces()[d.surf]?.el : null; if (!e) return null; const x = d.x + phone.getBoundingClientRect().left; return { el: [...e.querySelectorAll('.blk')].find((b) => { const r = b.getBoundingClientRect(); return x >= r.left && x < r.right; }) || e }; },
     get atBar() { return S().surf === 'dock' && S().mode === 'ground'; },
