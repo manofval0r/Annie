@@ -69,6 +69,8 @@ export type UiCard =
       requiresAuth?: boolean;
       usedSavedSession?: boolean;
       handoffReason?: string;
+      /** `url` opens Annie's own browser for the person, not the website. */
+      takeover?: boolean;
       stepsCount?: number;
     }
   | {
@@ -618,7 +620,9 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--a-ink)]/25 bg-[var(--a-card)] px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-[12px] font-extrabold text-[var(--a-ink)]">
-                  {card.handoffReason === "payment_required"
+                  {card.takeover
+                    ? "Your turn in my browser"
+                    : card.handoffReason === "payment_required"
                     ? "Paused at Checkout (Payments Blocked)"
                     : card.handoffReason === "captcha_challenge"
                       ? "Human Verification Required"
@@ -626,7 +630,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                 </div>
                 <div className="text-[11.5px] text-[var(--a-mute)]">
                   {card.stepsCount ? `Completed ${card.stepsCount} step${card.stepsCount === 1 ? "" : "s"} · ` : ""}
-                  Continue directly on {card.domain} to finish safely.
+                  {card.takeover ? `Do your part on ${card.domain}, then tell me you’re done.` : `Continue directly on ${card.domain} to finish safely.`}
                 </div>
               </div>
               <a
@@ -635,7 +639,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
                 rel="noopener noreferrer"
                 className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--a-inv)] px-3.5 py-1.5 text-[12px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-inv)]/85"
               >
-                Finish in Browser
+                {card.takeover ? "Open my browser" : "Finish in Browser"}
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>

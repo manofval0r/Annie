@@ -9,6 +9,7 @@ import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
+import { browserByCode, claimBrowser, keepBrowser, mayTakeOver, saysDone, saysLeave, signsInAlone } from "./core/takeover.js";
 import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
 import { ensurePlanTables } from "./core/plans.js";
 import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
@@ -122,6 +123,9 @@ import {
   runInteractiveBrowserTask,
   validateBrowseUrl,
   type BrowserCookieInput,
+  BrowserGone,
+  closeBrowser,
+  TAKEOVER_MS,
 } from "./tools/browser.js";
 import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
@@ -1440,7 +1444,8 @@ async function runD1Pipeline(
   const goAhead = sanitised.clean.match(/^yes,? do it:\s*([\s\S]+)$/i);
   // "Yes, cancel on netflix.com: <task>" allows that one kind of press, there, once. It can follow the login yes.
   const siteYes = readYes(loginYes ? loginYes[2].trim() : sanitised.clean);
-  const effectiveInput = siteYes ? siteYes.task : loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
+  const alone = signsInAlone(sanitised.clean);
+  const effectiveInput = siteYes ? siteYes.task : alone ? alone.task : loginYes ? loginYes[2].trim() : goAhead ? goAhead[1].trim() : resolvedFollowUp ? resolvedFollowUp.rewrittenText : sanitised.clean;
 
   const rule = !extra.forcedIntent ? effectiveInput.match(/^\/rules?(?:\s+([\s\S]*))?$/i) : null;
   if (rule) return finish("remember_note", "completed", await ruleCommand(db, userId, (rule[1] ?? "").trim(), now), { followUps: [] });
@@ -1534,6 +1539,21 @@ async function runD1Pipeline(
   if (!extra.forcedIntent && asksAboutPlan(effectiveInput)) {
     const line = planLine(await usageOf(db, userId, now));
     return finish("help", "completed", line.replace("The person is", "You are").replace(" It is the highest plan, so never suggest upgrading.", " That is the highest plan."), { followUps: [] });
+  }
+
+  // A browser is waiting for them. "Done" carries on in it; "leave it" closes it.
+  const leave = !extra.forcedIntent && saysLeave(sanitised.clean);
+  const picked =
+    extra.forcedIntent || !extra.browserBinding
+      ? null
+      : leave || saysDone(sanitised.clean)
+        ? await claimBrowser(db as never, userId, now)
+        : siteYes || approvedLoginSite
+          ? await claimBrowser(db as never, userId, now, siteYes?.site ?? approvedLoginSite ?? undefined)
+          : null;
+  if (picked && leave) {
+    await closeBrowser(extra.browserBinding, picked.sessionId);
+    return finish("help", "completed", "Okay, I've closed that browser and changed nothing more.", { followUps: [] });
   }
 
   // Ordinary messages draw on the plan's allowance. Commands, button taps and short follow-ups do not.
@@ -1660,7 +1680,7 @@ async function runD1Pipeline(
   // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
   const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
   // "Cancel my Netflix subscription" goes to the site of a login they saved, or an address they typed.
-  const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
+  const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? alone?.site ?? picked?.sites[0] ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
   const parsed = site
     ? { intent: "browse_web" as const, confidence: 1, params: { url: startUrl(effectiveInput, site) } as Record<string, unknown>, meta: undefined }
     : extra.forcedIntent
@@ -3693,18 +3713,23 @@ async function runD1Pipeline(
       if (wantsInteractiveTask) {
         // Only an approved login for this very site is handed to the browser; the planner sees placeholders only.
         const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await loginForSite(db, userId, targetDomain) : null;
-        const maxSteps = login ? 14 : 6;
-        const ask = effectiveInput.slice(0, 200);
+        const maxSteps = login || picked ? 14 : 6;
+        // After "I'm done", the job is the one the browser was opened for.
+        const task = picked && !siteYes && !approvedLoginSite ? picked.task : effectiveInput;
+        const ask = task.slice(0, 200);
+        const mayHandOver = Boolean(extra.browserBinding) && (await mayTakeOver(db as never, userId, now).catch(() => false));
         // They will have to sign in for this: ask before spending any browser time.
-        const ready = !login && !savedCookies && site ? await loginForSite(db, userId, targetDomain) : null;
+        const ready = !login && !picked && !alone && !savedCookies && site ? await loginForSite(db, userId, targetDomain) : null;
         if (ready) {
           return finish(parsed.intent, "completed", `I can do that on **${ready.site}** with your saved login. Want me to use it? I never see the password, and I ask every time.`, {
             usedTools: ["Saved login"],
-            followUps: [`Yes, use my saved login for ${ready.site} and continue: ${siteYes ? yesPhrase(siteYes.yes, siteYes.site, ask) : ask}`, "No, leave it"],
+            followUps: [`Yes, use my saved login for ${ready.site} and continue: ${siteYes ? yesPhrase(siteYes.yes, siteYes.site, ask) : ask}`, ...(mayHandOver ? [`I'll sign in myself on ${ready.site}: ${ask}`] : []), "No, leave it"],
           });
         }
-        const goal = login ? `${effectiveInput} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : effectiveInput;
+        const goal = login ? `${task} (A saved login is ready: sign in by typing {{username}} into the username or email field and {{password}} into the password field.)` : picked ? `${task} (The person has just finished their part in this browser. Carry on from this page.)` : task;
         const taskRes = await runInteractiveBrowserTask(rawUrl, {
+          takeover: mayHandOver,
+          ...(picked ? { sessionId: picked.sessionId, resume: { sites: picked.sites } } : {}),
           browserBinding: extra.browserBinding,
           cdpUrl: process.env.BROWSER_CDP_URL,
           cookies: savedCookies,
@@ -3723,10 +3748,22 @@ async function runD1Pipeline(
           taskRes.suspicions.length > 0
             ? `\n\n> Quarantined ${taskRes.suspicions.length} prompt-injection pattern(s) on this page.`
             : "";
+        const code = taskRes.open ? await keepBrowser(db as never, userId, { ...taskRes.open, task: ask }, now, TAKEOVER_MS) : null;
+        if (code && taskRes.open?.liveUrl) {
+          const link = `https://anny-bre.pages.dev/api/browser/${code}`;
+          const todo = { payment_required: "pay", captcha_challenge: "pass the check", code_needed: "enter the code", elsewhere: "finish there" }[taskRes.handoffReason ?? ""] ?? "sign in";
+          const summary = `Open my browser and ${todo} yourself. I don't see what you type. It stays open for 5 minutes. When you're finished, say **I'm done**.`;
+          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\n[Open my browser](${link}) and ${todo} yourself. I don't see what you type. It stays open for 5 minutes. When you're finished, say **I'm done**.`, {
+            usedTools: ["Interactive Browser", taskRes.domain],
+            followUps: ["I'm done, carry on", "No, leave it"],
+            buttons: [{ label: "Open my browser", action: "open_handoff", url: link }],
+            uiCard: { type: "browser", url: link, domain: taskRes.domain, title: taskRes.title, summary, mode: taskRes.mode, latencyMs: taskRes.latencyMs, links: [], suspicions: taskRes.suspicions, requiresAuth: false, handoffReason: taskRes.handoffReason, takeover: true, stepsCount: taskRes.steps.length },
+          });
+        }
         if (taskRes.status === "requires_auth" && !login) {
           const site = normalizeSite(taskRes.domain) ?? taskRes.domain;
           const saved = await loginForSite(db, userId, site);
-          const original = effectiveInput.slice(0, 200);
+          const original = ask;
           if (saved) {
             return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI have your saved login for **${saved.site}**. Want me to use it? I never see the password, and I ask every time.`, {
               usedTools: ["Interactive Browser", taskRes.domain],
@@ -3740,9 +3777,9 @@ async function runD1Pipeline(
         }
         if (taskRes.needs) {
           const yes = yesPhrase(taskRes.needs, targetDomain, ask);
-          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\nShould I go ahead?${login ? " I'd sign in again with your saved login." : ""}`, {
+          return finish(parsed.intent, "completed", `${taskRes.answer}${qNote}\n\nShould I go ahead?${login && !code ? " I'd sign in again with your saved login." : ""}`, {
             usedTools: ["Interactive Browser", taskRes.domain],
-            followUps: [login ? `Yes, use my saved login for ${login.site} and continue: ${yes}` : yes, "No, leave it"],
+            followUps: [login && !code ? `Yes, use my saved login for ${login.site} and continue: ${yes}` : yes, "No, leave it"],
           });
         }
         const handoffButtons =
@@ -3826,6 +3863,12 @@ async function runD1Pipeline(
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Failed to load page";
       await d1AppendAudit(db, { runId, actor: "browser", type: "browse_blocked", summary: reason });
+      if (err instanceof BrowserGone && picked) {
+        return finish(parsed.intent, "completed", `That browser has closed, so I'd have to start again on **${picked.sites[0]}**.`, { followUps: [`I'll sign in myself on ${picked.sites[0]}: ${picked.task}`, "No, leave it"] });
+      }
+      if (/\b429\b|rate limit|time limit exceeded/i.test(reason)) {
+        return finish(parsed.intent, "completed", "My browser has used up its free time for today, or is busy. Try again in a minute, or tomorrow.", { followUps: [] });
+      }
       return finish(parsed.intent, "completed", `Couldn't browse \`${rawUrl}\`: ${reason}.`, {
         usedTools: ["Headless Browser"],
       });
@@ -7135,6 +7178,24 @@ app.post("/api/hooks/:token", async (c) => {
     .run()
     .catch(() => {});
   return c.json({ ok: res.ok, automationId: spec.id, summary: res.summary });
+});
+
+// The link to a browser left open for someone. The page comes first, so an app that previews links never touches the browser itself.
+const takeoverPage = (title: string, body: string, status = 200) =>
+  new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e11;color:#f4f6f8;font:600 17px/1.5 Nunito,system-ui,sans-serif}main{max-width:420px;padding:24px}h1{font-size:28px;line-height:1.15;margin:0 0 12px}button{width:100%;min-height:52px;margin-top:16px;border:0;border-radius:26px;background:#f4f6f8;color:#14161b;font:800 16px Nunito,system-ui,sans-serif;cursor:pointer}</style><main><h1>${title}</h1>${body}</main></html>`,
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://live.browser.run" } }
+  );
+const takeoverGone = () => takeoverPage("This link has closed", "<p>Go back to Annie and ask her again.</p>", 404);
+app.get("/api/browser/:code", async (c) => {
+  const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
+  if (!open) return takeoverGone();
+  const site = open.site.replace(/[^a-z0-9.-]/gi, "");
+  return takeoverPage("Annie's browser", `<p>She has <b>${site}</b> open for you. Do your part, then go back to your chat and say you're done.</p><p>Only carry on if you asked Annie for this yourself.</p><form method="post"><button>Open it</button></form>`);
+});
+app.post("/api/browser/:code", async (c) => {
+  const open = await browserByCode(c.env.DB as never, c.req.param("code"), new Date());
+  return open ? c.redirect(open.liveUrl, 303) : takeoverGone();
 });
 
 app.get("/files/:id", async (c) => {
