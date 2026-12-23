@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 const val MAX_PICKS = 4
-private val TEXTY = Regex("\\.(txt|eml|json|ics|md|csv)$", RegexOption.IGNORE_CASE)
+private val TEXTY = Regex("\\.(txt|md|csv|json|log)$", RegexOption.IGNORE_CASE)
 
 /** Photos, PDF, Word and plain text: what the server reads. */
 private fun readable(name: String, type: String) =
