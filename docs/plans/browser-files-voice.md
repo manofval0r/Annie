@@ -19,7 +19,7 @@ Payments stay blocked, whatever the person says yes to.
 
 ## Next, in order
 
-1. **Take over the browser.** Cloudflare Browser Run has a live view: the person gets a private link, signs in, types a one-time code or pays in Annie's browser, and she carries on. No password is shared at all. Needs the session kept open between messages and a card. Cost: the free plan has 10 browser minutes a day for everyone together, and a takeover uses them while the person types.
+1. **Take over the browser. Built 23 Dec 2026.** At a sign-in, one-time code, CAPTCHA or payment, a signed-in person gets a private link (`/api/browser/<code>`), does their part in Annie's browser, and says "I'm done". The link lasts 5 minutes, works for one open browser each, and 3 are allowed a day because the free plan has 10 browser minutes a day for everyone together. Anyone holding the link can use that browser until then, so it is never logged and is stored encrypted. Annie is disconnected while the person types, and field contents are hidden from her afterwards.
 2. Pages inside pages (iframes), used by many ticket and seat maps.
 3. A second look at each risky step by a separate check that never reads the page, as Chrome does.
 
