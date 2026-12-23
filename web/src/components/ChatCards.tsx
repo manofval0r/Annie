@@ -164,7 +164,7 @@ export type UiCard =
     }
   | { type: "reminder"; reminderId: string; title: string; at: string; when: string }
   | { type: "secure_login"; site: string; then: string }
-  | { type: "file"; name: string; format: "pdf" | "docx"; url: string }
+  | { type: "file"; name: string; format: "pdf" | "docx" | "pptx"; url: string }
   | {
       type: "subscriptions";
       monthlyBurn: Record<string, number>;
@@ -1024,7 +1024,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     const href = safeHref(card.url);
     return (
       <div className="w-full overflow-hidden rounded-[18px] bg-[#1b1d22] text-[#f4f6f8]">
-        <CardTop scene="file" title={card.name} meta={`${card.format === "pdf" ? "PDF" : "Word document"} · the link works for 7 days`} />
+        <CardTop scene="file" title={card.name} meta={`${card.format === "pdf" ? "PDF" : card.format === "pptx" ? "Slides" : "Word document"} · the link works for 7 days`} />
         {href && (
           <div className="p-3">
             <a href={href} className="flex min-h-[48px] items-center justify-center rounded-full bg-[#f4f6f8] px-4 text-[14.5px] font-extrabold text-[#14161b]">Download</a>

@@ -7,7 +7,9 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
-import { askedDocument, makeDocx, makePdf, MIME, readDocument, saveDocument } from "./tools/documents.js";
+import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
+import { askedList, runList } from "./core/lists.js";
+import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
@@ -1444,6 +1446,25 @@ async function runD1Pipeline(
     return finish("delete_reminder", "completed", "Undone. The reminder is removed.", { followUps: [] });
   }
 
+  // Lists and snoozing are understood by plain rules: no model call, and they work when the allowance is gone.
+  const listAsk = !extra.forcedIntent ? askedList(effectiveInput) : null;
+  if (listAsk) {
+    const said = await runList(db, userId, listAsk, now);
+    if (said) return finish("remember_note", "completed", said, { usedTools: ["Lists"], followUps: [] });
+  }
+  const minutes = !extra.forcedIntent ? snoozeMinutes(effectiveInput) : null;
+  if (minutes) {
+    const last = await db
+      .prepare("SELECT id, title FROM reminders WHERE user_id = ? AND status = 'notified' AND notify_at >= ? ORDER BY notify_at DESC LIMIT 1")
+      .bind(userId, new Date(now.getTime() - 24 * 3600_000).toISOString())
+      .first<{ id: string; title: string }>();
+    if (!last) return finish("schedule_reminder", "completed", "Nothing has gone off in the last day to snooze.", { followUps: [] });
+    const at = new Date(now.getTime() + minutes * 60_000).toISOString();
+    await db.prepare("UPDATE reminders SET status = 'scheduled', notify_at = ?, event_at = ? WHERE id = ? AND user_id = ?").bind(at, at, last.id, userId).run();
+    await scheduleUserHubAlarm(extra.userHub, userId, at);
+    return finish("schedule_reminder", "completed", `I'll remind you about **${last.title}** again ${formatHumanDate(at, now, timeZone)}.`, { followUps: [] });
+  }
+
   if (!extra.forcedIntent && /^(?:no,?\s+)?(?:that(?:'s| is)?\s+)?not what i (?:meant|asked|wanted)[.!]?$/i.test(effectiveInput)) {
     const asked = [...recentHistory].reverse().find((t) => t.role === "user" && t.text !== sanitised.clean && !/not what i/i.test(t.text))?.text.slice(0, 60);
     const options = asked ? [`Search the web for ${asked}`, `Remind me: ${asked}`, `Just talk me through: ${asked}`] : [];
@@ -1516,7 +1537,7 @@ async function runD1Pipeline(
         },
         document: async (title, markdown, format) => {
           const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${format}`;
-          const data = format === "pdf" ? makePdf(title, markdown) : makeDocx(title, markdown);
+          const data = await makeDocument(format, title, markdown);
           const id = await saveDocument(db, userId, name, format, data, now);
           const url = `https://anny-bre.pages.dev/files/${id}`;
           if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[format]);
@@ -1558,11 +1579,11 @@ async function runD1Pipeline(
     const title = (written.match(/^#\s+(.+)$/m)?.[1] ?? "From Annie").replace(/[*_`]/g, "").trim().slice(0, 80);
     const body = written.replace(/^#\s+.+$/m, "");
     const name = `${title.replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 50) || "Annie"}.${doc.format}`;
-    const data = doc.format === "pdf" ? makePdf(title, body) : makeDocx(title, body);
+    const data = await makeDocument(doc.format, title, body);
     const id = await saveDocument(db, userId, name, doc.format, data, now);
     const url = `https://anny-bre.pages.dev/files/${id}`;
     if (msg.channel === "telegram") await sendTelegramDocument(msg.senderId, name, new Uint8Array(data), MIME[doc.format]);
-    const kind = doc.format === "pdf" ? "PDF" : "Word document";
+    const kind = KIND[doc.format];
     return finish("help", "completed", `Your ${kind} is ready: [${name}](${url})\n\nThe link works for 7 days. Anyone you give it to can open it.`, {
       followUps: [],
       uiCard: { type: "file", name, format: doc.format, url },
