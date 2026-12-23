@@ -1,5 +1,8 @@
 package dev.annie.app
 
+import uniffi.annie_core.TableRow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -186,39 +189,87 @@ fun FormattedText(blocks: List<Block>, modifier: Modifier = Modifier, onSend: ((
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var chosen by remember { mutableStateOf<Int?>(null) }
+    val body = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp)
     SelectionContainer(modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             blocks.forEachIndexed { index, block ->
-              val line = block.spans.joinToString("") { it.text }.trim().take(200)
-              val tap = if (onSend == null || block.kind == BlockKind.CODE) Modifier else Modifier.clickable(onClickLabel = "Act on this line") { chosen = index }
-              Box(tap) {
-                if (chosen == index && onSend != null) DropdownMenu(true, { chosen = null }) {
-                    fun pick(action: () -> Unit) { chosen = null; action() }
-                    DropdownMenuItem({ Text("Remind me") }, { pick { onSend("Remind me about $line") } })
-                    DropdownMenuItem({ Text("Book") }, { pick { onSend("Book $line") } })
-                    block.spans.firstNotNullOfOrNull { it.link }?.let { url ->
-                        DropdownMenuItem({ Text("Open") }, { pick { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } })
-                    }
-                    DropdownMenuItem({ Text("Share as picture") }, { pick { scope.launch { sharePicture(context, blocks.joinToString("\n") { b -> (if (b.marker.isEmpty()) "" else b.marker + " ") + b.spans.joinToString("") { it.text } }) } } })
+                val above = blocks.getOrNull(index - 1)?.kind
+                // Items sit close together; a heading belongs to what is under it.
+                val gap = when {
+                    above == null -> 0.dp
+                    block.kind == BlockKind.HEADING -> 18.dp
+                    above == BlockKind.HEADING -> 6.dp
+                    block.kind == BlockKind.ITEM && above == BlockKind.ITEM -> if (block.level > 0u) 4.dp else 8.dp
+                    else -> 12.dp
                 }
-                when (block.kind) {
-                    BlockKind.CODE -> Text(
-                        block.spans.joinToString("") { it.text },
-                        Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    )
-                    BlockKind.ITEM -> Row {
-                        Text(block.marker, Modifier.widthIn(min = 22.dp), style = MaterialTheme.typography.bodyLarge)
-                        Spans(block.spans, MaterialTheme.typography.bodyLarge)
+                val line = block.spans.joinToString("") { it.text }.trim().take(200)
+                val tap = if (onSend == null || line.isEmpty() || block.kind == BlockKind.CODE) Modifier else Modifier.clickable(onClickLabel = "Act on this line") { chosen = index }
+                Box(Modifier.padding(top = gap).then(tap)) {
+                    if (chosen == index && onSend != null) DropdownMenu(true, { chosen = null }) {
+                        fun pick(action: () -> Unit) { chosen = null; action() }
+                        DropdownMenuItem({ Text("Remind me") }, { pick { onSend("Remind me about $line") } })
+                        DropdownMenuItem({ Text("Book") }, { pick { onSend("Book $line") } })
+                        block.spans.firstNotNullOfOrNull { it.link }?.let { url ->
+                            DropdownMenuItem({ Text("Open") }, { pick { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } })
+                        }
+                        DropdownMenuItem({ Text("Share as picture") }, { pick { scope.launch { sharePicture(context, blocks.joinToString("\n", transform = ::asText)) } } })
                     }
-                    BlockKind.HEADING -> Spans(block.spans, MaterialTheme.typography.titleLarge, Modifier.semantics { heading() })
-                    BlockKind.TEXT -> Spans(block.spans, MaterialTheme.typography.bodyLarge)
+                    when (block.kind) {
+                        BlockKind.CODE -> Text(
+                            block.spans.joinToString("") { it.text },
+                            Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        )
+                        BlockKind.ITEM -> Row(Modifier.padding(start = 18.dp * block.level.toInt())) {
+                            Text(
+                                if (block.marker == "•" && block.level > 0u) "◦" else block.marker, Modifier.widthIn(min = 20.dp).padding(end = 6.dp),
+                                style = body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.ExtraBold,
+                            )
+                            Spans(block.spans, body)
+                        }
+                        BlockKind.HEADING -> {
+                            val size = when (block.level.toInt()) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp }
+                            Spans(block.spans, body.copy(fontSize = size, lineHeight = size * 1.25f, fontWeight = FontWeight.ExtraBold), Modifier.semantics { heading() })
+                        }
+                        BlockKind.QUOTE -> {
+                            val bar = MaterialTheme.colorScheme.outlineVariant
+                            Spans(block.spans, body.copy(color = MaterialTheme.colorScheme.onSurfaceVariant), Modifier.drawBehind { drawRoundRect(bar, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp))
+                        }
+                        BlockKind.TABLE -> Table(block.rows)
+                        BlockKind.TEXT -> Spans(block.spans, body)
+                    }
                 }
-              }
+            }
+        }
+    }
+}
+
+private fun asText(b: Block): String = when {
+    b.kind == BlockKind.TABLE -> b.rows.joinToString("\n") { r -> r.cells.joinToString(" · ") { c -> c.spans.joinToString("") { it.text } } }
+    else -> "    ".repeat(b.level.toInt().takeIf { b.kind == BlockKind.ITEM } ?: 0) + (if (b.marker.isEmpty()) "" else b.marker + " ") + b.spans.joinToString("") { it.text }
+}
+
+/** Up to three columns share the width; more than that scroll sideways. */
+@Composable
+private fun Table(rows: List<TableRow>) {
+    val columns = rows.firstOrNull()?.cells?.size ?: return
+    val longest = (0 until columns).map { c -> rows.maxOf { r -> r.cells[c].spans.sumOf { it.text.length } } }
+    val wide = columns > 3
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(12.dp), MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface) {
+        Column(if (wide) Modifier.horizontalScroll(rememberScrollState()) else Modifier) {
+            rows.forEachIndexed { n, row ->
+                if (n > 0) Box(Modifier.then(if (wide) Modifier.width(132.dp * columns) else Modifier.fillMaxWidth()).height(1.dp).background(line))
+                Row(if (n == 0) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest) else Modifier) {
+                    row.cells.forEachIndexed { c, cell ->
+                        val style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = if (n == 0) FontWeight.ExtraBold else null)
+                        Spans(cell.spans, style, (if (wide) Modifier.width(132.dp) else Modifier.weight(longest[c].coerceIn(9, 20).toFloat())).padding(horizontal = 12.dp, vertical = 9.dp))
+                    }
+                }
             }
         }
     }

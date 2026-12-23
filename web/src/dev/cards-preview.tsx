@@ -2,6 +2,8 @@
 import "@fontsource-variable/nunito";
 import "../index.css";
 import { createRoot } from "react-dom/client";
+import { MarkdownText } from "../components/MarkdownText";
+import answer from "./answer.md?raw";
 import { ChatInlineCard, type UiCard } from "../components/ChatCards";
 
 const at = (h: number) => { const d = new Date(); d.setHours(h, 0, 0, 0); return d.toISOString(); };
@@ -21,6 +23,7 @@ const CARDS: UiCard[] = [
 
 createRoot(document.getElementById("root")!).render(
   <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
+    <MarkdownText content={answer} />
     {CARDS.map((c, i) => <ChatInlineCard key={i} card={c} onAskDraft={() => {}} onSendPrompt={() => {}} />)}
   </div>,
 );

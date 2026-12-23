@@ -4,7 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import uniffi.annie_core.Action
@@ -24,7 +24,7 @@ import java.time.ZoneId
 
 /**
  * Debug builds only: every chat card with sample data, to hold against the mockup.
- * adb shell am start -n dev.annie.app/.PreviewActivity --ei at 3
+ * adb shell am start -n dev.annie.app/.PreviewActivity --ei at 3   (0 is a long answer)
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -34,9 +34,10 @@ class PreviewActivity : ComponentActivity() {
         val at = intent.getIntExtra("at", 0)
         setContent {
             AnnieTheme {
-                LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), rememberLazyListState(at), contentPadding = PaddingValues(14.dp, 56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Surface(color = MaterialTheme.colorScheme.background) { LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(at), contentPadding = PaddingValues(14.dp, 56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    item { FormattedText(uniffi.annie_core.formatText(ANSWER), onSend = {}) }
                     items(cards()) { CardView(it, { true }, {}) }
-                }
+                } }
             }
         }
     }
@@ -61,3 +62,30 @@ class PreviewActivity : ComponentActivity() {
         card("briefing", "Today", meta = "Your brief", figure = "31°C", note = "mostly dry, 0% chance of rain", rows = listOf(row("Call mum", "Today at 5:00 PM")), buttons = listOf(b("Plan my day", Style.PRIMARY))),
     )
 }
+
+private const val ANSWER = """## Weekend in Lagos
+
+Here's a plan that keeps Sunday **free**. It's *mostly dry* both days.
+
+1. **Friday evening**
+   - Dinner at [Terra Kulture](https://terrakulture.com), 7 PM
+   - Walk along the marina
+     - Bring a light jacket
+
+2. **Saturday**
+Start early, before the traffic.
+
+3. **Sunday**: rest
+
+| Place | Opens | Price |
+|---|---|---|
+| **Nike Gallery** | 10 AM | Free |
+| Lekki Conservation Centre | 8:30 AM | ₦2,000 |
+
+> The canopy walk closes when it rains.
+
+### Before you go
+- Charge your `power bank`
+- Save the [map](https://maps.google.com/?q=(Lekki))
+
+Shall I put this in your calendar?"""
