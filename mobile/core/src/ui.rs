@@ -310,8 +310,14 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
                 let href = web_link(&l.text("href"))?;
                 Some(Row { buttons: vec![send("Read", format!("Browse {href}"))], ..row(l.text("text"), "") })
             }));
-            c.buttons.extend(open("Open page", &url));
-            c.buttons.push(send("Watch for changes", format!("Watch {url} for changes")));
+            if v["takeover"].as_bool().unwrap_or(false) {
+                // The link is to Annie's own browser, for this person only.
+                c.buttons.extend(open("Open my browser", &url).map(Button::primary));
+                c.buttons.push(send("I'm done", "I'm done, carry on"));
+            } else {
+                c.buttons.extend(open("Open page", &url));
+                c.buttons.push(send("Watch for changes", format!("Watch {url} for changes")));
+            }
         }
         "a2a" if v["simulated"].as_bool().unwrap_or(false) => {
             c.title = format!("{} (demo)", v.text("venueName"));
