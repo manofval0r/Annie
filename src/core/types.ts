@@ -93,5 +93,5 @@ export interface ChannelAdapter {
   channel: Channel;
   verifySignature?: (headers: Headers, rawBody: string) => Promise<boolean> | boolean;
   normalize: (rawPayload: unknown) => Promise<NormalizedMessage> | NormalizedMessage;
-  sendReply: (senderId: string, text: string, buttons?: ActionButton[]) => Promise<void>;
+  sendReply: (senderId: string, text: string, buttons?: ActionButton[], choices?: string[]) => Promise<void>;
 }
