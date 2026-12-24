@@ -71,7 +71,6 @@ export default function LivingWeather(p: LivingWeatherProps) {
   return (
     <div
       ref={el}
-      data-other-cat
       className="living relative mt-12 h-[400px] rounded-[var(--a-r-card,18px)] bg-[#13224a] text-white sm:h-[440px]"
       role="group"
       aria-label={`Weather in ${p.place}: ${Math.round(p.tempC)} degrees. ${p.summary ?? ""}`}

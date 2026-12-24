@@ -1,4 +1,4 @@
-// From the approved mockup (docs/mobile/annie-cat.js), unchanged but for stop().
+// From the approved mockup (docs/mobile/annie-cat.js), unchanged but for stop() and the rule that she is never out of sight: see onBar, leapTo and draw.
 /*
  * Annie the cat: one cat that lives in the app's UI.
  *
@@ -577,8 +577,21 @@
       for (let i = parts.length - 1; i >= 0; i--) if (parts[i].t > parts[i].life) parts.splice(i, 1);
     }
 
+    /** The bar her place has slid behind, if it has. She steps onto it instead of riding down out of sight. */
+    function onBar(y) {
+      for (const b of [surfs.dock, surfs.tabs]) if (b && S.surf !== b.id && y >= b.y && S.x >= b.x1 - 4 && S.x <= b.x2 + 4) return b;
+      return null;
+    }
+    /** One long jump straight to a place no chain of hops reaches. */
+    function leapTo(to) {
+      const G = 2500 * Pc / 2, top = Math.min(S.y, to.y) - 40 * Pc, up = S.y - top, T = Math.sqrt(2 * up / G) + Math.sqrt(2 * (to.y - top) / G);
+      const room = Math.min(12 * Pc, (to.x2 - to.x1) / 2), lx = clamp(S.x, to.x1 + room, to.x2 - room);
+      S.jump = { to: to.id, lx, from: S.surf }; S.mode = 'air'; S.airT = 0; S.exiting = 0; S.settled = false;
+      S.vy = -Math.sqrt(2 * G * up); S.vx = (lx - S.x) / T; if (Math.abs(lx - S.x) > 4) S.dir = Math.sign(lx - S.x);
+    }
     function support() {
-      const s = surfs[S.surf];
+      const s = surfs[S.surf], bar = opts.flying && s?.kind !== 'floor' && onBar(s ? s.y : S.y);
+      if (bar) { S.surf = bar.id; S.y = bar.y; return true; }
       if (!s) { startFall(); return false; }
       const dy = s.y - S.y;
       if (dy > 48 * Math.max(1, Pc / 1.6)) { startFall(); return false; }   // small reflows: ride the surface as it moves
@@ -617,6 +630,7 @@
         } else {
           const s = surfs[S.surf];
           if (s.kind === 'box') { S.settled = false; walkTo(S.x < (s.x1 + s.x2) / 2 ? s.x1 - 8 : s.x2 + 8, dt); }
+          else if (opts.flying) leapTo(surfs[gl.s]);
           else S.exiting = S.x < PW / 2 ? -1 : 1;
         }
         return;
@@ -913,6 +927,7 @@
       phone.style.setProperty('--cat-px', Pc + 'px');
       layer.width = Math.round(PW * dpr); layer.height = Math.round(PH * dpr);
       layer.style.width = PW + 'px'; layer.style.height = PH + 'px';
+      if (started) frame();                                         // sizing a canvas wipes it, and the next frame is too late
     }
     const sized = new ResizeObserver(resize); sized.observe(phone); let stopped = false;
     resize();
@@ -926,7 +941,7 @@
     requestAnimationFrame((t) => { lastT = t; loop(t); });
 
     return {
-      emit, resize,
+      emit, resize, draw: frame, leapTo,
       stop() { stopped = true; sized.disconnect(); },
       get state() { return { mode: S.mode, surf: S.surf, x: Math.round(S.x), y: Math.round(S.y), behav: S.behav, goal: S.goal && S.goal.s, dir: S.dir, Pc, sleeping: S.sleepT > 0.6, exiting: S.exiting }; },
       surfaces: () => surfs,

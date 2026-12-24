@@ -1,4 +1,4 @@
-// From the approved mockup (docs/mobile/design/showcase/src/roam.js). Changed: import paths, the places she may stand, and stop().
+// From the approved mockup (docs/mobile/design/showcase/src/roam.js). Changed: import paths, the places she may stand, stop(), and that she is never out of sight: a new page or a lost place is a fall or a jump, not a cut.
 // What 2D Annie does with her day. One idea: she likes the highest spot on the screen. She starts at
 // the bottom, works out a way up over whatever is there (cards, badges, buttons), stops to look about
 // between jumps, and settles at the top. There she stays, and every 13 seconds she shifts: lies down,
@@ -33,7 +33,7 @@ export function roam(phone, { layer, hit, getTab, typing, ceiling = () => 0 }) {
     getCtx() {
       const W = phone.clientWidth; if (!cat) return { tab: 'x', homeX: W / 2, roam: { id: 'tabs', x: W * .3 } };
       const t = now(), d = S(), map = cat.surfaces(); if (d.mode === 'carried') { carried = true; arrived = 0; d.pose = null; }
-      if (tab !== getTab()) { const first = tab === null; tab = getTab(); if (!first) { const b = map.dock || map.tabs; if (b && d.mode !== 'carried') Object.assign(d, { mode: 'ground', jump: null, vx: 0, vy: 0, exiting: 0, surf: b.id, y: b.y, x: Math.max(60, Math.min(W - 60, d.x)) }); } restart(); }
+      if (tab !== getTab()) { tab = getTab(); restart(); }
       const base = { tab: 'x', homeX: W / 2 }, ty = getTab() === 'chat' && typing();
       if (work) {
         // Thinking starts wherever she is. Then she comes down to the input bar with it.
@@ -65,7 +65,7 @@ export function roam(phone, { layer, hit, getTab, typing, ceiling = () => 0 }) {
   phone.addEventListener('scroll', () => { scrolled = now(); }, { capture: true, passive: true, signal: over.signal });
   hit.addEventListener('pointerdown', () => { S().pose = null; shifts = 0; next = now() + SHIFT; });
   const floor = setInterval(() => {                                            // never stranded on the floor
-    const d = S(), b = cat.surfaces().dock || cat.surfaces().tabs; if (d.surf !== 'floor' || d.mode === 'carried' || !b) return; Object.assign(d, { mode: 'air', jump: null, vx: 0, vy: 0, exiting: 0, x: phone.clientWidth * .4, y: b.y - 40 });
+    const d = S(), b = cat.surfaces().dock || cat.surfaces().tabs; if (d.surf === 'floor' && d.mode === 'ground' && b) cat.leapTo(b);
   }, 300);
   return {
     cat,
@@ -76,8 +76,8 @@ export function roam(phone, { layer, hit, getTab, typing, ceiling = () => 0 }) {
     get atBar() { return S().surf === 'dock' && S().mode === 'ground'; },
     /** 'think' or 'type' while Annie works, null when she is done. */
     work(kind) { if (kind && !work) since = now(); work = kind; S().pose = null; if (!kind) { S().happy = 1.5; restart(2400); } },
-    /** from: where 3D Annie just was, so the small one carries on from there. */
-    show(on, from) { if (on === shown) return; shown = on; layer.style.opacity = on ? 1 : 0; hit.style.visibility = on ? '' : 'hidden'; if (!on) return; const d = S(), m = cat.surfaces(), y = (m.dock || m.tabs)?.y; if (y && d.mode !== 'carried') { Object.assign(d, { mode: 'air', jump: null, vx: 0, vy: from ? -160 : 0, exiting: 0, settled: false, x: from?.x ?? phone.clientWidth * .3, y: from?.y ?? y - 14 }); if (!work) restart(1500); } },
+    /** from: the feet of the big Annie who just left, so this one carries on from there, in the same frame. */
+    show(on, from) { if (on === shown) return; shown = on; layer.style.opacity = on ? 1 : 0; hit.style.visibility = on ? '' : 'hidden'; if (!on) return; const d = S(), m = cat.surfaces(), y = (m.dock || m.tabs)?.y; if (y && d.mode !== 'carried') { Object.assign(d, { mode: 'air', jump: null, vx: 0, vy: from ? -160 : 0, exiting: 0, settled: false, x: from?.x ?? phone.clientWidth * .3, y: from?.y ?? y - 14 }); if (!work) restart(1500); } cat.draw(); },
     busy: () => !!work || cat.state.mode === 'carried',
   };
 }
