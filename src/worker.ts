@@ -125,7 +125,7 @@ import { runWebBooking } from "./tools/web-booking.js";
 import { deleteUserAccount, exportUserData, mergeGuestData, type AccountDb } from "./core/account.js";
 import { MAX_ATTACHMENTS, prepareAttachments, sniffKind } from "./tools/attachments.js";
 import { suggestPrompts } from "./core/suggestions.js";
-import { buildWeatherCard, parseWeatherQuestion, weatherFollowUp } from "./tools/weather-card.js";
+import { askedForecast, buildWeatherCard, dayForecast, parseWeatherQuestion, weatherFollowUp } from "./tools/weather-card.js";
 import { buildWatcherFields } from "./tools/watcher-card.js";
 import { assignSubject, type RecentTurn, type SubjectGroup } from "./core/subjects.js";
 import {
@@ -1723,6 +1723,13 @@ async function runD1Pipeline(
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
   type Hit = { id: string; from: string; subject: string; date: string; snippet: string };
   let handedOver = false;
+  /** The real forecast for a coming day they asked about, wherever in the message it is. */
+  const forecastLine = async (text: string) => {
+    const ask = askedForecast(text, now.toLocaleDateString("en-CA", { timeZone }));
+    const name = ask?.place ?? (ask ? homeLocation?.split(",")[0].trim() : undefined);
+    const at = name ? await resolvePlaceCoordsD1(db, name).catch(() => null) : null;
+    return ask && name && at ? dayForecast(name, at.lat, at.lon, ask.ahead, timeZone) : null;
+  };
   const tryAgent = async (answerIt = false) => {
     const mails: Hit[] = [];
     let noCalendar = false;
@@ -1805,6 +1812,9 @@ async function runD1Pipeline(
         },
         showtimes: (film, place) => showtimes(film, place || about.cinema || homeLocation || "", now, timeZone),
         search: async (query) => {
+          // A forecast read off a search result is often for another day.
+          const sky = (await forecastLine(query)) ?? (/\b(?:weather|forecast|rain)\b/i.test(query) ? await forecastLine(effectiveInput) : null);
+          if (sky) return `Forecast (Open-Meteo): ${sky}`;
           const r = await searchWebOpen(query);
           for (const x of r.results.slice(0, 5)) if (!pages.some((p) => p.url === x.url)) pages.push(x);
           const lines = r.results.slice(0, 5).map((x) => `${x.title}: ${x.snippet} (${x.url})`);
@@ -1879,6 +1889,14 @@ async function runD1Pipeline(
   const openId = pointed?.kind === "email" ? pointed.id : undefined;
   const mayUseAgent = !openId && !extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/");
   const forService = services.some((s) => says(effectiveInput, SERVICES.find((x) => x.url === s.url) ?? { name: s.name }));
+  if (mayUseAgent && DID_YOU.test(effectiveInput) && !/\b(?:remind|send (?:me|it to me)|sent me)/i.test(effectiveInput)) {
+    const done = await db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE user_id = ? AND used = 1").bind(userId).first<{ n: number }>();
+    if (!done?.n) return finish("help", "completed", "No, I have not. Nothing has been booked, bought or sent from here, and I always ask you first.", { usedTools: [], followUps: [] });
+  }
+  if (mayUseAgent && !asksOwn(effectiveInput) && !/\b(?:and|also|plus|calendar|e-?mails?)\b/i.test(effectiveInput)) {
+    const sky = await forecastLine(effectiveInput);
+    if (sky) return finish("help", "completed", sky, { usedTools: ["Open-Meteo"], followUps: [] });
+  }
   if (mayUseAgent && (forService || needsAgent(effectiveInput))) {
     const done = await tryAgent();
     if (done) return done;
@@ -1982,14 +2000,17 @@ async function runD1Pipeline(
   // The agent could not take it (the free models rest now and then). Plain chat cannot see the calendar, the mail or what
   // was done, and would make them up, so these are read from the real thing whatever the reason they got this far.
   if (mayUseAgent && (parsed.intent === "help" || parsed.intent === "book_venue") && DID_YOU.test(effectiveInput)) {
-    const done = await db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE user_id = ? AND used = 1").bind(userId).first<{ n: number }>();
-    return finish("help", "completed", done?.n ? "I cannot check that just now, so I will not guess. Ask me again in a minute." : "No, I have not. I have not booked, bought or sent anything for you, and I always ask before I do.", { usedTools: [], followUps: [] });
+    return finish("help", "completed", "I cannot check that just now, so I will not guess. Ask me again in a minute.", { usedTools: [], followUps: [] });
   }
-  const own = mayUseAgent && parsed.intent === "help" ? asksOwn(effectiveInput) : null;
+  // With every model resting, the plain parser can take a question with a day in it for a reminder.
+  const misread = parsed.intent === "schedule_reminder" && !/\b(?:schedule|add|book|set|put|plan|create|block)\b/i.test(effectiveInput);
+  const own = mayUseAgent && (parsed.intent === "help" || parsed.intent === "web_search" || misread) ? asksOwn(effectiveInput) : null;
   if (own) {
     const range = /\btomorrow\b/i.test(effectiveInput) ? "tomorrow" : /\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(effectiveInput) ? "today" : /\bmonth\b/i.test(effectiveInput) ? "month" : "week";
     parsed = own === "calendar" ? { intent: "calendar_list", confidence: 1, params: { range }, meta: parsed.meta } : { intent: "gmail_check", confidence: 1, params: {}, meta: parsed.meta };
-    if (/\b(?:and|also|plus)\b/i.test(effectiveInput)) partOnly = `\n\n_I could only check your ${own} just now. Ask me the rest again in a minute._`;
+    const sky = await forecastLine(effectiveInput);
+    if (sky) partOnly = `\n\n${sky}`;
+    else if (/\b(?:and|also|plus)\b/i.test(effectiveInput)) partOnly = `\n\n_I could only check your ${own} just now. Ask me the rest again in a minute._`;
   }
 
   // Not sure, and a wrong guess would change something: ask before doing it.
@@ -3360,7 +3381,15 @@ async function runD1Pipeline(
       .prepare("SELECT label, lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
       .bind(userId, label)
       .first<{ label: string; lat: number; lon: number }>();
-    const area = place ?? (/^(?:home|school|work|office|gym)$/.test(label) ? null : await geocodePlaceNominatim(holidayCountryFor(timeZone) === "NG" ? `${label}, Nigeria` : label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
+    // There is a Yaba in Lagos and one in Katsina: the one in their own city comes first, and the answer says which it was.
+    const nearHome = async (l: string) => {
+      const ng = holidayCountryFor(timeZone) === "NG" ? ", Nigeria" : "";
+      const city = homeLocation?.split(",")[0].trim();
+      const own = city && city.toLowerCase() !== l ? await geocodePlaceNominatim(`${l}, ${city}${ng}`).catch(() => null) : null;
+      const g = own?.displayName.toLowerCase().startsWith(l.split(",")[0]) ? own : await geocodePlaceNominatim(`${l}${ng}`).catch(() => null);
+      return g ? { label: sanitiseExternalData(g.displayName.split(",").slice(0, 3).join(",")).clean.slice(0, 80), lat: g.lat, lon: g.lon } : null;
+    };
+    const area = place ?? (/^(?:home|school|work|office|gym)$/.test(label) ? null : await nearHome(label));
     // Never a stand-in place: a chemist in the wrong country is worse than a question.
     if (!area) return finish(parsed.intent, "completed", /^(?:home|school|work|office|gym)$/.test(label) ? `${WHERE} Save your ${label} in Integrations, or tell me the area, like “pharmacy in Surulere”.` : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
     const { lat, lon } = area;

@@ -6,6 +6,7 @@ import { signSessionToken } from "../../src/core/session.js";
 import { resetProviderCooldowns } from "../../src/llm/provider.js";
 import { askedSpending, spentSaid } from "../../src/tools/expenses.js";
 import { askedNearby, askedTranslation, localHelp, plainNigerianNews, purchase, WHERE } from "../../src/tools/local-help.js";
+import { askedForecast } from "../../src/tools/weather-card.js";
 import worker from "../../src/worker.js";
 
 const now = new Date("2026-12-24T20:00:00Z");
@@ -117,7 +118,7 @@ it("asks where, then looks around the place they name", async () => {
   expect((await say("Pharmacies near me please")).reply).toMatch(/^Where should I look\?/);
   expect(asked).toHaveLength(0);
   expect((await say("I'm around Yaba")).reply).toContain("HealthPlus");
-  expect(asked[0]).toContain("q=yaba, Nigeria");
+  expect(asked[0]).toContain("q=yaba, Lagos, Nigeria");
 });
 
 it("reminds at the time they said, and early only for an event", async () => {
@@ -160,6 +161,7 @@ it("never lets plain chat answer for a calendar or mailbox it cannot see", async
   expect((await say("So did you book it for me?")).reply).toMatch(/^No, I have not\./);
   sql.exec("INSERT INTO approvals (id, run_id, user_id, action, used, created_at) VALUES ('a','r','usr-own','send_gmail_reply',1,'2026-12-24')");
   expect((await say("So did you send it?")).reply).toContain("I will not guess");
+  expect((await say("Did you book it?")).reply).not.toMatch(/^No, I have not/);
 });
 
 it("tells a question about their own things from talk about calendars", () => {
@@ -178,4 +180,34 @@ it("uses the second map when the first is busy", async () => {
   const out = (await say("pharmacies in Yaba")).reply;
   expect(out).toContain("HealthPlus, Tapa Street");
   expect(out).not.toContain("Bus Stop");
+});
+
+it("finds the area in their own city, and names the place it searched", async () => {
+  const { say } = start();
+  globalThis.fetch = vi.fn(async (u: RequestInfo | URL) => {
+    const s = decodeURIComponent(String(u));
+    if (s.includes("q=yaba, Lagos")) return Response.json([{ lat: "6.51", lon: "3.37", display_name: "Yaba, Lagos Mainland, Lagos, Nigeria" }]);
+    if (s.includes("q=bodija, Lagos")) return Response.json([{ lat: "6.4", lon: "3.3", display_name: "Old Bodija Street, Lagos, Nigeria" }]);
+    if (s.includes("q=bodija, Nigeria")) return Response.json([{ lat: "7.42", lon: "3.91", display_name: "Bodija, Ibadan, Oyo, Nigeria" }]);
+    return Response.json(s.includes("overpass") ? { elements: [{ lat: 6.51, lon: 3.37, tags: { name: "HealthPlus" } }] } : []);
+  }) as typeof fetch;
+  expect((await say("pharmacies in Yaba")).reply).toContain("near Yaba, Lagos Mainland, Lagos");
+  expect((await say("pharmacies in Bodija")).reply).toContain("near Bodija, Ibadan, Oyo");
+});
+
+it("reads the real forecast for the day asked, alone or beside the calendar", async () => {
+  expect(askedForecast("Is it going to rain in Ibadan tomorrow?", "2026-12-24")).toEqual({ place: "Ibadan", ahead: 1 });
+  expect(askedForecast("weather in Abuja on Saturday", "2026-12-24")).toEqual({ place: "Abuja", ahead: 2 });
+  for (const no of ["weather in Lagos", "remind me to buy an umbrella tomorrow", "what is on tomorrow"]) expect(askedForecast(no, "2026-12-24"), no).toBeNull();
+  const { say } = start();
+  globalThis.fetch = vi.fn(async (u: RequestInfo | URL) => {
+    const s = String(u);
+    if (s.includes("nominatim")) return Response.json([{ lat: "7.38", lon: "3.95", display_name: "Ibadan, Oyo, Nigeria" }]);
+    if (s.includes("open-meteo")) return Response.json({ daily: { time: ["2026-12-24", "2026-12-25"], weather_code: [51, 53], temperature_2m_max: [33, 32.4], temperature_2m_min: [22, 21.6], precipitation_probability_max: [2, 41], precipitation_sum: [0.1, 2] } });
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  expect((await say("Will it rain in Ibadan tomorrow?")).reply).toBe("**Ibadan, Friday 25 December:** 41% chance of rain, drizzle, 22 to 32°C, about 2 mm of rain.");
+  const both = (await say("Is it going to rain in Ibadan tomorrow, and what have I got on my calendar?")).reply;
+  expect(both).toContain("41% chance of rain");
+  expect(both).toMatch(/connect/i);
 });
