@@ -765,6 +765,8 @@ export function asksForMore(intent: string, params: Record<string, unknown>, tex
   // "Check my email about the trip and remind me on Monday" needs the email read before there is anything to remind about.
   if (intent === "gmail_check" && /\band\s+(?:then\s+)?(?:remind|schedule|add|put)\b/i.test(text)) return true;
   if (parseWeatherQuestion(text)) return false;
+  // Two currencies in the message, or it leans on what was said before.
+  if (intent === "currency_convert") return /\b(?:back to|what about|how about|instead|same|that|it)\b/i.test(text) && !/\d/.test(text);
   // "Tell me when Doomsday comes out" is a question first: she answers, and offers to keep watch if it is not out yet.
   if (intent === "manage_automation") return params.action === "create" && followedRelease(text) !== null;
   if (intent === "web_search" || intent === "lookup_info") return true;
@@ -1637,7 +1639,7 @@ async function runD1Pipeline(
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
   type Hit = { id: string; from: string; subject: string; date: string; snippet: string };
   let handedOver = false;
-  const tryAgent = async () => {
+  const tryAgent = async (answerIt = false) => {
     const mails: Hit[] = [];
     const pages: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
     const dayMs = 24 * 3600_000;
@@ -1656,6 +1658,7 @@ async function runD1Pipeline(
       call: (system, user) => callJsonModel(system, user, undefined, meter, true),
       write: async (request, used) => (await generateQuickReply(request, { ...conversationCtx, history: [], personal: used.some((u) => u === "email" || u === "open_email" || u === "calendar") }))?.text ?? null,
       maxMs: extra.maxMs,
+      answerIt,
       onProgress: extra.onProgress,
       tools: {
         calendar: async (range) => {
@@ -1663,7 +1666,6 @@ async function runD1Pipeline(
           const start = new Date(dayStart.getTime() + from * dayMs).toISOString();
           const end = new Date(dayStart.getTime() + to * dayMs).toISOString();
           const g = await fetchGoogleCalendarEventsD1(db, userId, start, end, now, timeZone);
-          if (!g.connected) return "Google Calendar is not connected, so only Annie's own reminders can be listed.";
           const rems = await db
             .prepare("SELECT title, event_at AS eventAt FROM reminders WHERE user_id = ? AND status = 'scheduled' AND event_at >= ? AND event_at <= ? ORDER BY event_at LIMIT 10")
             .bind(userId, start, end)
@@ -1673,7 +1675,8 @@ async function runD1Pipeline(
             ...g.events.map((e) => `${e.timeLabel}: ${e.title}`),
             ...rems.results.filter((r) => !g.events.some((e) => e.title.toLowerCase() === r.title.toLowerCase())).map((r) => `${formatHumanDate(r.eventAt, now, timeZone)}: ${r.title}`),
           ];
-          return lines.length ? lines.join("\n") : `Nothing on the calendar for ${range}.`;
+          const source = g.connected ? "" : "Google Calendar is not connected, so these are only the reminders kept here.\n";
+          return source + (lines.length ? lines.join("\n") : `Nothing for ${range}.`);
         },
         email: async (query) => {
           let token = await getGoogleTokenD1(db, userId, "google_gmail");
@@ -1834,6 +1837,12 @@ async function runD1Pipeline(
     if (done) return done;
     if (effectiveInput !== before) {
       parsed = await understand();
+      // It asked the ordinary tools to look something up, and they would only list it: the question is still the agent's.
+      if (/^(?:web_search|lookup_info|calendar_list|gmail_check|help)$/.test(parsed.intent)) {
+        effectiveInput = sanitised.clean = before;
+        const answered = await tryAgent(true);
+        if (answered) return answered;
+      }
       await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
     }
   }

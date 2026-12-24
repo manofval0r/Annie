@@ -247,7 +247,7 @@ export async function searchGmailMessages(token: string, query: string, limit = 
   if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
   const ids = (((await list.json()) as { messages?: Array<{ id?: string }> }).messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
   const hits = await Promise.all(
-    ids.map(async (id) => {
+    ids.map(async (id): Promise<GmailHit | null> => {
       const res = await get(`/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date`).catch(() => null);
       if (!res?.ok) return null;
       const m = (await res.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };

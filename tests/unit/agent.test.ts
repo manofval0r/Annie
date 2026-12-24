@@ -123,3 +123,9 @@ it("does the looking up itself, whatever the model tries to hand on", async () =
   expect(out?.handoff).toBeUndefined();
   expect(out?.answer).toBe("One.");
 });
+
+it("does not copy an old reply out of the conversation", async () => {
+  const old = "No emails matched unreplied emails last week in your Gmail.";
+  const out = await runAgent({ today: "d", task: "which emails am I waiting on", talk: `Them: x\nYou: ${old}`, tools: tools([]), call: script(['{"tool":"email","args":{"query":"from:me"}}', JSON.stringify({ tool: "final", args: { answer: old } }), '{"tool":"final","args":{"answer":"Lyric has not replied."}}']) });
+  expect(out?.answer).toBe("Lyric has not replied.");
+});

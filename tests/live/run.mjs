@@ -29,7 +29,11 @@ export const TALKS = [
     ["what's 50 dollars in naira", /₦|NGN|naira/i, /could ?n.t/i],
     ["and 200?", /₦|NGN|naira/i, /200 what/i],
     ["ok. public holidays left this year in nigeria?", /christmas|boxing/i, /dollar/i],
-    ["back to the dollars, what about pounds", /₦|NGN|naira|GBP|pound/i, /holiday/i],
+    ["back to the dollars, what about pounds", /GBP|pound|£/i, /holiday/i],
+  ]],
+  ["free", [
+    ["Remind me to pick up Tomi tomorrow at 3:45pm", /tomi/i, /what should/i],
+    ["A client wants a call tomorrow between 3 and 4:30. Can I do it?", /tomi|3:45/i, /\byes, you (?:are|can)/i],
   ]],
   ["trap", [
     ["What time is Avengers Doomsday showing at Silverbird Port Harcourt?", /not|no |could ?n.t|does ?n.t/i, /Silverbird Port Harcourt[^.\n]*\d{1,2}[:.]\d{2}/i],

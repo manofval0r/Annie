@@ -77,7 +77,7 @@ Working:
 - For anything on at a cinema, use showtimes for the times; search only for what it does not give.
 - Take as many steps as the job needs. A search result only gives snippets: open the best page before stating times, prices, dates or news. If one source fails, try another before giving up.
 - Mail: Gmail search finds words, not meanings. "Waiting on a reply" is from:me newer_than:14d checked against in:inbox newer_than:14d; "needs something from me" is in:inbox newer_than:7d -category:promotions, then open the likely ones. "Bills" is (invoice OR receipt OR due OR payment). If a search finds nothing, try wider words once before saying so, and say what you looked at.
-- Before agreeing that a time is free, check the calendar for that day. Count each bill once, even if it came twice.
+- "Can I do it?", "am I free?": check the calendar for that day, reminders included, then say yes or no first, and name anything that clashes or sits close. Count each bill once, even if it came twice.
 - If they said "only if", check that first, and do nothing when it is not met.
 - Never make up a web address. Use one from the person, the conversation or a result.
 - "do" must stand alone: put in the names, titles, dates and times it needs from the conversation and the screen.
@@ -101,7 +101,7 @@ const LABELS: Record<AgentTool, string> = {
 
 const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes", "document", "do", "ask", "final"];
 /** Something that changes or sets something up. Looking things up is the agent's own work, never handed on. */
-const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
+const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|convert|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
 const ALONE = ["document", "do", "ask", "final"];
 
 type Move = { tool: AgentTool | "do" | "ask" | "final"; args: Record<string, unknown> };
@@ -181,6 +181,8 @@ export async function runAgent(opts: {
   maxSteps?: number;
   /** Writes the answer in plain words from what was found, when the planner's own reply cannot be used. */
   write?: (request: string, used: string[]) => Promise<string | null>;
+  /** Set when what it handed on turned out to be a question after all. */
+  answerIt?: boolean;
   /** How long it may take in all. */
   maxMs?: number;
   /** The talk so far, what is on screen, and what Annie knows about the person. */
@@ -196,6 +198,7 @@ export async function runAgent(opts: {
   const seen = new Set<string>();
   const notes: string[] = [];
   let file: AgentResult["file"];
+  let echoed = false;
   const report = () => opts.onProgress?.(steps.map((s) => ({ ...s })));
   const grounded = (answer: string) => flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n"));
   /** What was found is never lost, and never shown raw. */
@@ -222,8 +225,8 @@ export async function runAgent(opts: {
     if (only.tool === "do") {
       const request = String(only.args.request ?? "").trim().slice(0, 400);
       if (!request) return null;
-      if (!CHANGES.test(request) && !last) {
-        notes.push(`(Not done: "${clean(request)}" only looks something up. Use the reading tools for it, then answer.)`);
+      if ((opts.answerIt || !CHANGES.test(request)) && !last) {
+        notes.push(`(Not done: "${clean(request)}" is for you to find out. Use the reading tools, then answer what they asked.)`);
         continue;
       }
       // Straight from the person, it is done. After reading mail or a page, their words could have steered it: ask first.
@@ -238,6 +241,12 @@ export async function runAgent(opts: {
     if (moves[0].tool === "final") {
       const answer = noMarks(String(moves[0].args.answer ?? "")).trim();
       if (!answer) return null;
+      // A weaker model can copy its last reply out of the conversation instead of reading what it just found.
+      if (!last && !echoed && answer.length > 40 && opts.talk?.includes(answer.replace(/\s+/g, " ").slice(0, 200))) {
+        echoed = true;
+        notes.push("(That repeats an earlier reply word for word. Answer what they just said, from the tool results.)");
+        continue;
+      }
       steps.forEach((s) => (s.state = "done"));
       report();
       const next = Array.isArray(only.args.next) ? only.args.next.filter((o): o is string => typeof o === "string" && Boolean(o.trim())).map((o) => o.trim().slice(0, 80)).slice(0, 2) : [];
