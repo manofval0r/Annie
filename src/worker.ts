@@ -1609,6 +1609,16 @@ async function runD1Pipeline(
     return finish("help", "completed", asked ? `Sorry. What did you want with “${asked}”?` : "Sorry. Tell me what you wanted, in your own words.", { followUps: options });
   }
 
+  // Money they say they spent goes on the spending list, not into memory. A question about it does not.
+  if (!extra.forcedIntent && /^\s*(?:please\s+)?(?:i\s+(?:just\s+)?(?:spent|paid)|spent|log\s+(?:an?\s+)?expense|debit\s+alert)\b/i.test(effectiveInput) && !effectiveInput.includes("?")) {
+    const spent = extractExpenseFromText(effectiveInput, now);
+    if (spent) {
+      const { budgetAlert } = await recordExpenseAndCheckBudget(db, undefined, userId, `chat-${runId}`, spent);
+      const money = new Intl.NumberFormat("en-NG", { style: "currency", currency: spent.currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" } as Intl.NumberFormatOptions).format(spent.amount);
+      return finish("help", "completed", `Added **${money}** at **${spent.vendor}** to your spending, under ${spent.category}.${budgetAlert ? `\n\n${budgetAlert}` : ""}`, { usedTools: ["Spending"], followUps: [] });
+    }
+  }
+
   if (!extra.forcedIntent && !effectiveInput.startsWith("/")) {
     const local = await localHelp(effectiveInput, extra.aiBinding, (system, user) => callJsonModel(system, user, undefined, meter)).catch(() => null);
     if (local) return finish("help", "completed", local.text, { usedTools: [local.used], followUps: [] });
@@ -1889,7 +1899,8 @@ async function runD1Pipeline(
   }
 
   // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
-  const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
+  // Neither does "Nigerian news", which the papers' own feeds answer.
+  const plainReminder = !extra.forcedIntent && !resolvedFollowUp && (plainNigerianNews(effectiveInput) || /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput)) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
   // "Cancel my Netflix subscription" goes to the site of a login they saved, or an address they typed.
   const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? alone?.site ?? picked?.sites[0] ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
   const understand = () => parseIntent(effectiveInput, undefined, now, { ...conversationCtx, shown: shown.text });
@@ -1899,7 +1910,7 @@ async function runD1Pipeline(
     ? { intent: "browse_web" as const, confidence: 1, params: { url: startUrl(effectiveInput, site) } as Record<string, unknown>, meta: undefined }
     : extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
-    : plainReminder?.intent === "schedule_reminder"
+    : plainReminder?.intent === "schedule_reminder" || plainReminder?.intent === "rss_check"
       ? { intent: plainReminder.intent, confidence: plainReminder.confidence, params: plainReminder.params, meta: undefined }
       : resolvedFollowUp?.intentHint === "web_search"
       ? { intent: "web_search" as const, confidence: 0.96, params: { query: effectiveInput }, meta: undefined }
@@ -4933,20 +4944,6 @@ async function runD1Pipeline(
       `Set **${cat}** monthly budget to **${limit} ${cur}**. I'll alert you at 80% and 100%.`,
       { usedTools: ["Expense Radar"] }
     );
-  }
-
-  if (/\b(?:log\s+expense|i\s+spent|spent\s+[$€£₦\d]|debit\s+alert)\b/i.test(sanitised.clean)) {
-    const extracted = extractExpenseFromText(sanitised.clean, now);
-    if (extracted) {
-      const res = await recordExpenseAndCheckBudget(db, undefined, userId, `chat-${runId}`, extracted);
-      const alertSuffix = res.budgetAlert ? `\n\n⚠️ ${res.budgetAlert}` : "";
-      return finish(
-        "triage_renewal",
-        "completed",
-        `Logged **${extracted.vendor}** — **${extracted.amount} ${extracted.currency}** (*${extracted.category}*).${alertSuffix}`,
-        { usedTools: ["Expense Radar"] }
-      );
-    }
   }
 
   // Handle simple everyday conversation and general questions naturally via Hybrid LLM with full multi-turn context
