@@ -16,7 +16,7 @@ export function pageWords(html: string): string {
     .replace(/<(script|style|noscript|svg|template|head|nav|footer|iframe|select)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<h[1-4]\b[^>]*>/gi, "\n## ")
     .replace(/<li\b[^>]*>/gi, "\n- ")
-    .replace(/<\/(?:p|div|h[1-6]|li|tr|section|article|ul|ol|table)>|<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(?:p|div|h[1-6]|li|tr|section|article|ul|ol|table)\b[^>]*>|<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
   const lines = body
     .split("\n")

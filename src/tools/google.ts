@@ -231,6 +231,7 @@ export async function deleteGoogleCalendarEvent(accessToken: string, eventId: st
 }
 
 export interface GmailHit {
+  id: string;
   from: string;
   subject: string;
   date: string;
@@ -250,7 +251,7 @@ export async function searchGmailMessages(token: string, query: string, limit = 
       if (!res?.ok) return null;
       const m = (await res.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
       const header = (n: string) => sanitiseExternalData(m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "").clean;
-      return { from: header("from").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), subject: header("subject").slice(0, 120), date: header("date").slice(0, 40), snippet: sanitiseExternalData(m.snippet ?? "").clean.slice(0, 160) };
+      return { id, from: header("from").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), subject: header("subject").slice(0, 120), date: header("date").slice(0, 40), snippet: sanitiseExternalData(m.snippet ?? "").clean.slice(0, 160) };
     })
   );
   return hits.filter((h): h is GmailHit => h !== null);

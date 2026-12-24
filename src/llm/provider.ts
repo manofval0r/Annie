@@ -652,6 +652,8 @@ export interface ConversationContext {
   currentDate?: string;
   timeZone?: string;
   activeTurnContext?: TurnContextSnapshot;
+  /** The emails and pages last shown, one to a line, so "that one" can be named in an action. */
+  shown?: string;
   /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
   memory?: string;
   /** Adds up what this turn's model calls cost. */
@@ -1192,6 +1194,7 @@ function buildContextPrefix(ctx?: ConversationContext): string {
     parts.push(`Upcoming Reminders: ${rList}`);
   }
   if (ctx?.memory) parts.push(ctx.memory);
+  if (ctx?.shown) parts.push(`On screen now, newest first ("it", "that one" and "the X email" mean one of these; use its real title):\n${ctx.shown}`);
   if (ctx?.history && ctx.history.length > 0) {
     const recent = ctx.history
       .slice(-8)

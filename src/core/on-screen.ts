@@ -78,7 +78,7 @@ const FILLER = new Set("the a an my me this that it its is are was be of to in o
 const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").match(/[\p{L}\p{N}]{2,}/gu) ?? [];
 
 /** One letter wrong, missing or swapped still counts, for words long enough that it cannot be another word. */
-function same(a: string, b: string): boolean {
+export function sameWord(a: string, b: string): boolean {
   if (a === b) return true;
   if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
   let i = 0;
@@ -102,7 +102,8 @@ export function pointedAt(message: string, lists: Shown[][]): Shown | null {
   const place = ORDER.find(([re]) => re.test(text))?.[1];
   const pool = (list: Shown[]) => (wantsEmail ? list.filter((i) => i.kind === "email") : list);
   const said = words(text.replace(/#\d/g, "")).filter((w) => !FILLER.has(w) && !/^(?:first|second|third|fourth|fifth|sixth|top|result|link|\dst|\dnd|\drd|\dth)$/.test(w));
-  if (place !== undefined && !said.length) return pool(latest)[place] ?? null;
+  // An email opened from a list does not replace the list that "the second one" counts in.
+  if (place !== undefined && !said.length) return (lists.map(pool).find((l) => l.length > Math.max(place, 1)) ?? pool(latest))[place] ?? null;
   if (/\blast one\b/i.test(text) && !said.length) return pool(latest).at(-1) ?? null;
   if (!said.length) {
     // "Tell me more about it", "open that email": the only one, or the newest, which is the one she named.
@@ -114,7 +115,7 @@ export function pointedAt(message: string, lists: Shown[][]): Shown | null {
   for (const list of lists) {
     const hit = pool(list).find((i) => {
       const on = words(`${i.from ?? ""} ${i.title}`);
-      return said.every((w) => on.some((o) => same(w, o)));
+      return said.every((w) => on.some((o) => sameWord(w, o)));
     });
     if (hit && (wantsEmail || /\bthe\b|\bthat\b|\bone\b/i.test(text))) return hit;
   }
