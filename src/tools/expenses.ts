@@ -74,11 +74,13 @@ export function extractExpenseFromText(rawText: string, now = new Date()): Extra
 
   const vendorMatch =
     clean.match(/\b(?:at|from|to|merchant|vendor|on)\s+([A-Z][A-Za-z0-9&'.-]{1,30}(?:\s+[A-Z0-9][A-Za-z0-9&'.-]{0,20}){0,2})/) ||
-    clean.match(/^([A-Z][A-Za-z0-9&'.-]{1,28})\s+(?:receipt|invoice|payment|order|charge)/i);
-  const vendor = (vendorMatch?.[1] || clean.split(/[:\-–—]/)[0] || "Expense").trim().slice(0, 50);
+    clean.match(/^([A-Z][A-Za-z0-9&'.-]{1,28})\s+(?:receipt|invoice|payment|order|charge)/i) ||
+    // "on fuel", "for lunch yesterday": most things people buy have no capital letter.
+    clean.match(/\b(?:at|on|for|to)\s+(?:the\s+|my\s+|some\s+|an?\s+)?([a-z][a-z0-9&'-]*(?:\s+(?!today|yesterday|this|last|at|on|for|from|with)[a-z0-9&'-]+){0,2})/i);
+  const vendor = (vendorMatch?.[1] || clean.split(/[:\-–—]/)[0] || "Expense").trim().slice(0, 50).replace(/^./, (c) => c.toUpperCase());
 
   const dateMatch = clean.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
-  const occurredAt = dateMatch ? `${dateMatch[1]}T12:00:00.000Z` : now.toISOString();
+  const occurredAt = dateMatch ? `${dateMatch[1]}T12:00:00.000Z` : new Date(now.getTime() - (/\byesterday\b/i.test(clean) ? 86_400_000 : 0)).toISOString();
 
   return {
     vendor,

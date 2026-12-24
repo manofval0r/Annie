@@ -58,3 +58,30 @@ it("sends quote requests only after a yes, once each, and names the one that fai
   await say(ask.followUps[0]);
   expect(sent).toHaveLength(2);
 });
+
+it("puts what they spent on the spending list, not into memory, and leaves questions alone", async () => {
+  const db = makeD1();
+  db.sql.exec("INSERT INTO users (id, email, name, created_at) VALUES ('usr-own','o@e.test','O','2026-01-01')");
+  const say = async (text: string) => ((await (await worker.fetch(new Request("https://annie.test/message", { method: "POST", headers: { "content-type": "application/json", cookie: `annie_session=${signSessionToken("usr-own")}` }, body: JSON.stringify({ text }) }), { DB: db } as never)).json()) as { reply: string }).reply;
+  expect(await say("I spent ₦4,500 at Shoprite")).toBe("Added **₦4,500** at **Shoprite** to your spending, under Groceries.");
+  expect(await say("i spent 2000 NGN on fuel yesterday")).toContain("at **Fuel**");
+  await say("I spent two hours on this");
+  await say("I spent $5 on what?");
+  const rows = db.sql.prepare("SELECT vendor, amount, currency FROM expense_ledger ORDER BY amount DESC").all().map((r) => ({ ...r }));
+  expect(rows).toEqual([{ vendor: "Shoprite", amount: 4500, currency: "NGN" }, { vendor: "Fuel", amount: 2000, currency: "NGN" }]);
+});
+
+it("answers plain Nigerian news from the papers' feeds, with no model", async () => {
+  Object.assign(process.env, { LLM_PROVIDER: "groq", GROQ_API_KEY: "k" });
+  const db = makeD1();
+  db.sql.exec("INSERT INTO users (id, email, name, created_at) VALUES ('usr-own','o@e.test','O','2026-01-01')");
+  const hosts: string[] = [];
+  globalThis.fetch = vi.fn(async (u: RequestInfo | URL) => {
+    hosts.push(new URL(String(u)).host);
+    return new Response('<rss version="2.0"><channel><title>N</title><item><title>Naira steadies</title><link>https://businessday.ng/a</link></item></channel></rss>', { headers: { "content-type": "application/rss+xml" } });
+  }) as typeof fetch;
+  const res = await worker.fetch(new Request("https://annie.test/message", { method: "POST", headers: { "content-type": "application/json", cookie: `annie_session=${signSessionToken("usr-own")}` }, body: JSON.stringify({ text: "Get me Nigerian politics news", timeZone: "Africa/Lagos" }) }), { DB: db } as never);
+  expect(((await res.json()) as { reply: string }).reply).toContain("Naira steadies");
+  expect(hosts).toContain("businessday.ng");
+  expect(hosts.some((h) => h.includes("groq"))).toBe(false);
+});
