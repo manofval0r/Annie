@@ -115,3 +115,11 @@ describe("when the model's reply is no use", () => {
     expect(none?.answer).not.toContain("[search]");
   });
 });
+
+it("does the looking up itself, whatever the model tries to hand on", async () => {
+  const log: string[] = [];
+  const out = await runAgent({ today: "2026-12-24", task: "which emails am I waiting on", tools: tools(log), call: script(['{"tool":"do","args":{"request":"Show unreplied emails from last week"}}', '{"tool":"email","args":{"query":"from:me newer_than:14d"}}', '{"tool":"final","args":{"answer":"One."}}']) });
+  expect(log).toEqual(["email:from:me newer_than:14d"]);
+  expect(out?.handoff).toBeUndefined();
+  expect(out?.answer).toBe("One.");
+});

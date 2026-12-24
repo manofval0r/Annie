@@ -1679,10 +1679,10 @@ async function runD1Pipeline(
           let token = await getGoogleTokenD1(db, userId, "google_gmail");
           if (!token) return "Gmail is not connected.";
           if (token.startsWith("sandbox")) return "Gmail is in demo mode, so there are no real emails to search.";
-          let hits = await searchGmailMessages(token, query, 6);
+          let hits = await searchGmailMessages(token, query, 10);
           if (hits === null) {
             token = (await refreshGoogleTokenD1(db, userId, "google_gmail")) || token;
-            hits = (await searchGmailMessages(token, query, 6)) ?? [];
+            hits = (await searchGmailMessages(token, query, 10)) ?? [];
           }
           const lines = hits.map((h) => {
             if (!mails.some((m) => m.id === h.id)) mails.push(h);
@@ -1691,7 +1691,7 @@ async function runD1Pipeline(
               ref = `E${[...shown.refs.keys()].filter((k) => k.startsWith("E")).length + 1}`;
               shown.refs.set(ref, { kind: "email", id: h.id, title: h.subject, from: h.from, when: h.date });
             }
-            return `${ref} | ${h.date} | ${h.from} | ${h.subject} | ${h.snippet}`;
+            return `${ref} | ${h.date} | ${h.from}${h.to ? ` to ${h.to}` : ""} | ${h.subject} | ${h.snippet}`;
           });
           return lines.length ? lines.join("\n") : `No emails matched "${query}".`;
         },

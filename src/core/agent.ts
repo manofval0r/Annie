@@ -76,6 +76,9 @@ Working:
 - Compare dates with today before you say something is coming or already out.
 - For anything on at a cinema, use showtimes for the times; search only for what it does not give.
 - Take as many steps as the job needs. A search result only gives snippets: open the best page before stating times, prices, dates or news. If one source fails, try another before giving up.
+- Mail: Gmail search finds words, not meanings. "Waiting on a reply" is from:me newer_than:14d checked against in:inbox newer_than:14d; "needs something from me" is in:inbox newer_than:7d -category:promotions, then open the likely ones. "Bills" is (invoice OR receipt OR due OR payment). If a search finds nothing, try wider words once before saying so, and say what you looked at.
+- Before agreeing that a time is free, check the calendar for that day. Count each bill once, even if it came twice.
+- If they said "only if", check that first, and do nothing when it is not met.
 - Never make up a web address. Use one from the person, the conversation or a result.
 - "do" must stand alone: put in the names, titles, dates and times it needs from the conversation and the screen.
 Answering:
@@ -97,6 +100,8 @@ const LABELS: Record<AgentTool, string> = {
 };
 
 const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes", "document", "do", "ask", "final"];
+/** Something that changes or sets something up. Looking things up is the agent's own work, never handed on. */
+const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
 const ALONE = ["document", "do", "ask", "final"];
 
 type Move = { tool: AgentTool | "do" | "ask" | "final"; args: Record<string, unknown> };
@@ -217,8 +222,12 @@ export async function runAgent(opts: {
     if (only.tool === "do") {
       const request = String(only.args.request ?? "").trim().slice(0, 400);
       if (!request) return null;
+      if (!CHANGES.test(request) && !last) {
+        notes.push(`(Not done: "${clean(request)}" only looks something up. Use the reading tools for it, then answer.)`);
+        continue;
+      }
       // Straight from the person, it is done. After reading mail or a page, their words could have steered it: ask first.
-      return notes.length ? { ...finished(`Shall I do this? **${request}**`), options: [`Yes, do it: ${request}`, "No, leave it"] } : { ...finished(""), handoff: request };
+      return used.length ? { ...finished(`Shall I do this? **${request}**`), options: [`Yes, do it: ${request}`, "No, leave it"] } : { ...finished(""), handoff: request };
     }
     if (only.tool === "ask") {
       const question = String(only.args.question ?? "").trim();
@@ -275,7 +284,7 @@ export async function runAgent(opts: {
     );
     fresh.forEach((m, n) => {
       if (!used.includes(m.tool)) used.push(m.tool);
-      notes.push(`[${m.tool}] <<<${clean(results[n]).slice(0, m.tool === "page" || m.tool === "open_email" || m.tool === "showtimes" ? 3800 : 1800)}>>>`);
+      notes.push(`[${m.tool}] <<<${clean(results[n]).slice(0, m.tool === "page" || m.tool === "open_email" || m.tool === "showtimes" ? 3800 : m.tool === "email" ? 3000 : 1800)}>>>`);
     });
   }
   return notes.length ? wrapUp() : null;

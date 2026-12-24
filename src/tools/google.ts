@@ -232,6 +232,7 @@ export async function deleteGoogleCalendarEvent(accessToken: string, eventId: st
 
 export interface GmailHit {
   id: string;
+  to?: string;
   from: string;
   subject: string;
   date: string;
@@ -247,11 +248,11 @@ export async function searchGmailMessages(token: string, query: string, limit = 
   const ids = (((await list.json()) as { messages?: Array<{ id?: string }> }).messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
   const hits = await Promise.all(
     ids.map(async (id) => {
-      const res = await get(`/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`).catch(() => null);
+      const res = await get(`/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date`).catch(() => null);
       if (!res?.ok) return null;
       const m = (await res.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
       const header = (n: string) => sanitiseExternalData(m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "").clean;
-      return { id, from: header("from").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), subject: header("subject").slice(0, 120), date: header("date").slice(0, 40), snippet: sanitiseExternalData(m.snippet ?? "").clean.slice(0, 160) };
+      return { id, to: header("to").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), from: header("from").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), subject: header("subject").slice(0, 120), date: header("date").slice(0, 40), snippet: sanitiseExternalData(m.snippet ?? "").clean.slice(0, 160) };
     })
   );
   return hits.filter((h): h is GmailHit => h !== null);
