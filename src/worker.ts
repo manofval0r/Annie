@@ -308,7 +308,6 @@ function syncEnv(env: WorkerEnv): void {
   }
 }
 
-
 function buildSuggestedFollowUps(intent: string, card: any, userText: string): string[] {
   if (intent === "gmail_check" || card?.type === "emails") {
     const first = card?.items?.[0];
@@ -1622,7 +1621,8 @@ async function runD1Pipeline(
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
   type Hit = { id: string; from: string; subject: string; date: string; snippet: string };
-  const tryAgent = async (mayHandOff = true) => {
+  let handedOver = false;
+  const tryAgent = async () => {
     const mails: Hit[] = [];
     const pages: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
     const dayMs = 24 * 3600_000;
@@ -1709,7 +1709,7 @@ async function runD1Pipeline(
     if (!agent) return null;
     if (agent.handoff) {
       // Theirs to do, now in words that stand alone: the ordinary tools take it from here, with their own checks.
-      if (!mayHandOff) return null;
+      handedOver = true;
       effectiveInput = agent.handoff;
       sanitised.clean = agent.handoff;
       return null;
@@ -1811,7 +1811,7 @@ async function runD1Pipeline(
 
   // Anything asked, rather than told, is answered by the agent: it reads the whole conversation and can look things up
   // in steps. The plain lists (unread mail, a day's calendar), the weather and small talk keep their quick paths.
-  if (mayUseAgent && !site && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
+  if (mayUseAgent && !handedOver && !site && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
     const before = effectiveInput;
     const done = await tryAgent();
     if (done) return done;

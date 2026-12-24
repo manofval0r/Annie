@@ -134,14 +134,15 @@ export function flagGuesses(answer: string, results: string): string {
 /** "【1†L1-L2】" and the like: marks a model leaves from its own notes, which mean nothing to a reader. */
 export const noMarks = (text: string) => text.replace(/\s?【[^】]{0,40}】/g, "").replace(/\s?\[\d+†[^\]]{0,30}\]/g, "");
 
-/** Whether an address was given to Annie, by the person or by a result, and is not one she made up. */
+const bare = (url: string) => url.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+
+/**
+ * Whether an address was given to Annie word for word, by the person or by a result. One she put together herself may
+ * not exist, and a line in an email could have her put the person's own words in it.
+ */
 function given(url: string, said: string): boolean {
-  try {
-    const host = new URL(/^https?:/i.test(url) ? url : `https://${url}`).hostname.toLowerCase().replace(/^www\./, "");
-    return host.includes(".") && said.toLowerCase().includes(host);
-  } catch {
-    return false;
-  }
+  const want = bare(url);
+  return want.includes(".") && (said.match(/[^\s<>()\[\]"'|]+/g) ?? []).some((w) => bare(w.replace(/[.,;:!?*]+$/, "")) === want);
 }
 
 const clean = (text: string) => text.replace(/<<<|>>>/g, "");

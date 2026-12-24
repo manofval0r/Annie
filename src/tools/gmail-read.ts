@@ -1,7 +1,5 @@
 import { Buffer } from "node:buffer";
-import { ensurePlanTables } from "../core/plans.js";
 
-type Db = Parameters<typeof ensurePlanTables>[0];
 export interface GmailPart {
   mimeType?: string;
   body?: { data?: string };
@@ -47,16 +45,4 @@ export function emailText(payload: GmailPart | undefined): string {
       .replace(/&nbsp;/g, " ")
       .replace(/&amp;/g, "&");
   return text.replace(/https?:\/\/\S{60,}/g, "(link)").replace(/\s+/g, " ").trim();
-}
-
-/** Remembers the list just shown, so "the second email" means something. */
-export async function rememberShown(db: Db, userId: string, ids: string[]): Promise<void> {
-  await ensurePlanTables(db);
-  await db.prepare("INSERT INTO shown_emails (user_id, ids) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET ids = excluded.ids").bind(userId, JSON.stringify(ids)).run();
-}
-
-export async function shownEmails(db: Db, userId: string): Promise<string[]> {
-  await ensurePlanTables(db);
-  const row = await db.prepare("SELECT ids FROM shown_emails WHERE user_id = ?").bind(userId).first<{ ids: string }>();
-  return row ? (JSON.parse(row.ids) as string[]) : [];
 }

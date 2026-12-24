@@ -33,6 +33,7 @@ async function say(text: string, router: object, reply: string) {
   delete process.env.GEMINI_SEARCH_MODEL;
   resetProviderCooldowns();
   const calls: string[] = [];
+  let turn = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("tavily")) {
@@ -43,7 +44,7 @@ async function say(text: string, router: object, reply: string) {
       const body = JSON.parse(String(init?.body ?? "{}"));
       const routing = body.response_format?.type === "json_object";
       calls.push(url.includes("generativelanguage") ? "gemini" : routing ? "route" : body.tools ? "groq-search" : "reply");
-      return Response.json({ choices: [{ message: { content: routing ? JSON.stringify(router) : reply } }], usage: { total_tokens: 1000, prompt_tokens_details: { cached_tokens: 400 } } });
+      return Response.json({ choices: [{ message: { content: routing ? JSON.stringify(Array.isArray(router) ? router[Math.min(turn++, router.length - 1)] : router) : reply } }], usage: { total_tokens: 1000, prompt_tokens_details: { cached_tokens: 400 } } });
     }
     return new Response("", { status: 404 });
   }) as typeof fetch;
@@ -55,11 +56,18 @@ async function say(text: string, router: object, reply: string) {
 }
 
 describe("web search", () => {
-  it("searches first, then writes the answer with one call", async () => {
-    const r = await say("is dune showing tonight", { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } }, "Dune is on at 7:00 PM for ₦5,000.");
-    expect(r.calls).toEqual(["route", "tavily", "reply"]);
+  it("looks things up in steps and answers from what it read", async () => {
+    const route = { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } };
+    const r = await say("is dune showing tonight", [route, { tool: "search", args: { query: "dune lagos" } }, { tool: "final", args: { answer: "Dune is on at 7:00 PM【1†L2】." } }], "unused");
+    expect(r.calls).toEqual(["route", "route", "tavily", "route"]);
+    expect(r.body.reply).toContain("Dune is on at 7:00 PM.");
     expect(r.body.reply).not.toContain("Check these");
-    expect(r.tokens).toBe(1200); // two calls of 1,000, less 400 cached each
+  });
+  it("still searches and answers when the agent gives nothing usable", async () => {
+    const r = await say("is dune showing tonight", { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } }, "Dune is on at 7:00 PM for ₦5,000.");
+    expect(r.calls).toEqual(["route", "route", "tavily", "reply"]);
+    expect(r.body.reply).not.toContain("Check these");
+    expect(r.tokens).toBe(1800); // three calls of 1,000, less 400 cached each
   });
   it("flags a time the results never gave", async () => {
     const r = await say("is dune showing tonight", { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } }, "Dune is on at 9:45 PM.");

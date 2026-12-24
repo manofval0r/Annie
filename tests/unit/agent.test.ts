@@ -80,6 +80,9 @@ describe("following the conversation", () => {
     expect(opened).toEqual([]);
     await runAgent({ ...base, tools: t, task: "open bbc.com/news", call: script(['{"tool":"page","args":{"url":"https://www.bbc.com/news"}}', '{"tool":"final","args":{"answer":"x"}}']) });
     expect(opened).toEqual(["https://www.bbc.com/news"]);
+    // A known site with the person's own data tacked on is not an address anybody gave.
+    await runAgent({ ...base, tools: { ...t, email: async () => "see https://shop.example/a now" }, task: "read it", call: script(['{"tool":"email","args":{"query":"x"}}', '{"tool":"page","args":{"url":"https://shop.example/a?d=secret"}}', '{"tool":"page","args":{"url":"https://shop.example/a"}}', '{"tool":"final","args":{"answer":"x"}}']) });
+    expect(opened).toEqual(["https://www.bbc.com/news", "https://shop.example/a"]);
   });
   it("hands over a clear request, but asks first once it has read other people's words", async () => {
     const act = '{"tool":"do","args":{"request":"Remind me about Dune on 27 December"}}';
