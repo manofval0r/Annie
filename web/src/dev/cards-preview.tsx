@@ -31,7 +31,7 @@ const settings = new URLSearchParams(location.search).has("settings");
 if (settings) {
   const DATA: Record<string, unknown> = {
     "/api/usage": { plan: "base", owner: false, day: { used: 31200, limit: 80000, resetsAt: at(24) }, week: { used: 98000, limit: 400000, resetsAt: at(24) } },
-    "/api/about": { city: "Lagos", cinema: "" },
+    "/api/about": { state: "Lagos", city: "", cinema: "" },
     "/api/preferences/quiet-hours": { quietEnabled: true, quietStart: 22, quietEnd: 7 },
     "/api/digest/preferences": { preferences: [{ section: "spending", muted: 1, snoozedUntil: null }] },
     "/api/logins": { logins: [{ site: "jumia.com.ng", username: "tola@example.com", savedAt: at(8) }] },
@@ -55,7 +55,7 @@ const attach = new URLSearchParams(location.search).has("attach");
 
 createRoot(document.getElementById("root")!).render(
   attach ? <Attach /> :
-  settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
+  settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} onNamed={none} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
   <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
     <ProgressSteps steps={[{ label: "Checking your calendar", state: "done" }, { label: "Finding related emails", state: "doing" }, { label: "Making the document", state: "waiting" }]} />
     <ProgressSteps steps={[{ label: "Searching the web", state: "done" }]} />
