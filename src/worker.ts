@@ -1837,6 +1837,7 @@ async function runD1Pipeline(
     const before = effectiveInput;
     const done = await tryAgent();
     if (done) return done;
+    console.info(`agent passed on: ${parsed.intent}${effectiveInput !== before ? ", handed over" : ""}`);
     if (effectiveInput !== before) {
       parsed = await understand();
       // It asked the ordinary tools to look something up, and they would only list it: the question is still the agent's.

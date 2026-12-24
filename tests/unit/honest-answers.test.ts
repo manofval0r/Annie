@@ -77,3 +77,8 @@ it("asks another host when Groq refuses its own model's reply", async () => {
     expect(groq).toBe(1);
   } finally { globalThis.fetch = real; process.env = env; useAiBinding(undefined as never); }
 });
+
+it("does not doubt a time they gave without am or pm", () => {
+  expect(flagGuesses("You are busy until 4:30 PM.", "a call between 3 and 4:30. Can I?")).toBe("You are busy until 4:30 PM.");
+  expect(flagGuesses("It starts at 4:30 PM.", "starts 4:30am, 14:30")).toContain("Check these");
+});

@@ -129,3 +129,16 @@ it("does not copy an old reply out of the conversation", async () => {
   const out = await runAgent({ today: "d", task: "which emails am I waiting on", talk: `Them: x\nYou: ${old}`, tools: tools([]), call: script(['{"tool":"email","args":{"query":"from:me"}}', JSON.stringify({ tool: "final", args: { answer: old } }), '{"tool":"final","args":{"answer":"Lyric has not replied."}}']) });
   expect(out?.answer).toBe("Lyric has not replied.");
 });
+
+it.each([
+  ['{"calendar":{"range":"tomorrow"}}'],
+  ['{"name":"calendar","arguments":{"range":"tomorrow"}}'],
+  ['{"tool":"calendar","range":"tomorrow"}'],
+  ['{"tools":[{"calendar":{"range":"tomorrow"}}]}'],
+  ['{"thought":"look first"}'],
+])("reads a move in another shape: %s", async (first) => {
+  const log: string[] = [];
+  const out = await runAgent({ today: "d", task: "am I free tomorrow", tools: tools(log), call: script([first, ...(first.includes("thought") ? ['{"tool":"calendar","args":{"range":"tomorrow"}}'] : []), '{"answer":"Yes, you are free."}']) });
+  expect(log).toEqual(["calendar:tomorrow"]);
+  expect(out?.answer).toBe("Yes, you are free.");
+});

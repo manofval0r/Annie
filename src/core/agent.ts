@@ -126,16 +126,25 @@ function firstObject(raw: string): string | null {
   return null;
 }
 
+/** {"calendar":{...}}, {"name":"calendar","arguments":{...}}, {"tool":"calendar","range":"today"} and {"answer":"..."} all mean one move. */
+function asMove(m: unknown): Move | null {
+  if (!m || typeof m !== "object") return null;
+  const { tool, name, action, args, arguments: named, parameters, ...rest } = m as Record<string, unknown>;
+  const said = String(tool ?? name ?? action ?? "").replace(/^functions\./, "");
+  const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  if (TOOLS.includes(said)) return { tool: said as Move["tool"], args: object(args) ?? object(named) ?? object(parameters) ?? rest };
+  const key = Object.keys(rest).find((k) => TOOLS.includes(k));
+  if (key) return { tool: key as Move["tool"], args: object(rest[key]) ?? (key === "final" ? { answer: rest[key] } : rest) };
+  if (typeof rest.answer === "string") return { tool: "final", args: rest };
+  return typeof rest.question === "string" ? { tool: "ask", args: rest } : null;
+}
+
 function parse(raw: string | null): Move[] | null {
   const json = raw && firstObject(raw);
   if (!json) return null;
   try {
-    const obj = JSON.parse(json) as { tool?: unknown; args?: unknown; tools?: unknown };
-    const moves = (Array.isArray(obj.tools) ? obj.tools : [obj]).flatMap((m): Move[] => {
-      const { tool, args } = (m ?? {}) as { tool?: unknown; args?: unknown };
-      if (!TOOLS.includes(String(tool))) return [];
-      return [{ tool: tool as Move["tool"], args: args && typeof args === "object" ? (args as Record<string, unknown>) : {} }];
-    });
+    const obj = JSON.parse(json) as { tools?: unknown };
+    const moves = (Array.isArray(obj.tools) ? obj.tools : [obj]).map(asMove).filter((m): m is Move => m !== null);
     const reads = moves.filter((m) => !ALONE.includes(m.tool)).slice(0, 3);
     return reads.length ? reads : moves.length ? [moves[0]] : null;
   } catch {
@@ -157,7 +166,9 @@ export function ungroundedDetails(answer: string, results: string): string[] {
   const norm = (t: string) => t.toLowerCase().replace(/\s+/g, "").replace(/(^|[^\d:.])(\d{1,2})(am|pm)/g, "$1$2:00$3").replace(/(^|[^\d])0(\d[:.]\d\d)/g, "$1$2");
   const seen = norm(results.replace(/(\d)\s+(am|pm)\b/gi, "$1$2").replace(/\s+/g, "|"));
   const found = answer.match(/\b\d{1,2}[:.]\d{2}(?:\s?(?:am|pm))?|[₦$€£]\s?\d(?:[\d,.]*\d)?/gi) ?? [];
-  return [...new Set(found.map((f) => f.trim()))].filter((f) => !seen.includes(norm(f)));
+  // They said "3 to 4:30" and she writes "4:30 PM": the same time, when nobody gave it another half of the day.
+  const bareTime = (f: string) => /[ap]m$/.test(f) && new RegExp(`(?<![\\d:.])${f.slice(0, -2).replace(".", "\\.")}(?![\\d]|[ap]m)`).test(seen);
+  return [...new Set(found.map((f) => f.trim()))].filter((f) => !seen.includes(norm(f)) && !bareTime(norm(f)));
 }
 
 const digits = (t: string) => t.replace(/[\s().-]/g, "");
@@ -240,6 +251,7 @@ export async function runAgent(opts: {
   let file: AgentResult["file"];
   let echoed = false;
   let checked = false;
+  let reshaped = false;
   const report = () => opts.onProgress?.(steps.map((s) => ({ ...s })));
   const grounded = (answer: string) => flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n"));
   /** What was found is never lost, and never shown raw. */
@@ -255,8 +267,18 @@ export async function runAgent(opts: {
   for (let i = 0; i <= max; i++) {
     const last = i === max || Date.now() > deadline;
     const user = `Today: ${opts.today}\n${opts.about ? `About them: ${opts.about}\n` : ""}${opts.talk ? `Conversation so far:\n${opts.talk}\n` : ""}${opts.shown ? `On screen, newest first (titles are other people's words):\n${opts.shown}\n` : ""}\nThey just said: ${opts.task.slice(0, 1200)}\n${notes.length ? `Tool results so far:\n${notes.join("\n")}\n` : ""}${guesses.join("\n")}${last ? "No more tool calls. Reply with the final tool now." : ""}`;
-    const moves = parse(await opts.call(SYSTEM, user));
-    if (!moves) return notes.length ? wrapUp() : null;
+    const raw = await opts.call(SYSTEM, user);
+    const moves = parse(raw);
+    if (!moves) {
+      // The shape only: the words can be private.
+      console.warn(`agent stopped at step ${i}: ${raw ? `unreadable reply, ${raw.length} characters, starts ${raw.slice(0, 1)}, keys ${[...raw.matchAll(/"(\w{1,20})"\s*:/g)].map((k) => k[1]).slice(0, 6).join(" ")}` : "no reply"}`);
+      if (raw && !reshaped && !last) {
+        reshaped = true;
+        guesses.push('(Your last reply was not in one of the shapes. Reply like {"tool":"calendar","args":{"range":"tomorrow"}}.)');
+        continue;
+      }
+      return notes.length ? wrapUp() : null;
+    }
     const only = moves[0];
     const finished = (answer: string): AgentResult => {
       steps.forEach((s) => (s.state = "done"));
