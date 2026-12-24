@@ -33,6 +33,7 @@ class PreviewActivity : ComponentActivity() {
         super.onCreate(state)
         Prefs.init(this)
         enableEdgeToEdge()
+        intent.getStringExtra("theme")?.let { Prefs.theme = it }   // --es theme light
         val at = intent.getIntExtra("at", 0)
         // --es pin 1 : asks the launcher for the Yes or no widget, with a made-up request on it. Nothing is sent: it is not a real id.
         if (intent.hasExtra("pin")) {

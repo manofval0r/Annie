@@ -345,7 +345,8 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
         }
         "watcher" => {
             c.title = format!("Watching {}", v.text("domain"));
-            c.note = v.text("label");
+            // Without a name of its own, the label is the request or the title again.
+            c.note = v.filled("label").filter(|l| !l.starts_with("Watch ") && !l.contains("://")).unwrap_or_default();
             c.rows.extend(v.filled("was").map(|t| row("Was", t)));
             c.rows.extend(v.filled("now").map(|t| row("Now", t)));
             c.rows.extend(v.filled("lastCheckedAt").map(|at| Row { at: Some(at), ..row("Last checked", "") }));
