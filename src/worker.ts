@@ -3,7 +3,7 @@ import { flagGuesses, needsAgent, noMarks, runAgent, type AgentStep } from "./co
 import { leaveBy, nextEvent, savedPlaceFor, skyOf } from "./core/glance.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
-import { aboutMe, saveAboutMe } from "./core/plans.js";
+import { aboutMe, homeOf, saveAboutMe } from "./core/plans.js";
 import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
@@ -96,7 +96,7 @@ import { dayStart as localDayStart } from "./core/zone.js";
 import {
   compileAutomationWithLlm,
   enrichLocalSearchQuery,
-  generateQuickReply,
+  generateQuickReply, upcomingDays,
   parseIntentDeterministic,
   parseIntent,
   callJsonModel,
@@ -761,7 +761,7 @@ async function openGmail(db: D1Database, userId: string, id: string): Promise<{ 
 export function asksForMore(intent: string, params: Record<string, unknown>, text: string): boolean {
   const steps = params.steps === true;
   // "Remind me about it": the agent knows what "it" is, and hands the reminder on by its name.
-  if (intent === "schedule_reminder") return /^(?:about\s+)?(?:it|that|this|them|those|these|(?:that|this|the \w+) one)$/i.test(String(params.title ?? "").trim());
+  if (intent === "schedule_reminder") return /\bremind me\s+(?:about|of|to (?:see|watch|do|check))\s+(?:it|that|this|them|these|those)\b/i.test(text) || /^(?:about\s+)?(?:it|that|this|them|those|these|(?:that|this|the \w+) one)$/i.test(String(params.title ?? "").trim());
   // "Check my email about the trip and remind me on Monday" needs the email read before there is anything to remind about.
   if (intent === "gmail_check" && /\band\s+(?:then\s+)?(?:remind|schedule|add|put)\b/i.test(text)) return true;
   if (parseWeatherQuestion(text)) return false;
@@ -1463,8 +1463,8 @@ async function runD1Pipeline(
     // non-fatal
   }
   // Messages older than what the model is already shown are searched for this one's words.
-  const about = await aboutMe(db, userId).catch(() => ({ city: "", cinema: "" }));
-  if (about.city) homeLocation = about.city;
+  const about = await aboutMe(db, userId).catch(() => ({ state: "", city: "", cinema: "" }));
+  homeLocation = homeOf(about) || homeLocation;
   const recentSince = oldestShown ?? now.toISOString();
   // The very emails and pages last shown, so "the Rive email" is looked up here and not searched for.
   const screen = await onScreen(db as never, userId, now).catch(() => [] as Shown[][]);
@@ -1654,7 +1654,7 @@ async function runD1Pipeline(
       talk,
       shown: shown.text,
       about: [homeLocation ? `lives in ${homeLocation}` : "", about.cinema ? `usual cinema ${about.cinema}` : "", connectedProviders.length ? `connected: ${connectedProviders.join(", ")}` : "nothing connected yet", conversationCtx.memory].filter(Boolean).join("; "),
-      today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
+      today: `${now.toLocaleDateString("en-CA", { timeZone })}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone}). The next 7 days: ${upcomingDays(now.toLocaleDateString("en-CA", { timeZone }))}`,
       call: (system, user) => callJsonModel(system, user, undefined, meter, true),
       write: async (request, used) => (await generateQuickReply(request, { ...conversationCtx, history: [], personal: used.some((u) => u === "email" || u === "open_email" || u === "calendar") }))?.text ?? null,
       maxMs: extra.maxMs,
@@ -6208,8 +6208,8 @@ app.get("/api/about", async (c) => {
 app.put("/api/about", async (c) => {
   const uid = sessionUserId(c);
   if (!uid) return c.json({ error: "Sign in first" }, 401);
-  const body = await c.req.json<{ city?: unknown; cinema?: unknown }>().catch(() => null);
-  if (!body) return c.json({ error: "Send city or cinema" }, 400);
+  const body = await c.req.json<{ state?: unknown; city?: unknown; cinema?: unknown }>().catch(() => null);
+  if (!body) return c.json({ error: "Send state, city or cinema" }, 400);
   return c.json(await saveAboutMe(c.env.DB, uid, body));
 });
 

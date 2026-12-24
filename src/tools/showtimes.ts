@@ -49,12 +49,17 @@ const TIME = /\b\d{1,2}[:.]\d{2}\s?(?:am|pm)?\b/i;
 
 /** The lines a cinema's page gives for one film: its times, up to where the next film starts. Null if it is not listed. */
 export function filmTimes(page: string, film: string): string | null {
-  const want = plain(film);
+  // "Dune: Part Two" or "Dune (2026)" is still the Dune that is on: the exact title first, then its main name.
+  const main = plain(film.split(/[:(–]| - |\bpart\b/i)[0]);
+  return timesOf(page, plain(film)) ?? (main.length > 2 ? timesOf(page, main) : null);
+}
+
+function timesOf(page: string, want: string): string | null {
   if (!want) return null;
   const lines = page.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = plain(lines[i]);
-    if (!line.includes(want) || line.length > want.length + 40) continue;
+    if (!` ${line} `.includes(` ${want} `) || line.length > want.length + 40) continue;
     const block: string[] = [];
     for (let n = i + 1; n < Math.min(lines.length, i + 60); n++) {
       if (/^## /.test(lines[n]) && block.some((b) => TIME.test(b))) break;
@@ -66,7 +71,7 @@ export function filmTimes(page: string, film: string): string | null {
       .filter((b) => TIME.test(b) || /to be updated|showtime|sold out|^\W*(?:mon|tue|wed|thu|fri|sat|sun)/i.test(b))
       .map((b) => b.replace(/\b(?:morning|afternoon|evening|night) show\b/gi, "").replace(/\s+/g, " ").replace(/^[-#\s]+/, "").trim());
     const kept = [...new Set(said.flatMap((b) => (/^(?:\d{1,2}[:.]\d{2}\s?)+$/.test(b) ? b.split(" ") : [b])))].filter(Boolean);
-    if (kept.some((b) => TIME.test(b) || /to be updated/i.test(b))) return kept.join(" ").slice(0, 400);
+    if (kept.some((b) => TIME.test(b) || /to be updated/i.test(b))) return `"${lines[i].replace(/^[-#\s]+/, "").trim()}" ${kept.join(" ").slice(0, 400)}`;
   }
   return null;
 }
@@ -101,7 +106,7 @@ export async function showtimes(film: string, place: string, now: Date, timeZone
         const page = await read(v.url, { maxChars: 60_000 });
         if (!film.trim()) return `${v.name}: now showing ${filmsOn(page.text).join(", ") || "nothing I could read"} (${v.url})`;
         const times = filmTimes(page.text, film);
-        return times ? `${v.name}: ${datedDays(times, today)} (${v.url})` : `${v.name}: ${film} is not listed (${v.url})`;
+        return times ? `${v.name}: ${datedDays(times, today)} (${v.url})` : `${v.name}: ${film} is not listed; showing ${filmsOn(page.text).join(", ") || "nothing I could read"} (${v.url})`;
       } catch {
         return `${v.name}: its page did not open just now (${v.url})`;
       }

@@ -7,8 +7,8 @@ const genesis = `<h3>AVENGERS: DOOMSDAY</h3><p>Heroes must unite</p><div>09:55</
 
 describe("cinema times", () => {
   it("reads one film's times and stops at the next film", () => {
-    expect(filmTimes(pageWords(silverbird), "avengers doomsday")).toBe("Showtime: FRI-WED: To be updated 25th December THUR: 12:30pm 3:30pm 6:30pm 9:30pm");
-    expect(filmTimes(pageWords(genesis), "Avengers Doomsday")).toBe("09:55 12:45");
+    expect(filmTimes(pageWords(silverbird), "avengers doomsday")).toBe('"Avengers: Doomsday" Showtime: FRI-WED: To be updated 25th December THUR: 12:30pm 3:30pm 6:30pm 9:30pm');
+    expect(filmTimes(pageWords(genesis), "Avengers Doomsday")).toBe('"AVENGERS: DOOMSDAY" 09:55 12:45');
     expect(filmTimes(pageWords(genesis), "Wicked")).toBeNull();
     expect(filmsOn(pageWords(genesis))).toEqual(["AVENGERS: DOOMSDAY", "DUNE PART 3"]);
   });
