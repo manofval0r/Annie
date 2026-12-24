@@ -119,6 +119,17 @@ const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes",
 /** Something that changes or sets something up. Looking things up is the agent's own work, never handed on. */
 const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|convert|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
 /** Asking whether they have the time for something. */
+/** A question about what is in their own calendar or mail. Plain chat sees neither, and would make something up. */
+export function asksOwn(text: string): "calendar" | "mail" | null {
+  const t = text.trim();
+  if (!/\?|\b(?:what|when|who|which|do i|have i|am i|is there|are there|any|show|check|tell me|list|read)\b/i.test(t) || /\bhow (?:do|can|should|would) (?:i|you|we)\b|\b(?:write|draft|compose|remind me)\b/i.test(t)) return null;
+  if (FREE.test(t) || /\b(?:my|the) (?:calendar|schedule|agenda|diary|meetings?|appointments?)\b|\b(?:do i have|have i got|i have|i've got|i got)\b.{0,40}\b(?:meetings?|appointments?|events?|calendar|planned|scheduled|on (?:today|tomorrow|tonight|this week))\b|\bany (?:meetings?|appointments?|events?)\b.{0,20}\b(?:today|tomorrow|tonight|this week|calendar)\b/i.test(t)) return "calendar";
+  return /\bmy (?:e-?mails?|inbox|gmail|mail)\b|\b(?:any|new|unread) (?:new |unread )?e-?mails?\b/i.test(t) ? "mail" : null;
+}
+
+/** "So did you book it?" What was really done is on record, so it is never left to a guess. */
+export const DID_YOU = /^\s*(?:(?:so|ok(?:ay)?|wait|and|but)[,\s]+)*(?:did|have) you\b.*\b(book|booked|pay|paid|buy|bought|order|ordered|reserve|reserved|send|sent)\b/i;
+
 export const FREE = /\b(?:am i|are we|will i be|i'm|i am) (?:\w+ )?(?:free|busy|available)\b|\bcan i (?:do|make|take|fit|join|attend)\b.{0,30}\?|\b(?:clash|conflict)\b/i;
 const ALONE = ["document", "connect", "do", "ask", "final"];
 

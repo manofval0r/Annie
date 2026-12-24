@@ -1007,6 +1007,21 @@ export function applyAutomationPatch(
  * Respectful OpenStreetMap Nominatim geocoder (called only on D1 geocode_cache miss,
  * compliant with Nominatim <= 1 req/s & descriptive User-Agent policy).
  */
+export async function placesNear(kind: string, lat: number, lon: number): Promise<Array<{ name: string; lat: number; lon: number }>> {
+  const box = [lon - 0.015, lat + 0.015, lon + 0.015, lat - 0.015].map((n) => n.toFixed(4)).join(",");
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&bounded=1&viewbox=${box}&q=${encodeURIComponent(kind)}`, {
+    headers: { "User-Agent": "Annie-LifeAdmin/1.0 (https://anny-bre.pages.dev)" },
+    signal: AbortSignal.timeout(6_000),
+    redirect: "manual",
+  }).catch(() => null);
+  if (!res?.ok) return [];
+  const rows = (await res.json().catch(() => [])) as Array<{ lat?: string; lon?: string; display_name?: string; type?: string }>;
+  return (Array.isArray(rows) ? rows : [])
+    .filter((r) => r.type === kind && Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
+    .slice(0, 3)
+    .map((r) => ({ name: sanitiseExternalData((r.display_name ?? kind).split(",").slice(0, 3).join(",")).clean.slice(0, 80), lat: Number(r.lat), lon: Number(r.lon) }));
+}
+
 export async function geocodePlaceNominatim(
   query: string
 ): Promise<{ lat: number; lon: number; displayName: string } | null> {

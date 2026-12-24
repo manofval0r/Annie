@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import { needsAgent } from "../../src/core/agent.js";
+import { asksOwn, needsAgent } from "../../src/core/agent.js";
 import { signSessionToken } from "../../src/core/session.js";
 import { resetProviderCooldowns } from "../../src/llm/provider.js";
 import { askedSpending, spentSaid } from "../../src/tools/expenses.js";
@@ -97,6 +97,7 @@ function start() {
 
 it("adds up only what is on the spending list, in its own currency", async () => {
   const { say } = start();
+  globalThis.fetch = vi.fn(async () => new Response("{}", { status: 503 })) as typeof fetch;
   expect((await say("How much have I spent this month?")).reply).toContain("You have not told me about any spending this month");
   await say("I spent 4500 on lunch today");
   await say("Just paid ₦12,000 for fuel");
@@ -136,4 +137,45 @@ it("says so when a day looks empty only because no calendar is connected, and hi
   expect(out.reply).toContain("There are no events tomorrow.");
   expect(out.reply).toContain("Google Calendar is not connected");
   expect(out.followUps).toEqual(["Remind me at 9am"]);
+});
+
+it("never lets plain chat answer for a calendar or mailbox it cannot see", async () => {
+  Object.assign(process.env, { LLM_PROVIDER: "groq", GROQ_API_KEY: "k" });
+  const { sql, say } = start();
+  const invented = "Your calendar shows a meeting at 10 AM with the Lagos team.";
+  // The agent's model is resting; the small one is not, and makes a day up.
+  globalThis.fetch = vi.fn(async (u: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(u).includes("groq")) return new Response("{}", { status: 404 });
+    const body = String(init?.body ?? "");
+    if (body.includes("gpt-oss-120b")) return new Response("{}", { status: 429 });
+    return Response.json({ choices: [{ message: { content: body.includes("json_object") ? JSON.stringify({ intent: "help", confidence: 0.9, params: { reply: invented } }) : invented } }] });
+  }) as typeof fetch;
+  const day = (await say("Is it going to rain in Ibadan tomorrow, and what have I got on my calendar?")).reply;
+  expect(day).not.toContain("Lagos team");
+  expect(day).toMatch(/connect/i);
+  expect(day).toContain("could only check your calendar");
+  const mail = (await say("Do I have any new emails, and is there news of the strike?")).reply;
+  expect(mail).not.toContain("Lagos team");
+  expect(mail).toMatch(/connect/i);
+  expect((await say("So did you book it for me?")).reply).toMatch(/^No, I have not\./);
+  sql.exec("INSERT INTO approvals (id, run_id, user_id, action, used, created_at) VALUES ('a','r','usr-own','send_gmail_reply',1,'2026-12-24')");
+  expect((await say("So did you send it?")).reply).toContain("I will not guess");
+});
+
+it("tells a question about their own things from talk about calendars", () => {
+  for (const yes of ["what have I got on my calendar?", "Do I have any meetings tomorrow", "Am I free on Friday?", "what's on my schedule today"]) expect(asksOwn(yes), yes).toBe("calendar");
+  for (const yes of ["any new emails?", "check my inbox"]) expect(asksOwn(yes), yes).toBe("mail");
+  for (const no of ["How do I share my calendar?", "Write an email to my boss", "What is a leap year?", "My calendar is a mess", "What are good questions for a meeting?"]) expect(asksOwn(no), no).toBeNull();
+});
+
+it("uses the second map when the first is busy", async () => {
+  const { say } = start();
+  globalThis.fetch = vi.fn(async (u: RequestInfo | URL) => {
+    const s = String(u);
+    if (s.includes("bounded=1")) return Response.json([{ lat: "6.49", lon: "3.38", type: "pharmacy", display_name: "HealthPlus, Tapa Street, Yaba, Lagos" }, { lat: "6.49", lon: "3.38", type: "bus_stop", display_name: "Pharmacy Bus Stop" }]);
+    return s.includes("nominatim") ? Response.json([{ lat: "6.51", lon: "3.37", display_name: "Yaba" }]) : new Response("", { status: 502 });
+  }) as typeof fetch;
+  const out = (await say("pharmacies in Yaba")).reply;
+  expect(out).toContain("HealthPlus, Tapa Street");
+  expect(out).not.toContain("Bus Stop");
 });
