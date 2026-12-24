@@ -12,8 +12,8 @@ export const TALKS = [
     ["Tell me when avengers doomsday comes out, if it already has, where and when can I watch it in lagos", /\d{1,2}[:.]\d{2}/, /not (?:yet )?(?:been )?released|Autopilot/i],
     ["What about silverbird ikeja city mall?", /12:30/, /could ?n.t|cannot find/i],
     ["Saturday?", /not (?:yet )?(?:been )?(?:posted|published|updated|available|listed|announced)|to be updated|have ?n.t|has ?n.t|yet/i, /weather/i],
-    ["and dune, at the same place", /1:20|dune/i, /avengers[^.]*1:20/i],
-    ["remind me about it tomorrow at 10am", /dune|remind/i, /what should/i],
+    ["and dune, at the same place", /1:20/, /avengers[^.]*1:20/i],
+    ["remind me about it tomorrow at 10am", /dune/i, /what should|\*\*it\*\*/i],
   ]],
   ["news", [
     ["Open BBC.com/news and tell me the top headline", /ceasefire|BBC/i, /lagos|cinema/i],
@@ -44,7 +44,7 @@ for (const [name, talk] of TALKS.filter(([n]) => n.includes(only))) {
   console.log(`\n=== ${name}`);
   for (const [say, must, mustNot] of talk) {
     const at = Date.now();
-    const res = await fetch(`${base}/api/message`, { method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ text: say, timezone: "Africa/Lagos" }), signal: AbortSignal.timeout(110_000) }).catch((e) => new Response(String(e), { status: 599 }));
+    const res = await fetch(`${base}/message`, { method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ text: say, timezone: "Africa/Lagos" }), signal: AbortSignal.timeout(110_000) }).catch((e) => new Response(String(e), { status: 599 }));
     const set = res.headers.getSetCookie?.() ?? [];
     if (set.length) cookie = set.map((c) => c.split(";")[0]).join("; ");
     const body = await res.json().catch(() => ({}));

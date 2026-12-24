@@ -656,6 +656,8 @@ export interface ConversationContext {
   shown?: string;
   /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
   memory?: string;
+  /** Holds their mail or calendar: never goes to Gemini, whose free plan may learn from it and have people read it. */
+  personal?: boolean;
   /** Adds up what this turn's model calls cost. */
   meter?: Meter;
   /** From #short or #detail. */
@@ -1593,7 +1595,7 @@ export async function generateQuickReply(
   }
 
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (geminiKey && !isCoolingDown("gemini")) {
+  if (geminiKey && !ctx?.personal && !isCoolingDown("gemini")) {
     const model = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
     try {
       const contents = [

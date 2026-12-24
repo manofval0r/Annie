@@ -71,13 +71,29 @@ export function filmTimes(page: string, film: string): string | null {
   return null;
 }
 
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** "THUR: 12:30pm" becomes "Thursday 24 December (today): 12:30pm", so nobody has to work out the date. */
+export function datedDays(times: string, today: Date): string {
+  const name = (d: string) => {
+    const ahead = (DAYS.indexOf(d.slice(0, 3).toLowerCase()) - today.getUTCDay() + 7) % 7;
+    const on = new Date(today.getTime() + ahead * 86_400_000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+    return ahead === 0 ? `${on} (today)` : on;
+  };
+  const day = "(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*";
+  return times.replace(new RegExp(`\\b(${day})(?:\\s*(-|to|–|&|,)\\s*(${day}))?\\s*:`, "gi"), (_, a: string, sep?: string, b?: string) => `${name(a)}${b ? (sep === "&" || sep === "," ? " and " : " to ") + name(b) : ""}:`);
+}
+
 /** The films on a cinema's page: the headings that have times under them. */
 export function filmsOn(page: string): string[] {
   return [...new Set(page.split(/\n(?=## )/).filter((b) => TIME.test(b)).map((b) => b.match(/^## (.{2,70})$/m)?.[1].trim() ?? ""))].filter(Boolean).slice(0, 14);
 }
 
 /** Every listed time for a film near a place, or what is on when no film is named. */
-export async function showtimes(film: string, place: string, today: string, read: typeof readPage = readPage): Promise<string> {
+export async function showtimes(film: string, place: string, now: Date, timeZone: string, read: typeof readPage = readPage): Promise<string> {
+  // The date where they are, held as midnight UTC so day sums cannot slip.
+  const today = new Date(`${now.toLocaleDateString("en-CA", { timeZone })}T00:00:00Z`);
+  const clock = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone });
   const venues = venuesFor(place).slice(0, 6);
   const found = await Promise.all(
     venues.map(async (v) => {
@@ -85,14 +101,14 @@ export async function showtimes(film: string, place: string, today: string, read
         const page = await read(v.url, { maxChars: 60_000 });
         if (!film.trim()) return `${v.name}: now showing ${filmsOn(page.text).join(", ") || "nothing I could read"} (${v.url})`;
         const times = filmTimes(page.text, film);
-        return times ? `${v.name}: ${times} (${v.url})` : `${v.name}: ${film} is not listed (${v.url})`;
+        return times ? `${v.name}: ${datedDays(times, today)} (${v.url})` : `${v.name}: ${film} is not listed (${v.url})`;
       } catch {
         return `${v.name}: its page did not open just now (${v.url})`;
       }
     })
   );
   return [
-    `From the cinemas' own pages, read just now. Today is ${today}. A time with no day beside it is for today. "To be updated" means the cinema has not published that day yet.`,
+    `From the cinemas' own pages, read just now. It is ${clock} on ${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}. A time with no day beside it is for today; times before ${clock} today have gone. "To be updated" means the cinema has not published that day yet.`,
     ...found,
     ...(/lagos|filmhouse|imax/i.test(place) || !place.trim() ? ["Filmhouse and IMAX times are only on their own site: https://www.filmhouseng.com"] : []),
   ].join("\n");
