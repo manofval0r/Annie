@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { discoverRemoteMcpTools, validateMcpEndpoint } from "../tools/mcp-client.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 
-type Db = D1Database;
+type Db = Parameters<typeof import("./plans.js").ensurePlanTables>[0];
 type Json = Record<string, unknown>;
 const TEN_MINUTES = 600_000;
 export const connectCallback = () => (process.env.CONNECT_REDIRECT_URI || "").trim() || "https://anny-bre.pages.dev/auth/connect/callback";
@@ -208,7 +208,7 @@ export async function keepAsk(db: Db, userId: string, url: string, ask: string, 
   await ensureConnectTables(db);
   await db.prepare("INSERT OR REPLACE INTO connect_asks (user_id, url, ask, done, at) VALUES (?, ?, ?, 0, ?)").bind(userId, url, ask.slice(0, 500), now.toISOString()).run();
 }
-export async function takeAsk(db: Db, userId: string, now = new Date()): Promise<string | null> {
+export async function takeConnectAsk(db: Db, userId: string, now = new Date()): Promise<string | null> {
   await ensureConnectTables(db);
   const row = await db.prepare("DELETE FROM connect_asks WHERE user_id = ? AND done = 1 RETURNING ask, at").bind(userId).first<{ ask: string; at: string }>();
   return row && now.getTime() - Date.parse(row.at) < 3600_000 ? row.ask : null;

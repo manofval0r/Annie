@@ -44,6 +44,8 @@ export const says = (text: string, s: { name: string; also?: string }) => new Re
 
 /** A service they want used in this message, not one they are asking about. */
 export function wantsService(text: string): Service | null {
+  // Their mail, calendar and reminders are done here, whatever service those mention. So are questions about how to do something.
+  if (/\b(?:e-?mails?|gmail|inbox|receipts?|remind(?:er|ers)?|calendar|meeting|schedule|alarm|subscription|message|text|call)\b|\bhow (?:do|can|to|does|would)\b/i.test(text)) return null;
   if (/^\s*(?:what|who)(?:'s| is| are| was)\s+\w+\s*\??$|\b(?:news|stock|share price|founder|ceo|alternatives?|review|versus|vs\.?|compared?|how much (?:is|does))\b/i.test(text)) return null;
   const s = SERVICES.find((x) => says(text, x));
   if (!s) return null;

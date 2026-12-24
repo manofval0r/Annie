@@ -5,6 +5,14 @@ export interface RemoteMcpTool {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  /** What the server says about it. A hint, not a promise. */
+  hints?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+/** Kept over the calls that belong together: some servers give a session and expect it back. */
+export interface McpSession {
+  id?: string;
+  version?: string;
 }
 
 export function validateMcpEndpoint(rawUrl: string): { ok: true; url: string } | { ok: false; error: string } {
@@ -56,7 +64,8 @@ export async function callRemoteMcp(
   method: string,
   params: Record<string, unknown> = {},
   bearerToken?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  session: McpSession = {}
 ): Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
   const check = validateMcpEndpoint(endpointUrl);
   if (!check.ok) return { ok: false, error: check.error };
@@ -66,6 +75,10 @@ export async function callRemoteMcp(
     Accept: "application/json, text/event-stream",
   };
   if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+  if (session.id) headers["Mcp-Session-Id"] = session.id;
+  if (session.version) headers["MCP-Protocol-Version"] = session.version;
+  // A notice gets no answer, so it carries no id.
+  const notice = method.startsWith("notifications/");
 
   const timeoutSignal = AbortSignal.timeout(10_000);
   const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -76,7 +89,7 @@ export async function callRemoteMcp(
       headers,
       body: JSON.stringify({
         jsonrpc: "2.0",
-        id: `mcp-${Date.now()}`,
+        ...(notice ? {} : { id: `mcp-${Date.now()}` }),
         method,
         params,
       }),
@@ -84,6 +97,8 @@ export async function callRemoteMcp(
       redirect: "manual",
     });
     if (!res.ok) return { ok: false, error: `MCP server returned HTTP ${res.status}` };
+    session.id = res.headers.get("mcp-session-id") ?? session.id;
+    if (notice) return { ok: true, result: null };
     const text = await res.text();
     const parsed = parseJsonOrSse(res.headers.get("content-type") || "", text);
     if (!parsed) return { ok: false, error: "Invalid JSON-RPC response from MCP server" };
@@ -97,6 +112,17 @@ export async function callRemoteMcp(
   }
 }
 
+/** Says hello, as every server expects before anything else. */
+export async function openMcp(endpointUrl: string, bearerToken?: string, signal?: AbortSignal) {
+  const session: McpSession = {};
+  const hello = await callRemoteMcp(endpointUrl, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Annie", version: "1.0.0" } }, bearerToken, signal, session);
+  if (!hello.ok) return hello;
+  const result = (hello.result ?? {}) as { protocolVersion?: string; serverInfo?: { name?: string } };
+  session.version = typeof result.protocolVersion === "string" ? result.protocolVersion : undefined;
+  if (session.id) await callRemoteMcp(endpointUrl, "notifications/initialized", {}, bearerToken, signal, session);
+  return { ok: true as const, session, result };
+}
+
 /**
  * Performs Streamable HTTP `initialize` + `tools/list` discovery against a remote MCP server.
  */
@@ -105,17 +131,7 @@ export async function discoverRemoteMcpTools(
   bearerToken?: string,
   signal?: AbortSignal
 ): Promise<{ ok: true; tools: RemoteMcpTool[]; serverName?: string } | { ok: false; error: string }> {
-  const initRes = await callRemoteMcp(
-    endpointUrl,
-    "initialize",
-    {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "annie-mcp-client", version: "1.0.0" },
-    },
-    bearerToken,
-    signal
-  );
+  const initRes = await openMcp(endpointUrl, bearerToken, signal);
   if (!initRes.ok) return initRes;
 
   const serverName =
@@ -125,7 +141,7 @@ export async function discoverRemoteMcpTools(
         ).clean.slice(0, 60) || undefined
       : undefined;
 
-  const listRes = await callRemoteMcp(endpointUrl, "tools/list", {}, bearerToken, signal);
+  const listRes = await callRemoteMcp(endpointUrl, "tools/list", {}, bearerToken, signal, initRes.session);
   if (!listRes.ok) return listRes;
 
   const rawTools =
@@ -135,10 +151,11 @@ export async function discoverRemoteMcpTools(
   const tools: RemoteMcpTool[] = Array.isArray(rawTools)
     ? rawTools
         .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string"))
-        .slice(0, 40)
+        .slice(0, 80)
         .map((t) => ({
           name: sanitiseExternalData(String(t.name)).clean.slice(0, 80),
           description: typeof t.description === "string" ? sanitiseExternalData(t.description).clean.slice(0, 200) : undefined,
+          hints: t.annotations && typeof t.annotations === "object" ? { readOnlyHint: (t.annotations as Record<string, unknown>).readOnlyHint === true, destructiveHint: (t.annotations as Record<string, unknown>).destructiveHint === true } : undefined,
           inputSchema: t.inputSchema && typeof t.inputSchema === "object" ? (t.inputSchema as Record<string, unknown>) : undefined,
         }))
     : [];

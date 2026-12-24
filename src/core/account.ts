@@ -1,3 +1,4 @@
+import { ensureConnectTables } from "./connect.js";
 import { ensurePlanTables } from "./plans.js";
 /**
  * Export and deletion of one user's data.
@@ -122,6 +123,9 @@ const USER_TABLES = [
   "shown_emails",
   "on_screen",
   "settled",
+  "connect_pending",
+  "connect_asks",
+  "service_asks",
   "documents",
 ];
 
@@ -139,6 +143,7 @@ export async function deleteUserAccount(db: AccountDb, userId: string, vectorize
     .catch(() => [] as string[]);
 
   await ensurePlanTables(db as unknown as Parameters<typeof ensurePlanTables>[0]); // the batch below fails on a missing table
+  await ensureConnectTables(db as unknown as Parameters<typeof ensureConnectTables>[0]);
   await db.batch([
     db.prepare("DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE user_id = ?)").bind(userId),
     db.prepare("DELETE FROM kill_flags WHERE run_id IN (SELECT id FROM runs WHERE user_id = ?)").bind(userId),
