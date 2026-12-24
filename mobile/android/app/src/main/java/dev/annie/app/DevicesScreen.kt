@@ -125,7 +125,7 @@ fun DevicesScreen(annie: Annie, onBack: () -> Unit) {
                 Modifier.fillMaxWidth().padding(top = 14.dp).background(Brush.verticalGradient(listOf(Color(0xFF141B3C), Color(0xFF3B2A63), Color(0xFFC0604F))), RoundedCornerShape(Corner.card)).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                StillAnnie(110.dp)
+                StillAnnie(110.dp, alone = false)
                 Text("Take me with you", fontWeight = FontWeight.Black, fontSize = 28.sp, color = Color.White)
                 Text("Same memory, same reminders, wherever you are.", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
                 devices.link?.let { Surface(Modifier.padding(top = 14.dp), shape = RoundedCornerShape(24.dp), color = Color.White) { Box(Modifier.padding(horizontal = 8.dp)) { Buttons(listOf(it), enabled, onAction) } } }
