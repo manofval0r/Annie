@@ -33,7 +33,7 @@ const settings = new URLSearchParams(location.search).has("settings");
 if (settings) {
   const DATA: Record<string, unknown> = {
     "/api/usage": { plan: "base", owner: false, day: { used: 31200, limit: 80000, resetsAt: at(24) }, week: { used: 98000, limit: 400000, resetsAt: at(24) } },
-    "/api/about": { city: "Lagos", cinema: "" },
+    "/api/about": { state: "Lagos", city: "", cinema: "" },
     "/api/preferences/quiet-hours": { quietEnabled: true, quietStart: 22, quietEnd: 7 },
     "/api/digest/preferences": { preferences: [{ section: "spending", muted: 1, snoozedUntil: null }] },
     "/api/logins": { logins: [{ site: "jumia.com.ng", username: "tola@example.com", savedAt: at(8) }] },

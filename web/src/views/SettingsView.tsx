@@ -4,6 +4,7 @@ import { Segments, SkySwitch } from "../components/SkySwitch";
 import { PlanUsage } from "../components/PlanUsage";
 import { useState } from "react";
 import { Download, KeyRound, LogOut, Trash2 } from "lucide-react";
+import { AboutMe } from "../components/AboutMe";
 import { SettingsPrefs } from "./SettingsPrefs";
 import { getLook, setLook, type Look } from "../theme";
 
@@ -12,7 +13,8 @@ import { getLook, setLook, type Look } from "../theme";
  * More arrives here as it is built (quiet hours dial, brief sections, theme). Same order as the app.
  */
 interface SettingsViewProps {
-  me: { userId: string; authenticated: boolean; name: string; email: string | null } | null;
+  me: { userId: string; authenticated: boolean; name: string; email: string | null; callMe?: string | null } | null;
+  onNamed?: (name: string) => void;
   passkeyBusy: boolean;
   onSignIn: () => void;
   onPasskeySignIn: () => void;
@@ -39,7 +41,7 @@ function Row({ title, line, children }: { title: string; line: string; children:
 const pill =
   "inline-flex min-h-[var(--a-hit)] items-center gap-2 rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold transition-colors hover:bg-[var(--a-ink)]/8 disabled:opacity-50";
 
-export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPasskeyRegister, onSignOut, onDownload, onDelete }: SettingsViewProps) {
+export function SettingsView({ me, onNamed = () => {}, passkeyBusy, onSignIn, onPasskeySignIn, onPasskeyRegister, onSignOut, onDownload, onDelete }: SettingsViewProps) {
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
   const signedIn = Boolean(me?.authenticated);
@@ -53,7 +55,7 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
           <div className="flex items-center gap-4 p-[18px]">
             <CatFace />
             <div className="min-w-0">
-              <div className="truncate text-[26px] font-black leading-tight tracking-[-0.03em]">{signedIn ? me?.name : "Guest"}</div>
+              <div className="truncate text-[26px] font-black leading-tight tracking-[-0.03em]">{me?.name ?? "Guest"}</div>
               <div className="text-[15px] font-semibold text-[var(--a-mute)] [overflow-wrap:anywhere]">{signedIn ? me?.email : "Sign in to keep your chats and what Annie looks after."}</div>
               <div className="mt-1.5"><CatBadge state={signedIn ? "ok" : "wait"}>{signedIn ? "Signed in" : "Not signed in"}</CatBadge></div>
             </div>
@@ -88,6 +90,8 @@ export function SettingsView({ me, passkeyBusy, onSignIn, onPasskeySignIn, onPas
         <h2 id="set-plan" className="px-2 pb-2.5 text-[19px] font-extrabold">Your plan</h2>
         <PlanUsage email={me?.email} />
       </section>
+
+      {me && <AboutMe name={me.callMe ?? (signedIn ? me.name : "")} onNamed={onNamed} />}
 
       {signedIn && <SettingsPrefs />}
 

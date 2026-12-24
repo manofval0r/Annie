@@ -1,5 +1,5 @@
 import { shrinkPhoto } from "./lib/shrink";
-import { NameAsk } from "./components/NameAsk";
+import { Welcome } from "./components/Welcome";
 import { AnswerActions } from "./components/AnswerActions";
 import { LoginLink } from "./components/SecureLogin";
 import { RoamingCat } from "./components/RoamingCat";
@@ -34,7 +34,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
-import { Onboarding } from "./components/Onboarding";
 import { ServiceWall } from "./components/ServiceWall";
 import { PixelAnnie } from "./components/PixelAnnie";
 import {
@@ -2504,6 +2503,7 @@ export default function App() {
               <motion.div key="settings" className="annie-page" style={from}>
               <SettingsView
                 me={me}
+                onNamed={(name) => me && setMe({ ...me, name, callMe: name })}
                 passkeyBusy={passkeyBusy}
                 onSignIn={handleGoogleConnect}
                 onPasskeySignIn={() => void handlePasskeySignIn()}
@@ -2589,16 +2589,13 @@ export default function App() {
       )}
       </div>
       </LayoutGroup>
-      <Onboarding signedIn={me ? me.authenticated : null} />
       <TopPills menuOpen={tab === "chat" ? drawerOpen : menuOpen} onMenu={() => {
           if (tab !== "chat") return setMenuOpen((o) => !o);
           if (!drawerOpen) setHistoryRevealed(true);
           setDrawerOpen(!drawerOpen);
         }} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
       <MenuPanel open={menuOpen && tab !== "chat"} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
-      {me?.authenticated && me.callMe === null && (
-        <NameAsk userId={me.userId} suggestion={me.suggestedName ?? ""} onSaved={(name) => setMe({ ...me, name, callMe: name })} />
-      )}
+      {me && <Welcome key={me.userId} me={me} onNamed={(name) => setMe({ ...me, name, callMe: name })} onGoogle={handleGoogleConnect} />}
       <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );
