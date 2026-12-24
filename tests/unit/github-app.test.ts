@@ -59,6 +59,15 @@ it("renews a token that ran out, and still takes one pasted long ago", async () 
   expect(await githubToken(db({ a: encryptSecret("sandbox-github-token"), r: null }), "ada")).toBeNull();
 });
 
+it("uses the token another request renewed a moment before", async () => {
+  answers({ access_token: { error: "bad_refresh_token" } });
+  const old = { a: encryptSecret(JSON.stringify(["old", 1])), r: encryptSecret("r1") };
+  const rows = [old, { a: encryptSecret(JSON.stringify(["theirs", Date.now() + 9e6])), r: encryptSecret("r2") }];
+  const d = { prepare: () => ({ bind: () => ({ first: async () => rows.shift() as never, run: async () => {} }) }) };
+  expect(await githubToken(d, "ada")).toBe("theirs");
+  expect(await githubToken(db(old), "ada")).toBeNull();
+});
+
 it("never says nothing is waiting when it could not check", async () => {
   answers({});
   const text = await readGitHub("t");

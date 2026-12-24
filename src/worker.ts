@@ -15,7 +15,7 @@ import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
 import { ensurePlanTables } from "./core/plans.js";
 import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
 import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
-import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState } from "./tools/github-app.js";
+import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState, revokeGitHub } from "./tools/github-app.js";
 import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { decodeHtmlEntities } from "./core/html.js";
@@ -7440,6 +7440,8 @@ app.delete("/api/credentials/:provider", async (c) => {
     await db.prepare("DELETE FROM notification_channels WHERE user_id = ? AND channel = 'discord_webhook'").bind(userId).run();
     return c.json({ ok: true });
   }
+  syncEnv(c.env);
+  if (provider === "github") await revokeGitHub(db, userId).catch(() => {});
   await db.prepare("DELETE FROM oauth_connections WHERE user_id = ? AND provider = ?").bind(userId, provider).run();
   return c.json({ ok: true });
 });

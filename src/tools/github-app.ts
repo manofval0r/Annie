@@ -100,7 +100,7 @@ export async function finishGitHub(db: Db, code: string, state: string, caller: 
 }
 
 /** Their GitHub token, renewed when it has run out. Null when GitHub is not connected. */
-export async function githubToken(db: Db, userId: string): Promise<string | null> {
+export async function githubToken(db: Db, userId: string, spent?: string): Promise<string | null> {
   const row = await db
     .prepare("SELECT encrypted_access_token AS a, encrypted_refresh_token AS r FROM oauth_connections WHERE user_id = ? AND provider = 'github'")
     .bind(userId)
@@ -114,9 +114,27 @@ export async function githubToken(db: Db, userId: string): Promise<string | null
   if (!until || until > Date.now() + 60_000) return access;
   if (!row.r) return null;
   const fresh = await askForTokens({ grant_type: "refresh_token", refresh_token: decryptSecret(row.r) });
-  if (!fresh) return null;
+  // A renewal works once. If another request got there first, its token is saved by now.
+  if (!fresh) return spent === row.r ? null : githubToken(db, userId, row.r);
   await save(db, userId, fresh);
   return fresh.access;
+}
+
+/** Takes back the access on GitHub's side too. Best effort: the saved copy is deleted either way. */
+export async function revokeGitHub(db: Db, userId: string): Promise<void> {
+  const token = githubReady() ? await githubToken(db, userId) : null;
+  // Only ours to cancel; one they pasted is theirs.
+  if (!token?.startsWith("ghu_")) return;
+  await fetch(`https://api.github.com/applications/${env("GITHUB_APP_CLIENT_ID")}/grant`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${env("GITHUB_APP_CLIENT_ID")}:${env("GITHUB_APP_CLIENT_SECRET")}`).toString("base64")}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "AnnieAgent/1.0",
+    },
+    body: JSON.stringify({ access_token: token }),
+    signal: AbortSignal.timeout(8_000),
+  });
 }
 
 interface Item {
@@ -148,9 +166,10 @@ export async function readGitHub(token: string | null, repo?: string): Promise<s
   }
   if (!token) return "GitHub is not connected. They can connect it in Integrations.";
   const asks = [
-    ["Waiting for your review", "is:open is:pr review-requested:@me"],
-    ["Assigned to you", "is:open assignee:@me"],
-    ["Your open pull requests", "is:open is:pr author:@me"],
+    // GitHub refuses a search that does not say issue or pull request.
+    ["Waiting for your review", "is:pull-request is:open review-requested:@me"],
+    ["Issues assigned to you", "is:issue is:open assignee:@me"],
+    ["Your open pull requests", "is:pull-request is:open author:@me"],
   ] as const;
   const parts = await Promise.all(
     asks.map(async ([name, q]) => {
