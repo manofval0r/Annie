@@ -17,7 +17,11 @@ import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.j
 import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
 import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
-import { emailText, rememberShown, shownEmails, type GmailPart } from "./tools/gmail-read.js";
+import { decodeHtmlEntities } from "./core/html.js";
+import { describeShown, onScreen, pointedAt, putOnScreen, type Shown } from "./core/on-screen.js";
+import { emailText, type GmailPart } from "./tools/gmail-read.js";
+import { readPage } from "./tools/read-page.js";
+import { showtimes } from "./tools/showtimes.js";
 import { browserName, ensureSeen, linkPush, liveSessions, placeOf, see, signOut, signOutOthers, type Seen } from "./core/seen.js";
 import { addTokens, asksAboutPlan, joinWaitlist, planLine, planOf, preferredName, setPreferredName, spentUp, usageOf, waitlist } from "./core/plans.js";
 import { memoryNote, ruleCommand, searchChat } from "./core/recall.js";
@@ -304,20 +308,6 @@ function syncEnv(env: WorkerEnv): void {
   }
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/[\u200B-\u200F\u034F\uFEFF\u00AD]+/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;|&#39;|&#x27;/gi, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 function buildSuggestedFollowUps(intent: string, card: any, userText: string): string[] {
   if (intent === "gmail_check" || card?.type === "emails") {

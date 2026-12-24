@@ -61,7 +61,7 @@ function withStructured(pageText: string, items: StructuredItem[]): string {
 const MAX_FETCH_REDIRECTS = 4;
 
 /** Plain fetch that follows redirects by hand, so every hop passes the same URL rules as the first request. */
-async function fetchFollowingSafeRedirects(startUrl: string, signal?: AbortSignal): Promise<{ res: Response; finalUrl: string }> {
+export async function fetchFollowingSafeRedirects(startUrl: string, signal?: AbortSignal): Promise<{ res: Response; finalUrl: string }> {
   let current = startUrl;
   for (let hop = 0; hop <= MAX_FETCH_REDIRECTS; hop++) {
     const res = await fetch(current, {
@@ -314,6 +314,8 @@ export async function browseUrl(
     screenshot?: boolean;
     cookies?: BrowserCookieInput[];
     wantsAuthContext?: boolean;
+    /** How much of the page to give back. */
+    maxChars?: number;
   } = {}
 ): Promise<BrowseResult> {
   const started = Date.now();
@@ -407,7 +409,7 @@ export async function browseUrl(
           url: targetUrl,
           domain,
           title: extracted.title || domain,
-          summary: withStructured(san.clean, structured).slice(0, 900),
+          summary: withStructured(san.clean, structured).slice(0, options.maxChars ?? 900),
           structured,
           links: extracted.links ?? [],
           screenshotDataUrl,
@@ -448,7 +450,7 @@ export async function browseUrl(
     url: finalUrl,
     domain: finalHost,
     title: parsed.title || finalHost,
-    summary: withStructured(san.clean, structured).slice(0, 900),
+    summary: withStructured(san.clean, structured).slice(0, options.maxChars ?? 900),
     structured,
     links: parsed.links,
     mode: "fetch-fallback",
