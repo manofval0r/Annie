@@ -656,6 +656,8 @@ export interface ConversationContext {
   shown?: string;
   /** Standing rules and older messages worth bringing back, ready for the model's instructions. */
   memory?: string;
+  /** Holds their mail or calendar: never goes to Gemini, whose free plan may learn from it and have people read it. */
+  personal?: boolean;
   /** Adds up what this turn's model calls cost. */
   meter?: Meter;
   /** From #short or #detail. */
@@ -1593,7 +1595,7 @@ export async function generateQuickReply(
   }
 
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (geminiKey && !isCoolingDown("gemini")) {
+  if (geminiKey && !ctx?.personal && !isCoolingDown("gemini")) {
     const model = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
     try {
       const contents = [
@@ -2087,7 +2089,27 @@ export async function compileAutomationWithLlm(
 }
 
 /** One JSON-answering model call for the agent loop. Falls through the free models via chatFetch; null when none answers. */
-export async function callJsonModel(system: string, user: string, signal?: AbortSignal, meter?: Meter): Promise<string | null> {
+/**
+ * What the model wrote when Groq turned its reply down. gpt-oss often answers a prompt that names tools with a real
+ * tool call, which Groq refuses because none were declared; the call itself is in the error, and is what was asked for.
+ */
+export function refusedReply(body: string): string | null {
+  try {
+    const wrote = (JSON.parse(body) as { error?: { failed_generation?: unknown } }).error?.failed_generation;
+    if (typeof wrote !== "string" || !wrote.includes("{")) return null;
+    const json = wrote.slice(wrote.indexOf("{"), wrote.lastIndexOf("}") + 1);
+    const call = JSON.parse(json) as { name?: unknown; arguments?: unknown };
+    if (typeof call.name !== "string") return json;
+    const args = typeof call.arguments === "string" ? JSON.parse(call.arguments) : (call.arguments ?? {});
+    // Some wrap the whole answer: a tool named "json" holding {"tool":...}.
+    return JSON.stringify(args && typeof args === "object" && ("tool" in args || "tools" in args) ? args : { tool: call.name.replace(/^functions\./, ""), args });
+  } catch {
+    return null;
+  }
+}
+
+/** `strong` asks the larger free model, for work that has to follow a whole conversation. */
+export async function callJsonModel(system: string, user: string, signal?: AbortSignal, meter?: Meter, strong = false, again = true): Promise<string | null> {
   const key = (process.env.GROQ_API_KEY || "").trim();
   if (!key || (process.env.LLM_PROVIDER || "").toLowerCase() === "mock") return null;
   try {
@@ -2095,9 +2117,10 @@ export async function callJsonModel(system: string, user: string, signal?: Abort
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: (process.env.GROQ_MODEL || "openai/gpt-oss-20b").trim(),
-        temperature: 0.1,
-        max_tokens: 1800,
+        model: ((strong ? process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b" : process.env.GROQ_MODEL) || "openai/gpt-oss-20b").trim(),
+        temperature: again ? 0.1 : 0.4,
+        // The allowance counts what is asked for, not what is used, so only a document gets room for one.
+        max_tokens: !strong || /\b(?:pdf|docx?|pptx?|word|document|slides?|brief|report|file)\b/i.test(user.match(/They just said: .{0,600}/)?.[0] ?? user) ? 1800 : 900,
         reasoning_effort: "low",
         response_format: { type: "json_object" },
         messages: [
@@ -2107,12 +2130,20 @@ export async function callJsonModel(system: string, user: string, signal?: Abort
       }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
       redirect: "manual",
-    });
-    if (!res.ok) return null;
+    }, !again);
+    if (!res.ok) {
+      const refused = await res.text().catch(() => "");
+      const wrote = res.status === 400 ? refusedReply(refused) : null;
+      // The reason only: the rest of the message can hold the person's words.
+      console.warn(`json model ${res.status} ${refused.match(/"code"\s*:\s*"([\w-]+)"/)?.[1] ?? ""} ${wrote ? "recovered" : again ? "retrying" : "gave up"}`);
+      if (wrote) return wrote;
+      return res.status === 400 && again ? callJsonModel(system, user, signal, meter, strong, false) : null;
+    }
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: Usage };
-    const content = data.choices?.[0]?.message?.content ?? null;
+    const content = data.choices?.[0]?.message?.content || null;
     count(meter, spent(data.usage), system, user, content ?? "");
-    return content;
+    if (!content) console.warn(`json model gave nothing${again ? ", retrying" : ""}`);
+    return content ?? (again ? callJsonModel(system, user, signal, meter, strong, false) : null);
   } catch {
     if (signal?.aborted) throw new Error("killed_by_user");
     return null;

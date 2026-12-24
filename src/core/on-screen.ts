@@ -96,6 +96,12 @@ export function pointedAt(message: string, lists: Shown[][]): Shown | null {
   if (!lists.length || !text || text.length > 160) return null;
   const exact = text.match(/^open email:\s*(.+)$/i);
   if (exact) return lists.flat().find((i) => i.kind === "email" && i.title.toLowerCase() === exact[1].trim().toLowerCase()) ?? null;
+  // "And the third?", straight after a list: that one of it.
+  const bare = text.match(/^(?:and|ok(?:ay)?|now|what about|how about|and what about)?[\s,]*(?:the\s+)?(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th)(?:\s+one)?[?.!]*$/i);
+  if (bare) {
+    const at = ORDER.findIndex(([re]) => re.test(`${bare[1]} one`));
+    return (lists.find((l) => l.length > Math.max(at, 1)) ?? lists[0])[at] ?? null;
+  }
   if (!READ.test(text) || ACTS.test(text) || /\be-?mails\b|\bmessages\b|\bones\b/i.test(text)) return null;
   const wantsEmail = /\be-?mail\b|\bmail\b|\bmessage\b/i.test(text);
   const latest = lists[0];

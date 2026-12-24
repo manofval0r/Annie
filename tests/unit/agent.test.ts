@@ -46,7 +46,8 @@ describe("agent loop", () => {
     const same = '{"tool":"search","args":{"query":"x"}}';
     const out = await runAgent({ task: "t", today: "d", tools: tools(log), call: script([same, same, same, same, same, same, same]), maxSteps: 3 });
     expect(log).toEqual(["search:x"]);
-    expect(out).toBeNull();
+    // It found something, so it says so; it does not throw that away or show its notes.
+    expect(out?.answer).toContain("Ask me again");
     expect(await runAgent({ task: "t", today: "d", tools: tools(log), call: async () => null })).toBeNull();
   });
 });
@@ -95,4 +96,49 @@ describe("following the conversation", () => {
     const out = await runAgent({ ...base, task: "x", call: script(['{"tool":"final","args":{"answer":"Out on 18 December【1†L1-L2】."}}']) });
     expect(out?.answer).toBe("Out on 18 December.");
   });
+});
+
+describe("when the model's reply is no use", () => {
+  const search = '{"tool":"search","args":{"query":"x"}}';
+  it("reads the first of several objects", async () => {
+    const log: string[] = [];
+    await runAgent({ today: "2026-12-24", task: "x", tools: tools(log), call: script([`Sure! ${search}\n{"tool":"final","args":{"answer":"made up"}}`, '{"tool":"final","args":{"answer":"ok } \\" fine"}} done']) });
+    expect(log).toEqual(["search:x"]);
+  });
+  it("has the answer written from what it found, and never shows its notes", async () => {
+    let asked = "";
+    const base = { today: "2026-12-24", task: "when is it on", tools: tools([]) };
+    const out = await runAgent({ ...base, call: script([search, "I think it is on"]), write: async (r) => ((asked = r), "It is on tonight.") });
+    expect(asked).toContain("result");
+    expect(out?.answer).toBe("It is on tonight.");
+    const none = await runAgent({ ...base, call: script([search, ""]) });
+    expect(none?.answer).not.toContain("[search]");
+  });
+});
+
+it("does the looking up itself, whatever the model tries to hand on", async () => {
+  const log: string[] = [];
+  const out = await runAgent({ today: "2026-12-24", task: "which emails am I waiting on", tools: tools(log), call: script(['{"tool":"do","args":{"request":"Show unreplied emails from last week"}}', '{"tool":"email","args":{"query":"from:me newer_than:14d"}}', '{"tool":"final","args":{"answer":"One."}}']) });
+  expect(log).toEqual(["email:from:me newer_than:14d"]);
+  expect(out?.handoff).toBeUndefined();
+  expect(out?.answer).toBe("One.");
+});
+
+it("does not copy an old reply out of the conversation", async () => {
+  const old = "No emails matched unreplied emails last week in your Gmail.";
+  const out = await runAgent({ today: "d", task: "which emails am I waiting on", talk: `Them: x\nYou: ${old}`, tools: tools([]), call: script(['{"tool":"email","args":{"query":"from:me"}}', JSON.stringify({ tool: "final", args: { answer: old } }), '{"tool":"final","args":{"answer":"Lyric has not replied."}}']) });
+  expect(out?.answer).toBe("Lyric has not replied.");
+});
+
+it.each([
+  ['{"calendar":{"range":"tomorrow"}}'],
+  ['{"name":"calendar","arguments":{"range":"tomorrow"}}'],
+  ['{"tool":"calendar","range":"tomorrow"}'],
+  ['{"tools":[{"calendar":{"range":"tomorrow"}}]}'],
+  ['{"thought":"look first"}'],
+])("reads a move in another shape: %s", async (first) => {
+  const log: string[] = [];
+  const out = await runAgent({ today: "d", task: "am I free tomorrow", tools: tools(log), call: script([first, ...(first.includes("thought") ? ['{"tool":"calendar","args":{"range":"tomorrow"}}'] : []), '{"answer":"Yes, you are free."}']) });
+  expect(log).toEqual(["calendar:tomorrow"]);
+  expect(out?.answer).toBe("Yes, you are free.");
 });

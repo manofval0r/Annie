@@ -35,7 +35,9 @@ export async function ensurePlanTables(db: D1Database): Promise<void> {
   await db.prepare("CREATE TABLE IF NOT EXISTS shown_emails (user_id TEXT PRIMARY KEY, ids TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS on_screen (user_id TEXT PRIMARY KEY, lists TEXT NOT NULL, at TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)").run();
-  await db.prepare("CREATE TABLE IF NOT EXISTS about_me (user_id TEXT PRIMARY KEY, city TEXT NOT NULL, cinema TEXT NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS about_me (user_id TEXT PRIMARY KEY, city TEXT NOT NULL, cinema TEXT NOT NULL, state TEXT NOT NULL DEFAULT '')").run();
+  // Tables made before there was a state. It fails when the column is there, which is fine.
+  await db.prepare("ALTER TABLE about_me ADD COLUMN state TEXT NOT NULL DEFAULT ''").run().catch(() => {});
   await db.prepare("CREATE TABLE IF NOT EXISTS saved_logins (user_id TEXT NOT NULL, site TEXT NOT NULL, username_enc TEXT NOT NULL, password_enc TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, site))").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS list_items (user_id TEXT NOT NULL, list TEXT NOT NULL, item TEXT NOT NULL COLLATE NOCASE, created_at TEXT NOT NULL, PRIMARY KEY (user_id, list, item))").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS recent_files (user_id TEXT PRIMARY KEY, block TEXT NOT NULL, created_at TEXT NOT NULL)").run();
@@ -138,16 +140,29 @@ export async function waitlist(db: D1Database): Promise<Array<{ email: string; p
   return rows.results ?? [];
 }
 
-export async function aboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string): Promise<{ city: string; cinema: string }> {
-  await ensurePlanTables(db);
-  const row = await db.prepare("SELECT city, cinema FROM about_me WHERE user_id = ?").bind(userId).first<{ city: string; cinema: string }>();
-  return row ?? { city: "", cinema: "" };
+export interface About {
+  state: string;
+  city: string;
+  cinema: string;
 }
 
-export async function saveAboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string, about: { city?: unknown; cinema?: unknown }): Promise<{ city: string; cinema: string }> {
+const STATES = /^(?:abia|adamawa|akwa ibom|anambra|bauchi|bayelsa|benue|borno|cross river|delta|ebonyi|edo|ekiti|enugu|gombe|imo|jigawa|kaduna|kano|katsina|kebbi|kogi|kwara|lagos|nasarawa|niger|ogun|ondo|osun|oyo|plateau|rivers|sokoto|taraba|yobe|zamfara|fct|abuja|federal capital territory)(?: state)?$/i;
+/** Where they live, for the weather and "near me": the city, or else the state. "Rivers" alone would be looked up anywhere. */
+export function homeOf(about: Pick<About, "city" | "state">): string {
+  if (about.city) return about.city;
+  return /^(?:fct|abuja|federal capital territory)\b/i.test(about.state) ? "Abuja, Nigeria" : STATES.test(about.state) ? `${about.state}, Nigeria` : about.state;
+}
+
+export async function aboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string): Promise<About> {
+  await ensurePlanTables(db);
+  const row = await db.prepare("SELECT state, city, cinema FROM about_me WHERE user_id = ?").bind(userId).first<About>();
+  return row ?? { state: "", city: "", cinema: "" };
+}
+
+export async function saveAboutMe(db: Parameters<typeof ensurePlanTables>[0], userId: string, about: { state?: unknown; city?: unknown; cinema?: unknown }): Promise<About> {
   const was = await aboutMe(db, userId);
   const clean = (v: unknown, old: string) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 60) : old);
-  const next = { city: clean(about.city, was.city), cinema: clean(about.cinema, was.cinema) };
-  await db.prepare("INSERT INTO about_me (user_id, city, cinema) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET city = excluded.city, cinema = excluded.cinema").bind(userId, next.city, next.cinema).run();
+  const next = { state: clean(about.state, was.state), city: clean(about.city, was.city), cinema: clean(about.cinema, was.cinema) };
+  await db.prepare("INSERT INTO about_me (user_id, state, city, cinema) VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET state = excluded.state, city = excluded.city, cinema = excluded.cinema").bind(userId, next.state, next.city, next.cinema).run();
   return next;
 }

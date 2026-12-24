@@ -204,7 +204,7 @@ export const telegramAdapter: ChannelAdapter = {
     };
   },
 
-  async sendReply(senderId: string, text: string, buttons?: ActionButton[]): Promise<void> {
+  async sendReply(senderId: string, text: string, buttons?: ActionButton[], choices?: string[]): Promise<void> {
     const token = process.env.TELEGRAM_BOT_TOKEN;
     if (!token) return;
     if (!TELEGRAM_BOT_TOKEN_RE.test(token)) {
@@ -231,6 +231,9 @@ export const telegramAdapter: ChannelAdapter = {
         ],
       };
     }
+    // A tap on one of these sends its words, so a choice works here as it does in the app. They go away after one use.
+    else if (choices?.length) body.reply_markup = { keyboard: choices.slice(0, 4).map((text) => [{ text }]), one_time_keyboard: true, resize_keyboard: true };
+    else body.reply_markup = { remove_keyboard: true };
 
     let res = await fetch(url, {
       method: "POST",

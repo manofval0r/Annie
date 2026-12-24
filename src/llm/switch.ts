@@ -28,6 +28,8 @@ export const answeredBy = (res: Response): string | undefined => answered.get(re
 
 function rest(id: string, res?: Response): void {
   const asked = Number(res?.headers.get("retry-after"));
+  const left = (what: string) => `${res?.headers.get(`x-ratelimit-remaining-${what}`) ?? "?"}/${res?.headers.get(`x-ratelimit-limit-${what}`) ?? "?"}`;
+  console.warn(`model rests: ${id} ${res?.status ?? "no reply"} after ${asked || "?"}s, requests ${left("requests")}, tokens ${left("tokens")}`);
   const seconds = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 3600) : 30;
   resting.set(id, Date.now() + seconds * 1000);
 }
@@ -59,7 +61,13 @@ function workersAi(binding: Ai, model: string): Spare {
     id: `workers-ai:${model}`,
     send: async (body) => {
       if (body.stream) return null;
-      const out = (await binding.run(model, { messages: body.messages, max_tokens: body.max_tokens ?? 900, temperature: body.temperature ?? 0.2 })) as
+      const out = (await binding.run(model, {
+        messages: body.messages,
+        max_tokens: body.max_tokens ?? 900,
+        temperature: body.temperature ?? 0.2,
+        // Told that JSON is wanted, gpt-oss writes it; untold, it answers with an empty tool call.
+        ...(/gpt-oss/.test(model) ? { reasoning_effort: "low", ...(body.response_format ? { response_format: body.response_format } : {}) } : {}),
+      })) as
         | { response?: unknown; choices?: Array<{ message?: { content?: string } }> }
         | undefined;
       const raw = out?.choices?.[0]?.message?.content ?? out?.response;
@@ -76,15 +84,17 @@ function spares(asked: string, groqUrl: string, groqKey: string, groqDown: boole
   const otherGroq = [env.GROQ_MODEL || "openai/gpt-oss-20b", env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b"].find((m) => m !== asked);
   // Another Groq model only helps when this model is the problem, not when Groq itself is down.
   if (otherGroq && groqDown === false) list.push(openAiStyle(`groq:${otherGroq}`, groqUrl, groqKey, otherGroq, true));
-  if (ai) list.push(workersAi(ai, env.WORKERS_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"));
+  // The same large model as Groq's, on Cloudflare's own daily allowance; the older one only if that fails.
+  if (ai) list.push(workersAi(ai, env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b"), workersAi(ai, "@cf/meta/llama-3.3-70b-instruct-fp8-fast"));
   if (env.CEREBRAS_API_KEY) list.push(openAiStyle("cerebras", "https://api.cerebras.ai/v1/chat/completions", env.CEREBRAS_API_KEY, env.CEREBRAS_MODEL || "gpt-oss-120b", true));
   if (env.OPENROUTER_API_KEY) list.push(openAiStyle("openrouter", "https://openrouter.ai/api/v1/chat/completions", env.OPENROUTER_API_KEY, env.OPENROUTER_MODEL || "openrouter/free", false));
   // Gemini is not listed: the callers already fall back to it themselves.
   return list;
 }
 
-/** Same shape as `fetch` for a Groq chat completion. */
-export async function chatFetch(url: string, init: RequestInit): Promise<Response> {
+/** Same shape as `fetch` for a Groq chat completion. `elsewhere`: Groq has just refused this one, so ask another host if there is one. */
+export async function chatFetch(url: string, init: RequestInit, elsewhere = false): Promise<Response> {
+  const notGroq = elsewhere && Boolean(ai);
   const body = JSON.parse(String(init.body)) as Record<string, unknown>;
   const asked = String(body.model ?? "");
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
@@ -92,7 +102,7 @@ export async function chatFetch(url: string, init: RequestInit): Promise<Respons
   let failed: Response | undefined;
   let thrown: unknown;
 
-  if (awake(first)) {
+  if (!notGroq && awake(first)) {
     try {
       const res = await fetch(url, init);
       if (!moveOn(res.status)) return res;
@@ -109,7 +119,7 @@ export async function chatFetch(url: string, init: RequestInit): Promise<Respons
   if (!body.tools) {
     const groqDown = thrown !== undefined || (failed !== undefined && failed.status >= 500);
     for (const spare of spares(asked, url, groqKey, groqDown)) {
-      if (!awake(spare.id)) continue;
+      if (!awake(spare.id) || (notGroq && spare.id.startsWith("groq:"))) continue;
       try {
         const res = await spare.send(body, init.signal);
         if (res?.ok) {

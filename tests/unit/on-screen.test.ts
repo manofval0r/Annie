@@ -24,6 +24,12 @@ describe("what a message points at", () => {
     (said) => expect(pointedAt(said, [unread, older])).toBeNull()
   );
 
+  it("takes a bare number as the next of the list", () => {
+    expect(pointedAt("and the third?", [[unread[1]], unread, older])?.id).toBe("m3");
+    expect(pointedAt("what about the second one", [unread])?.id).toBe("m2");
+    expect(pointedAt("the first world war", [unread])).toBeNull();
+  });
+
   it("counts in the list, even after one email of it was opened", () => {
     expect(pointedAt("open the second one", [[unread[0]], unread])?.id).toBe("m2");
     expect(pointedAt("what does it say", [[unread[1]], unread])?.id).toBe("m2");
