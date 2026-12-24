@@ -114,7 +114,22 @@ class Annie private constructor(private val context: Context) {
         toOpen = session.beginSignIn()
     }
 
+    /** Back from GitHub's page, not from signing in to Annie. */
+    private fun finishConnect(link: String) {
+        scope.launch {
+            try {
+                val next = work { session.finishConnect(link) }
+                forgetScreens()
+                notice = "GitHub is connected"
+                if (next != null) toOpen = next
+            } catch (e: AnnieException) {
+                notice = if (e is AnnieException.Offline) explain(e) else "GitHub did not connect. Please try again."
+            }
+        }
+    }
+
     fun finishSignIn(link: String) {
+        if ("service=github" in link) return finishConnect(link)
         signingIn = true
         scope.launch {
             try {

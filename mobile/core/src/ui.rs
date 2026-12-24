@@ -647,8 +647,11 @@ fn services(v: &Value) -> Vec<Row> {
         ("treg", "Treg", "TikTok stats, SEO and other paid data", "Treg token", linked("treg")),
         ("discord_webhook", "Discord", "Posts your alerts to a channel", "Webhook address", v["connections"]["discordConfigured"] == true),
     ] {
+        let sign_in = v["connections"].filled("githubSignInUrl").filter(|_| key == "github").and_then(|url| web_link(&url));
         rows.push(if on {
             Row { buttons: vec![delete("Disconnect", format!("/api/credentials/{key}"), "Disconnected", &format!("Disconnect {name}?"))], ..row(name, "Connected") }
+        } else if let Some(url) = sign_in {
+            Row { buttons: vec![button("Connect", Action::Open { url })], ..row(name, "The repositories you pick, read only") }
         } else {
             let fields = vec![field("token", hint, "", Secret), field("provider", "", key, Hidden)];
             Row { buttons: vec![form("Connect", &format!("Connect {name}"), what, fields, "POST", "/api/credentials", "Connected")], ..row(name, what) }
