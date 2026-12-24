@@ -120,6 +120,7 @@ const USER_TABLES = [
   "recent_files",
   "open_browsers",
   "shown_emails",
+  "on_screen",
   "documents",
 ];
 

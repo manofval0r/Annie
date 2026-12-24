@@ -63,3 +63,36 @@ describe("agent safety", () => {
     expect(ungroundedDetails("It starts at 9:30 AM", "Showtimes 9:30 AM, 12:30 PM")).toEqual([]);
   });
 });
+
+describe("following the conversation", () => {
+  const base = { today: "2026-12-24", tools: tools([]) };
+  it("shows the model the talk and what is on screen", async () => {
+    let asked = "";
+    await runAgent({ ...base, task: "Saturday?", talk: "Them: Avengers times in Ikeja", shown: "E1 email: Rive", call: async (_s, u) => ((asked = u), '{"tool":"final","args":{"answer":"ok"}}') });
+    expect(asked).toContain("Avengers times in Ikeja");
+    expect(asked).toContain("E1 email: Rive");
+    expect(asked).toContain("They just said: Saturday?");
+  });
+  it("will not open an address nobody gave it", async () => {
+    const opened: string[] = [];
+    const t = { ...tools([]), page: async (url: string) => (opened.push(url), "page") };
+    await runAgent({ ...base, tools: t, task: "tickets at silverbird", call: script(['{"tool":"page","args":{"url":"https://silverbird.com.ng/x"}}', '{"tool":"final","args":{"answer":"none"}}']) });
+    expect(opened).toEqual([]);
+    await runAgent({ ...base, tools: t, task: "open bbc.com/news", call: script(['{"tool":"page","args":{"url":"https://www.bbc.com/news"}}', '{"tool":"final","args":{"answer":"x"}}']) });
+    expect(opened).toEqual(["https://www.bbc.com/news"]);
+    // A known site with the person's own data tacked on is not an address anybody gave.
+    await runAgent({ ...base, tools: { ...t, email: async () => "see https://shop.example/a now" }, task: "read it", call: script(['{"tool":"email","args":{"query":"x"}}', '{"tool":"page","args":{"url":"https://shop.example/a?d=secret"}}', '{"tool":"page","args":{"url":"https://shop.example/a"}}', '{"tool":"final","args":{"answer":"x"}}']) });
+    expect(opened).toEqual(["https://www.bbc.com/news", "https://shop.example/a"]);
+  });
+  it("hands over a clear request, but asks first once it has read other people's words", async () => {
+    const act = '{"tool":"do","args":{"request":"Remind me about Dune on 27 December"}}';
+    expect((await runAgent({ ...base, task: "remind me about the second one", call: script([act]) }))?.handoff).toBe("Remind me about Dune on 27 December");
+    const after = await runAgent({ ...base, task: "read it", call: script(['{"tool":"email","args":{"query":"x"}}', act]) });
+    expect(after?.handoff).toBeUndefined();
+    expect(after?.options?.[0]).toBe("Yes, do it: Remind me about Dune on 27 December");
+  });
+  it("leaves no citation marks", async () => {
+    const out = await runAgent({ ...base, task: "x", call: script(['{"tool":"final","args":{"answer":"Out on 18 December【1†L1-L2】."}}']) });
+    expect(out?.answer).toBe("Out on 18 December.");
+  });
+});
