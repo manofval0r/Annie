@@ -159,7 +159,7 @@ it("lets the agent use a service and stops to ask before a change", async () => 
 
 it("offers a service when it is needed, not when it is talked about", () => {
   for (const [text, id] of [["Check my Notion for the budget", "notion"], ["add milk to Todoist", "todoist"], ["What Jira tickets are mine?", "atlassian"], ["Find the invoice in Stripe", "stripe"]] as const) expect(wantsService(text)?.id, text).toBe(id);
-  for (const no of ["What is Notion?", "Notion vs Obsidian", "a linear equation in my homework", "news about Stripe", "I saw a stripe on my shirt", "PayPal share price", "any emails from Stripe?", "remind me to check Notion at 5", "Cancel my PayPal subscription", "How do I connect PayPal to my shop", "Schedule a meeting with the Figma project team"]) expect(wantsService(no), no).toBeNull();
+  for (const no of ["What is Notion?", "Notion vs Obsidian", "a linear equation in my homework", "news about Stripe", "I saw a stripe on my shirt", "PayPal share price", "any emails from Stripe?", "remind me to check Notion at 5", "Cancel my PayPal subscription", "How do I connect PayPal to my shop", "Schedule a meeting with the Miro board team"]) expect(wantsService(no), no).toBeNull();
   expect(serviceNamed("Jira")?.id).toBe("atlassian");
   expect(serviceNamed("Slack")).toBeNull();
 });
