@@ -56,8 +56,10 @@ import kotlin.math.roundToInt
 class LedgeBook {
     val all = ArrayList<Ledge>()
     private val byKey = HashMap<String, Ledge>()
-    /** How many other drawings of Annie are on screen. While there are any, this one steps aside. */
+    /** How many big drawings of Annie are on screen. While there are any, this one steps aside. */
     var others by androidx.compose.runtime.mutableIntStateOf(0)
+    /** Where the big one's feet were last, so roaming Annie carries on from there. */
+    var feet: Offset? = null
     /** The last place a finger tapped, until Annie has taken note. */
     var tapped: Offset? = null
 
@@ -99,7 +101,9 @@ fun Modifier.otherCat(): Modifier {
     var seen by remember { mutableStateOf(false) }
     DisposableEffect(book) { onDispose { if (seen) { seen = false; book.others-- } } }
     return this.onGloballyPositioned { c ->
-        val now = c.isAttached && c.boundsInRoot().let { it.width > 0f && it.height > 0f }
+        val r = if (c.isAttached) c.boundsInRoot() else androidx.compose.ui.geometry.Rect.Zero
+        val now = r.width > 0f && r.height > 0f
+        if (now) book.feet = r.bottomCenter
         if (now != seen) { seen = now; book.others += if (now) 1 else -1 }
     }
 }
@@ -111,7 +115,7 @@ fun Modifier.otherCat(): Modifier {
  * stops when the app is in the background.
  */
 @Composable
-fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifier) {
+fun RoamingAnnie(book: LedgeBook, working: Boolean, covered: Boolean, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var systemOff by remember { mutableStateOf(false) }
@@ -123,7 +127,7 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
         onDispose { lifecycle.removeObserver(watch) }
     }
     val mode = Quiet.mode(Prefs.showCat, Prefs.animate, systemOff)
-    if (mode == Mode.HIDDEN || book.others > 0) return
+    if (mode == Mode.HIDDEN) return
 
     val density = LocalDensity.current
     val sheet = ImageBitmap.imageResource(R.drawable.annie_roam)
@@ -141,6 +145,8 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
     var origin by remember { mutableStateOf(Offset.Zero) }
     val clock = remember { mutableLongStateOf(0L) }
     val workingNow by rememberUpdatedState(working)
+    // A page over the big Annie hides that one, so this one stays out.
+    val coveredNow by rememberUpdatedState(covered)
     val haptics = LocalHapticFeedback.current
     // Where her box was last put, in screen pixels, so a finger's place in the box maps to the screen.
     val placed = remember { FloatArray(2) }
@@ -151,14 +157,19 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
         if (mode != Mode.ALIVE) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var last = 0L
+            // To check she is never missing: adb shell setprop log.tag.AnnieCat DEBUG, then read the log.
+            val told = android.util.Log.isLoggable("AnnieCat", android.util.Log.DEBUG)
             while (true) {
                 androidx.compose.runtime.withFrameNanos { now ->
                     val dt = if (last == 0L) 0.0 else (now - last) / 1e9
                     last = now
                     brain.working = workingNow
+                    brain.aside = book.others > 0 && !coveredNow
+                    if (brain.aside) book.feet?.let { brain.waitAt((it.x / uPx).toDouble(), (it.y / uPx).toDouble()) }
                     brain.sync()
                     book.tapped?.let { brain.pounce((it.x / uPx).toDouble(), (it.y / uPx).toDouble()); book.tapped = null }
                     brain.tick(dt)
+                    if (told) android.util.Log.d("AnnieCat", "${now / 1_000_000} ${if (brain.aside) "big" else "small"} ${(brain.x * uPx).toInt()} ${(brain.y * uPx).toInt()} ${brain.on?.key}")
                     clock.longValue = now
                 }
             }
@@ -170,6 +181,8 @@ fun RoamingAnnie(book: LedgeBook, working: Boolean, modifier: Modifier = Modifie
             Modifier
                 .offset {
                     clock.longValue
+                    // Read here and where she is drawn, so one Annie takes over from the other in the same frame.
+                    if (book.others > 0 && !coveredNow) return@offset IntOffset(-9999, -9999)
                     placed[0] = (brain.x * uPx - bodyW / 2).toFloat(); placed[1] = (brain.y * uPx - bodyH).toFloat()
                     IntOffset((brain.x * uPx - origin.x - bodyW / 2).roundToInt(), (brain.y * uPx - origin.y - bodyH).roundToInt())
                 }

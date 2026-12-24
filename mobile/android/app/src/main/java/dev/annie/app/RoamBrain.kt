@@ -69,6 +69,16 @@ class RoamBrain(private val rng: Random = Random.Default) {
     private var fallTo: Ledge? = null
     private val tmp = DoubleArray(2)
 
+    /** True while a big Annie is on screen. This one is not drawn, and waits where that one sits. */
+    var aside = false
+
+    /** Keeps her at the big one's feet, to drop from there the moment it goes. */
+    fun waitAt(px: Double, py: Double) {
+        if (s == S.HELD) return
+        x = px; y = py
+        startFall(0.8); show(Anim.SIT)
+    }
+
     /** Turns the screen's pixels into units. Call before [tick] when the layout changed. */
     fun sync() {
         var floor = Double.MAX_VALUE
@@ -162,12 +172,15 @@ class RoamBrain(private val rng: Random = Random.Default) {
         for (l in ledges) if (l.alive) g += l.top + l.left * 0.37
         if (abs(g - sig) > 1e-4) { sig = g; stable = 0.0 } else stable += dt
 
+        // A place to be comes first: thinking before she had one left her off the corner of the screen.
+        if (s == S.START && !aside) { settleIn(); return finish() }
+
         if (working != wasWorking) {
             wasWorking = working
             if (working) beginThink() else answered()
         }
 
-        if (s == S.START) { settleIn(); return finish() }
+        if (aside) return finish()
 
         // She rides her ledge as the page moves, and falls if it is gone or has scrolled under the pill.
         val here = on
@@ -179,6 +192,8 @@ class RoamBrain(private val rng: Random = Random.Default) {
                     for (l in ledges) if (Router.usable(l, ceiling) && (high == null || l.top < high.top)) high = l
                     if (high != null) { leap(high, (high.left + high.right) / 2); return finish() }
                 }
+                // It slid behind the bar: she steps onto the bar, rather than ride it out of sight.
+                if (here.hidden) { bar()?.let { on = it; y = it.top; route = emptyList(); onRoute = false; if (s != S.THINK && s != S.PLEASED) { s = S.WAIT; timer = 0.8 } } ?: startFall(0.0); return finish() }
                 if (!here.alive || here.top < ceiling) { startFall(Pauses.AFTER_DROP_MS / 1000.0); return finish() }
                 y = here.top
             }
@@ -227,6 +242,9 @@ class RoamBrain(private val rng: Random = Random.Default) {
         s = S.WAIT; timer = 0.8; show(Anim.SIT)
     }
 
+    /** The highest bar at the bottom of the screen that is under her. */
+    private fun bar(): Ledge? = ledges.filter { it.alive && (it.key == "input" || it.key == "bar") && x >= it.left - 0.3 && x <= it.right + 0.3 }.minByOrNull { it.top }
+
     private fun lowest(): Ledge? {
         var best: Ledge? = null
         for (l in ledges) if (Router.usable(l, ceiling) && (best == null || l.top > best.top)) best = l
@@ -253,8 +271,8 @@ class RoamBrain(private val rng: Random = Random.Default) {
 
     private fun fall(dt: Double) {
         var to = fallTo
-        if (to == null || !to.alive) { to = below(); fallTo = to }
-        if (to == null) { s = S.START; return }
+        if (to == null || !Router.usable(to, ceiling)) { to = below(); fallTo = to }
+        if (to == null) return                      // nowhere to land yet: she stays in sight until there is
         vy += 25.0 * dt; y += vy * dt
         show(Anim.DANGLE)
         if (y >= to.top) {
@@ -349,10 +367,12 @@ class RoamBrain(private val rng: Random = Random.Default) {
     private fun fly(dt: Double) {
         val j = jump ?: return
         val h = route[hopAt]
+        // Where she was going has scrolled out of sight, so she comes down from here instead.
+        if (!Router.usable(h.to, ceiling)) { startFall(0.8); return }
         flyT += dt
         j.at(flyT, tmp)
-        val k = (flyT / j.end).coerceIn(0.0, 1.0)
-        // If the page moved while she was in the air, she aims at where the landing is now.
+        // If the page moved, she aims at where the landing is now, but only once her feet have left the ground.
+        val k = ((flyT - j.t0) / (j.end - j.t0)).coerceIn(0.0, 1.0)
         val moved = h.to.top - (jumpY - j.h)
         x = jumpX + (if (flip) -tmp[0] else tmp[0])
         y = jumpY - tmp[1] + moved * k

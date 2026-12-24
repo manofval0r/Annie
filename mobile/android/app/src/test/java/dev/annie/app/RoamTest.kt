@@ -260,6 +260,51 @@ class RoamTest {
         assertTrue(b.on?.key != "top")
     }
 
+    /** The page is flung about, cards come and go, the message bar moves: she is always on the screen and never cuts across it. */
+    @Test fun shesNeverOutOfSight() {
+        val rode = HashSet<String>()
+        for (seed in 1..40) {
+            val rng = Random(seed)
+            val input = Ledge("input", 1.0, 11.0, 20.0)
+            val cards = ArrayList<Ledge>()
+            for (i in 0 until 12) cards.add(Ledge("c$i", rng.nextDouble(0.0, 5.0), rng.nextDouble(7.0, 12.0), 4.0 + i * 2.5))
+            val b = RoamBrain(Random(seed)); b.ceiling = 3.0
+            var speed = 0.0; var scrolled = 0.0; val tops = cards.map { it.top }; var px = 0.0; var py = 0.0
+            for (tick in 0 until 60 * 60) {
+                if (tick % 90 == 0) speed = if (rng.nextInt(3) > 0) 0.0 else rng.nextDouble(-0.4, 0.4)
+                if (tick % 400 == 0) b.working = !b.working
+                if (tick % 700 == 0) input.top = if (input.top == 20.0) 13.0 else 20.0      // the keyboard
+                scrolled = (scrolled + speed).coerceIn(-18.0, 8.0)            // a page has a top and an end
+                for ((i, c) in cards.withIndex()) {
+                    c.top = tops[i] + scrolled; c.hidden = c.top > input.top - 0.3; c.alive = c.top > -3 && c.top < 24
+                }
+                b.ledges = cards.filter { it.alive } + input
+                b.tick(1.0 / 60); b.on?.let { rode.add(it.key) }
+                assertTrue("seed $seed tick $tick: y ${b.y}", b.y in 0.0..20.01 && b.x in 0.0..12.0)
+                // The page moves up to 0.4 a frame, the bar 7 at once, and she falls or jumps up to 0.5.
+                if (tick > 0 && tick % 700 != 0) assertTrue("seed $seed tick $tick: cut $px,$py to ${b.x},${b.y}", abs(b.x - px) < 1.0 && abs(b.y - py) < 1.9)
+                px = b.x; py = b.y
+            }
+        }
+        assertTrue("she only used $rode", rode.size > 8)                          // or this proves nothing
+    }
+
+    @Test fun shesOnTheScreenWhenAnnieIsAlreadyWorking() {
+        val b = brainOn(stairs()); b.working = true
+        b.tick(1.0 / 60)
+        assertTrue(b.on != null)
+        run(b, 0.5); assertEquals(Anim.THINK, b.row)
+    }
+
+    @Test fun shesTakesOverFromTheBigOneWhereItSat() {
+        val b = brainOn(stairs())
+        b.aside = true; b.waitAt(3.0, 2.0); b.tick(1.0 / 60)
+        assertEquals(2.0, b.y, 1e-9)
+        b.aside = false; b.tick(1.0 / 60)
+        assertEquals(3.0, b.x, 1e-9); assertEquals(2.0, b.y, 0.1)
+        run(b, 3.0); assertTrue(b.on != null)
+    }
+
     @Test fun anEmptyScreenIsFine() {
         val b = brainOn(emptyList()); run(b, 5.0)
         assertNull(b.on)

@@ -120,7 +120,7 @@ fun RunningHero(sections: List<Section>) {
                 drawCircle(Color(0xFFFFF1B8).copy(alpha = glow), 2 * u, Offset(size.width * (0.08f + 0.13f * i) + 8 * u * swell, size.height - (10 + 46 * at + (i % 3) * 8) * u))
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)) { StillAnnie(96.dp) }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)) { StillAnnie(96.dp, alone = false) }
         Column(Modifier.heightIn(min = 160.dp).padding(16.dp)) {
             Text(when (rows.size) { 0 -> "Nothing running yet"; 1 -> "1 thing running"; else -> "${rows.size} things running" }, Modifier.semantics { heading() }, fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
             next?.let { Text("Next, ${it.title}", Modifier.widthIn(max = 220.dp), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }

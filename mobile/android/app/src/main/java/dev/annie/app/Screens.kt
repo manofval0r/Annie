@@ -192,9 +192,8 @@ fun AnnieApp(annie: Annie) {
         if (!settings) TopPill(tab == Tab.Chat, drawer.open, { drawer.open = !drawer.open }, { drawer.open = false; settings = true }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp))
         // Above Settings too, so what a tap there did is always said.
         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().widthIn(max = 560.dp))
-        // Roaming Annie, over everything and on every screen. Not over the empty chat, where she already sits large.
-        val emptyChat = tab == Tab.Chat && !settings && (drawer.blank || (annie.messages.isEmpty() && annie.working == null))
-        if (!drawer.open && !emptyChat) RoamingAnnie(ledges, annie.working != null)
+        // Roaming Annie, over everything and on every screen. The empty chat's big one takes over from her itself (otherCat).
+        RoamingAnnie(ledges, annie.working != null, covered = settings || drawer.open)
       }
     }
     }

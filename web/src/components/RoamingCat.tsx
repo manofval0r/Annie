@@ -4,7 +4,8 @@ import type { Walker } from "./roam/roam";
 /**
  * The small Annie who lives on the page: climbs the cards, sits on badges and buttons, comes to the message
  * box to think, and can be picked up. The mockup's own engine; it finds places to stand by `data-ledge`,
- * card tops and Settings blocks. She steps aside while another Annie (`data-other-cat`) is on screen.
+ * card tops and Settings blocks. She steps aside only for the big Annie of an empty
+ * chat (`data-other-cat`), and carries on from where that one sat. Nothing else hides her: scripts/watch-cat.mjs checks.
  */
 export function RoamingCat({ tab, busy, writing, mood }: { tab: string; busy: boolean; writing: boolean; mood: "rest" | "nap" | "purr" | "zoomies" }) {
   const layer = useRef<HTMLCanvasElement>(null);
@@ -18,7 +19,8 @@ export function RoamingCat({ tab, busy, writing, mood }: { tab: string; busy: bo
     // Not on a machine that would struggle to draw her, and not where motion is switched off.
     const small = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
     if (!home || small || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let timer = 0;
+    const over = new AbortController();
+    let watch: MutationObserver | undefined;
     let gone = false;
     const start = async () => {
       const { roam } = await import("./roam/roam");
@@ -36,14 +38,22 @@ export function RoamingCat({ tab, busy, writing, mood }: { tab: string; busy: bo
         // Clear of the menu and settings pill.
         ceiling: () => 60,
       });
-      timer = window.setInterval(() => {
-        const other = [...home.querySelectorAll("[data-other-cat]")].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.bottom > 60 && r.top < innerHeight - 40; });
-        walker.current?.show(!other && !home.querySelector("[data-cat-hide]"));
-      }, 400);
+      // Told of a change before it is painted, so one Annie takes over from the other without a gap.
+      let feet: { x: number; y: number } | undefined;
+      const look = () => {
+        const big = home.querySelector("[data-other-cat]")?.getBoundingClientRect(), p = home.getBoundingClientRect();
+        const seen = !!big && big.width > 0 && big.bottom > p.top && big.top < p.bottom;
+        if (seen) feet = { x: big.left + big.width / 2 - p.left, y: big.bottom - p.top };
+        walker.current?.show(!seen, feet);
+      };
+      watch = new MutationObserver(look);
+      watch.observe(home, { childList: true, subtree: true });
+      home.addEventListener("scroll", look, { capture: true, passive: true, signal: over.signal });
+      look();
     };
     // The page first, then the cat.
     const idle = window.setTimeout(() => void start().catch(() => {}), 1500);
-    return () => { gone = true; window.clearTimeout(idle); window.clearInterval(timer); walker.current?.stop(); walker.current = null; };
+    return () => { gone = true; window.clearTimeout(idle); watch?.disconnect(); over.abort(); walker.current?.stop(); walker.current = null; };
   }, []);
 
   useEffect(() => { walker.current?.work(busy ? (writing ? "type" : "think") : null); }, [busy, writing]);
@@ -58,7 +68,7 @@ export function RoamingCat({ tab, busy, writing, mood }: { tab: string; busy: bo
 
   return (
     <>
-      <canvas ref={layer} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[25] transition-opacity duration-200" />
+      <canvas ref={layer} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[25]" />
       <div ref={hit} title="Annie" className="absolute left-0 top-0 z-[26] hidden cursor-grab touch-none active:cursor-grabbing" />
     </>
   );
