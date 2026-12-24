@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { automationTitle, emailHeading } from "../../web/src/components/cardWords";
+import { automationTitle, emailHeading } from "../../web/src/components/cardWords.js";
 
 describe("card headings never repeat what the person asked", () => {
   it("emails: a sender or a folder, else a count", () => {

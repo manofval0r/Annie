@@ -117,3 +117,9 @@ describe("fewer calls", () => {
     expect(out?.used).toEqual(["calendar", "search"]);
   });
 });
+
+it("never says they are free from plain chat when the agent fails", async () => {
+  const r = await say("Someone wants a call tomorrow at 8pm. Can I do it?", [{ intent: "help", confidence: 0.9, params: {} }, { thought: "?" }], "Yes, you're free!");
+  expect(r.body.reply).not.toContain("you're free!");
+  expect((r.body as { intent?: string }).intent).toBe("calendar_list");
+});

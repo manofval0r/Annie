@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { setWelcomed, welcomed } from "../../web/src/components/profile";
+import { setWelcomed, welcomed } from "../../web/src/components/profile.js";
 
 const store = (kept: Record<string, string> = {}) => ({ getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } });
 

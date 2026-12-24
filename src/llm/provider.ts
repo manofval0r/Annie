@@ -1548,7 +1548,7 @@ export async function generateQuickReply(
       const messages = [
         { role: "system", content: systemPrompt },
         ...recentHistory.map((t) => ({ role: t.role, content: t.text.slice(0, 900) })),
-        { role: "user", content: userText.slice(0, 3500) },
+        { role: "user", content: userText.slice(0, 10_000) },
       ];
       const payload: Record<string, unknown> = {
         model,
@@ -1603,7 +1603,7 @@ export async function generateQuickReply(
           role: t.role === "assistant" ? "model" : "user",
           parts: [{ text: t.text.slice(0, 900) }],
         })),
-        { role: "user", parts: [{ text: userText.slice(0, 3500) }] },
+        { role: "user", parts: [{ text: userText.slice(0, 10_000) }] },
       ];
       const endpoint = onDelta
         ? resolveAiGatewayUrl("google-ai-studio", `v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`)
