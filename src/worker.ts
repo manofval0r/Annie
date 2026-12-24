@@ -8,7 +8,7 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
-import { localHelp, plainNigerianNews } from "./tools/local-help.js";
+import { askedNearby, localHelp, plainNigerianNews, WHERE } from "./tools/local-help.js";
 import { whenIs } from "./tools/nigeria-holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
@@ -143,7 +143,7 @@ import {
 } from "./tools/browser.js";
 import { createCaldavEvent, discoverCaldavCalendar, fetchCaldavEvents, validateCaldavUrl } from "./tools/caldav.js";
 import { convertCurrency } from "./tools/currency.js";
-import { evaluateBudgetStatus, extractExpenseFromText } from "./tools/expenses.js";
+import { askedSpending, evaluateBudgetStatus, extractExpenseFromText, moneyText, spentSaid } from "./tools/expenses.js";
 import {
   applyAutomationPatch,
   buildHolidayGreeting,
@@ -1128,7 +1128,8 @@ async function runD1Pipeline(
     const followUps = drafting
       ? []
       : Array.isArray(extra.followUps)
-      ? (extra.followUps as string[]).slice(0, 3)
+      ? // One that names our own tools is a note the model wrote to itself.
+        (extra.followUps as string[]).filter((f) => !/\bparams\.|\b[a-z]+_[a-z]+ with\b/i.test(f)).slice(0, 3)
       : buildSuggestedFollowUps(intent, uiCard, msg.text);
 
     let receipt = "";
@@ -1609,14 +1610,24 @@ async function runD1Pipeline(
     return finish("help", "completed", asked ? `Sorry. What did you want with “${asked}”?` : "Sorry. Tell me what you wanted, in your own words.", { followUps: options });
   }
 
-  // Money they say they spent goes on the spending list, not into memory. A question about it does not.
-  if (!extra.forcedIntent && /^\s*(?:please\s+)?(?:i\s+(?:just\s+)?(?:spent|paid)|spent|log\s+(?:an?\s+)?expense|debit\s+alert)\b/i.test(effectiveInput) && !effectiveInput.includes("?")) {
-    const spent = extractExpenseFromText(effectiveInput, now);
-    if (spent) {
-      const { budgetAlert } = await recordExpenseAndCheckBudget(db, undefined, userId, `chat-${runId}`, spent);
-      const money = new Intl.NumberFormat("en-NG", { style: "currency", currency: spent.currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" } as Intl.NumberFormatOptions).format(spent.amount);
-      return finish("help", "completed", `Added **${money}** at **${spent.vendor}** to your spending, under ${spent.category}.${budgetAlert ? `\n\n${budgetAlert}` : ""}`, { usedTools: ["Spending"], followUps: [] });
-    }
+  // Money they say they spent goes on the spending list, not into memory, and the total comes from that list.
+  const spent = extra.forcedIntent ? null : spentSaid(effectiveInput, holidayCountryFor(timeZone) === "NG" ? "NGN" : "USD", now);
+  if (spent) {
+    const { budgetAlert } = await recordExpenseAndCheckBudget(db, undefined, userId, `chat-${runId}`, spent);
+    return finish("help", "completed", `Added **${moneyText(spent.amount, spent.currency)}** at **${spent.vendor}** to your spending, under ${spent.category}.${budgetAlert ? `\n\n${budgetAlert}` : ""}`, { usedTools: ["Spending"], followUps: [] });
+  }
+  const period = extra.forcedIntent || effectiveInput.startsWith("/") ? null : askedSpending(effectiveInput);
+  if (period) {
+    const month = now.toLocaleDateString("en-CA", { timeZone }).slice(0, 7);
+    const before = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 2, 1)).toISOString().slice(0, 7);
+    // A month's edge is taken in their own time zone, as the day's is.
+    const edge = (m: string) => localDayStart(new Date(`${m}-01T12:00:00Z`), timeZone).toISOString();
+    const [from, to] = period === "today" ? [localDayStart(now, timeZone).toISOString(), "9999"] : period === "last month" ? [edge(before), edge(month)] : [edge(month), "9999"];
+    const { results: rows } = await db.prepare("SELECT category, currency, SUM(amount) AS total, COUNT(*) AS n FROM expense_ledger WHERE user_id = ? AND occurred_at >= ? AND occurred_at < ? GROUP BY category, currency ORDER BY total DESC").bind(userId, from, to).all<{ category: string; currency: string; total: number; n: number }>();
+    if (!rows.length) return finish("help", "completed", `You have not told me about any spending ${period}. Say something like “I spent ₦4,500 at Shoprite”.`, { usedTools: ["Spending"], followUps: [] });
+    const sums = new Map<string, number>();
+    for (const row of rows) sums.set(row.currency, (sums.get(row.currency) ?? 0) + Number(row.total));
+    return finish("help", "completed", `You have recorded **${[...sums].map(([c, n]) => moneyText(n, c)).join(" and ")}** ${period}.\n\n${rows.map((x) => `- ${x.category}: ${moneyText(Number(x.total), x.currency)}${x.n > 1 ? ` (${x.n} times)` : ""}`).join("\n")}`, { usedTools: ["Spending"], followUps: [] });
   }
 
   if (!extra.forcedIntent && !effectiveInput.startsWith("/")) {
@@ -1712,6 +1723,7 @@ async function runD1Pipeline(
   let handedOver = false;
   const tryAgent = async (answerIt = false) => {
     const mails: Hit[] = [];
+    let noCalendar = false;
     const pages: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
     const dayMs = 24 * 3600_000;
     const dayStart = localDayStart(now, timeZone);
@@ -1752,6 +1764,7 @@ async function runD1Pipeline(
             ...g.events.map((e) => `${e.timeLabel}: ${e.title}`),
             ...rems.results.filter((r) => !g.events.some((e) => e.title.toLowerCase() === r.title.toLowerCase())).map((r) => `${formatHumanDate(r.eventAt, now, timeZone)}: ${r.title}`),
           ];
+          if (!g.connected) noCalendar = true;
           const source = g.connected ? "" : "Google Calendar is not connected, so these are only the reminders kept here.\n";
           return source + (lines.length ? lines.join("\n") : `Nothing for ${range}.`);
         },
@@ -1819,6 +1832,8 @@ async function runD1Pipeline(
       sanitised.clean = agent.handoff;
       return null;
     }
+    // An empty day and a calendar nobody connected look the same, so it is said even when the model leaves it out.
+    if (noCalendar && !/connect/i.test(agent.answer)) agent.answer += "\n\n_Google Calendar is not connected, so I could only check the reminders you keep here._";
     const wantsList = /\be-?mails\b|\binbox\b|\bmessages\b/i.test(effectiveInput);
     if (!tags.private) {
       if (agent.settled) await saveSettled(db as never, userId, agent.settled, now).catch(() => {});
@@ -1899,10 +1914,12 @@ async function runD1Pipeline(
   }
 
   // "Remind me ..." is understood without a model: it always gets a real reminder and a card, and costs no model call.
-  // Neither does "Nigerian news", which the papers' own feeds answer.
-  const plainReminder = !extra.forcedIntent && !resolvedFollowUp && (plainNigerianNews(effectiveInput) || /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput)) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
+  const plainReminder = !extra.forcedIntent && !resolvedFollowUp && /^\s*(?:please\s+)?(?:remind me\b|set (?:a )?reminder\b)/i.test(effectiveInput) ? parseIntentDeterministic(effectiveInput, now, timeZone) : null;
   // "Cancel my Netflix subscription" goes to the site of a login they saved, or an address they typed.
   const site = extra.forcedIntent ? null : siteYes?.site ?? approvedLoginSite ?? alone?.site ?? picked?.sites[0] ?? siteFor(effectiveInput, (await listLogins(db as never, userId).catch(() => [])).map((l) => l.site));
+  // Neither does "Nigerian news", which the papers' own feeds answer, nor "pharmacies near me".
+  const talkBefore = recentHistory.at(-1)?.role === "user" && recentHistory.at(-1)?.text === msg.text ? recentHistory.slice(0, -1) : recentHistory;
+  const nearby = extra.forcedIntent || site || effectiveInput.startsWith("/") ? null : askedNearby(effectiveInput, talkBefore);
   const understand = () => parseIntent(effectiveInput, undefined, now, { ...conversationCtx, shown: shown.text });
   let parsed = openId
     ? { intent: "gmail_check" as const, confidence: 1, params: { id: openId } as Record<string, unknown>, meta: undefined }
@@ -1910,11 +1927,17 @@ async function runD1Pipeline(
     ? { intent: "browse_web" as const, confidence: 1, params: { url: startUrl(effectiveInput, site) } as Record<string, unknown>, meta: undefined }
     : extra.forcedIntent
     ? { intent: extra.forcedIntent.intent, confidence: extra.forcedIntent.confidence, params: extra.forcedIntent.params, meta: undefined }
-    : plainReminder?.intent === "schedule_reminder" || plainReminder?.intent === "rss_check"
+    : nearby
+    ? { intent: "nearby_places" as const, confidence: 1, params: nearby as Record<string, unknown>, meta: undefined }
+    : plainNigerianNews(effectiveInput)
+    ? { intent: "rss_check" as const, confidence: 1, params: { topic: "nigerian_politics" } as Record<string, unknown>, meta: undefined }
+    : plainReminder?.intent === "schedule_reminder"
       ? { intent: plainReminder.intent, confidence: plainReminder.confidence, params: plainReminder.params, meta: undefined }
       : resolvedFollowUp?.intentHint === "web_search"
       ? { intent: "web_search" as const, confidence: 0.96, params: { query: effectiveInput }, meta: undefined }
       : await understand();
+  // Film times come from the cinemas' pages or a search, never from an address the model made up.
+  if (parsed.intent === "browse_web" && !site && !openId && !extra.forcedIntent && /\b(?:cinemas?|showtimes?|showing|movies?|films?)\b/i.test(effectiveInput) && !/https?:|www\.|\.(?:com|ng)\b/i.test(effectiveInput)) parsed = { intent: "web_search", confidence: 0.9, params: { query: effectiveInput }, meta: parsed.meta };
   await notifyUserHub(userHub, userId, {
     ...buildAgUiEvent("TOOL_CALL_START", runId, { intent: parsed.intent, toolName: parsed.intent }),
   }).catch(() => {});
@@ -2096,7 +2119,9 @@ async function runD1Pipeline(
     const parsedMs = Date.parse(String(parsed.params.eventAt || ""));
     const eventMs = Number.isFinite(parsedMs) ? parsedMs : now.getTime() + 3600_000;
     const eventAt = new Date(eventMs).toISOString();
-    const notifyAt = new Date(eventMs - 30 * 60_000).toISOString();
+    // "Nudge me in 2 hours" or "remind me to call at 5" means then. An event gets half an hour to get ready.
+    const onTheDot = /\b(?:remind|nudge|ping|buzz|alert|wake)\s+me\s+(?:to|up|in|at)\b|\bin\s+(?:an?|\d+|half an)\s*(?:min(?:ute)?s?|hours?|hrs?)\b/i.test(effectiveInput);
+    const notifyAt = new Date(onTheDot ? eventMs : Math.max(eventMs - 30 * 60_000, now.getTime())).toISOString();
     const reminderId = `rem-${randomBytes(4).toString("hex")}`;
 
     // Smart Calendar Conflict Check (±3h window across D1 reminders + Google Calendar)
@@ -2185,7 +2210,7 @@ async function runD1Pipeline(
     return finish(
       parsed.intent,
       "completed",
-      `Scheduled **${title}** for **${whenText}**.${syncNote} I'll run a weather and directions check at **${alertText}**.${conflictNote}`,
+      `Scheduled **${title}** for **${whenText}**.${syncNote}${onTheDot ? " I'll remind you then." : ` I'll remind you at **${alertText}**.`}${conflictNote}`,
       { reminderId, usedTools, uiCard: reminderCard(reminderId, title, eventAt, timeZone) }
     );
   }
@@ -3326,9 +3351,9 @@ async function runD1Pipeline(
       .prepare("SELECT label, lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
       .bind(userId, label)
       .first<{ label: string; lat: number; lon: number }>();
-    const area = place ?? (/^(?:home|school|work|office|gym)$/.test(label) ? null : await geocodePlaceNominatim(label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
+    const area = place ?? (/^(?:home|school|work|office|gym)$/.test(label) ? null : await geocodePlaceNominatim(holidayCountryFor(timeZone) === "NG" ? `${label}, Nigeria` : label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
     // Never a stand-in place: a chemist in the wrong country is worse than a question.
-    if (!area) return finish(parsed.intent, "completed", /^(?:home|school|work|office|gym)$/.test(label) ? `Where should I look? Save your ${label} in Integrations, or tell me the area, like “pharmacy in Surulere”.` : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
+    if (!area) return finish(parsed.intent, "completed", /^(?:home|school|work|office|gym)$/.test(label) ? `${WHERE} Save your ${label} in Integrations, or tell me the area, like “pharmacy in Surulere”.` : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
     const { lat, lon } = area;
     const tagMap: Record<string, [string, string]> = {
       pharmacy: ["amenity", "pharmacy"],
@@ -4880,7 +4905,9 @@ async function runD1Pipeline(
 
   if (parsed.intent === "lookup_info") {
     const info = await lookupWikipedia(String(parsed.params.topic || ""));
-    return finish(parsed.intent, "completed", info, { usedTools: ["Wikipedia"] });
+    if (!/^(?:Could not find|No summary|Tell me what)/.test(info)) return finish(parsed.intent, "completed", info, { usedTools: ["Wikipedia"] });
+    // No such page: it was talk and not a title, so it is answered as talk below.
+    parsed = { intent: "help", confidence: 0.5, params: {}, meta: parsed.meta };
   }
 
   if (parsed.intent === "grocery_check") {
@@ -4895,33 +4922,6 @@ async function runD1Pipeline(
   }
 
   // Round 45: Expense & Receipt Radar natural-language shortcuts
-  if (/\b(?:my\s+expenses|spending\s+summary|monthly\s+spend|how\s+much\s+did\s+i\s+spend)\b/i.test(sanitised.clean)) {
-    const ym = now.toISOString().slice(0, 7);
-    const { results: rows } = await db
-      .prepare(
-        "SELECT category, SUM(amount_base) as total, COUNT(*) as count FROM expense_ledger WHERE user_id = ? AND occurred_at LIKE ? GROUP BY category ORDER BY total DESC"
-      )
-      .bind(userId, `${ym}%`)
-      .all<{ category: string; total: number; count: number }>()
-      .catch(() => ({ results: [] as Array<{ category: string; total: number; count: number }> }));
-    if (rows.length === 0) {
-      return finish(
-        "triage_renewal",
-        "completed",
-        `No expenses logged for **${ym}** yet. Say *"Spent $18 on Uber"* or sync Gmail receipts to start tracking.`,
-        { usedTools: ["Expense Radar"] }
-      );
-    }
-    const grand = rows.reduce((s, r) => s + Number(r.total || 0), 0);
-    const lines = rows.map((r) => `- **${r.category}**: $${Number(r.total).toFixed(2)} (${r.count}x)`);
-    return finish(
-      "triage_renewal",
-      "completed",
-      `**${ym} Spend Summary ($${grand.toFixed(2)} USD equiv.):**\n${lines.join("\n")}`,
-      { usedTools: ["Expense Radar"] }
-    );
-  }
-
   const budgetCmd = sanitised.clean.match(
     /\b(?:set|cap|keep)\s+(?:my\s+)?(software|groceries|utilities|dining|transport|travel|entertainment|other)\s+budget\s+(?:to|under|at)\s+([$€£₦]?)\s*(\d+(?:\.\d{1,2})?)\s*(USD|EUR|GBP|NGN)?/i
   );
@@ -5094,7 +5094,7 @@ async function flushHeld(db: D1Database, now: Date, onlyUserId: string | null): 
 async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: string | null = null) {
   const { results: due } = await db
     .prepare(
-      `SELECT id, user_id, run_id, title, location_label, event_at, channel, sender_id
+      `SELECT id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id
        FROM reminders WHERE status = 'scheduled' AND notify_at <= ?1 AND (?2 IS NULL OR user_id = ?2)`
     )
     .bind(now.toISOString(), onlyUserId)
@@ -5105,6 +5105,7 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       title: string;
       location_label: string | null;
       event_at: string;
+      notify_at: string;
       channel: string;
       sender_id: string;
     }>();
@@ -5140,7 +5141,8 @@ async function runD1Heartbeat(db: D1Database, now = new Date(), onlyUserId: stri
       : "";
     const etaText = eta ? `About ${eta.durationMinutes} mins away (${eta.distanceKm} km). Leave by ${leaveBy}.` : "Live ETA unavailable.";
     const weatherText = weather ? `Weather: ${weather.tempC}\u00B0C, ${weather.rainProbability}% rain (${weather.summary}).` : "";
-    const body = `${rem.title} starts soon (${formatHumanDate(rem.event_at, now, await resolveTimeZone(db, rem.user_id, "Africa/Lagos"))}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
+    // One set for this very moment is a nudge, not something to travel to.
+    const body = rem.notify_at >= rem.event_at ? `It's time: ${rem.title}` : `${rem.title} starts soon (${formatHumanDate(rem.event_at, now, await resolveTimeZone(db, rem.user_id, "Africa/Lagos"))}). ${etaText} ${weatherText} Should I open the map to give you directions?`.trim();
     const mapsUrl = eta?.mapsUrl ?? "https://www.openstreetmap.org/";
     const buttons = [{ label: "Get Directions", action: "open_map", url: mapsUrl }];
 

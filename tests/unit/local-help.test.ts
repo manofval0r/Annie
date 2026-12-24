@@ -3,16 +3,16 @@ import { askedTranslation, localHelp, plainNigerianNews, parcel, power, purchase
 import { nigeriaHolidays, whenIs } from "../../src/tools/nigeria-holidays.js";
 
 it("knows a translation request from a sentence with a language in it", () => {
-  expect(askedTranslation("Translate good morning, how are you? to Yoruba")).toEqual({ words: "good morning, how are you?", from: "english", to: "yoruba" });
-  expect(askedTranslation("how do you say 'thank you' in Hausa?")).toEqual({ words: "thank you", from: "english", to: "hausa" });
-  expect(askedTranslation("translate to igbo: I am coming")).toEqual({ words: "I am coming", from: "english", to: "igbo" });
-  expect(askedTranslation("What does e kaaro mean in Yoruba?")).toEqual({ words: "e kaaro", from: "yoruba", to: "english" });
+  expect(askedTranslation("Translate good morning, how are you? to Yoruba")).toEqual({ words: "good morning, how are you?", from: "english", to: ["yoruba"] });
+  expect(askedTranslation("how do you say 'thank you' in Hausa?")).toEqual({ words: "thank you", from: "english", to: ["hausa"] });
+  expect(askedTranslation("translate to igbo: I am coming")).toEqual({ words: "I am coming", from: "english", to: ["igbo"] });
+  expect(askedTranslation("What does e kaaro mean in Yoruba?")).toEqual({ words: "e kaaro", from: "yoruba", to: ["english"] });
   for (const no of ["Find a Yoruba teacher in Lagos", "What is the capital in English law", "translate the email to Yoruba", "translate it to Hausa"]) expect(askedTranslation(no), no).toBeNull();
 });
 
 it("says so when the translator is down, and gives its words when it is not", async () => {
   expect((await localHelp("translate hello to yoruba"))?.text).toContain("could not translate");
-  expect((await localHelp("translate hello to yoruba", undefined, async () => '{"translation":"Ẹ \\"n lẹ\\""}'))?.text).toContain('Ẹ "n lẹ"');
+  expect((await localHelp("translate hello to yoruba", undefined, async () => '{"yoruba":"Ẹ \\"n lẹ\\""}'))?.text).toContain('Ẹ "n lẹ"');
   expect((await localHelp("translate hello to yoruba", { run: async () => ({ translated_text: "Bawo" }) }))?.text).toContain("**Yoruba:** Bawo");
 });
 

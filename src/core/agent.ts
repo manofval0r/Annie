@@ -55,6 +55,8 @@ const DOMAINS: Array<[string, RegExp]> = [
 
 /** True when the request clearly touches two or more of calendar, mail, the web and a document. */
 export function needsAgent(text: string): boolean {
+  // "Did you book it?" is answered from what was really done, and film times from the cinemas' own pages.
+  if (/^\s*(?:so|ok(?:ay)?|wait|and|but)?[,\s]*(?:did|have) you\b.*\b(?:book|booked|send|sent|pay|paid|buy|bought|order|ordered|cancel|cancell?ed|reserve|reserved)\b/i.test(text) || /\b(?:showtimes?|showing (?:at|in|today|tonight|tomorrow))\b/i.test(text)) return true;
   // Asking Annie to DO something (remind, book, send, delete...) is not a research task: the normal tools handle it.
   if (/^\s*(?:please\s+)?(?:remind|schedule|book|reserve|add|create|set|delete|cancel|remove|move|send|reply|draft|forward|every|watch|tell me when|let me know when)\b|\bremind me\b/i.test(text)) return false;
   return DOMAINS.filter(([, re]) => re.test(text)).length >= 2;
@@ -82,6 +84,7 @@ Understanding them:
 - The newest topic wins: after a question about Dune, "it" is Dune, not the film before it, even if you found nothing on Dune.
 - Spelling mistakes are normal. Read "lahos" as Lagos when they live there.
 - Ask only if two readings are equally likely and a wrong guess would waste their time or change something. Otherwise pick the likelier one, say in a few words what you took it to mean, and go on.
+- "Did you book, send, pay or do it?": start with Yes or No. It is Yes only when the conversation shows it was done; otherwise "No, I have not", then offer to do it.
 Working:
 - "Tell me when X comes out" is a question: look it up and answer now. Only if it is not out yet, put "Let me know when X is out" in next.
 - Compare dates with today before you say something is coming or already out.
