@@ -49,7 +49,7 @@ export function catchIn(kind: Catch, threads: Mail[][]): Caught[] {
       const said = sentences(own(m)).find((s) => (kind === "waiting" ? ASKS.test(s) : PROMISES.test(s) && WHEN.test(s) && !/\blet me know\b/i.test(s)));
       if (!said) continue;
       const clean = (s: string, n: number) => sanitiseExternalData(s).clean.slice(0, n);
-      out.push({ id: m.id, to: clean(to.replace(/<[^>]+>/g, "").replace(/"/g, "").trim() || to.replace(/[<>]/g, ""), 60), subject: clean(head(m, "subject") || "(No subject)", 100), at: Number(m.internalDate ?? 0), said: clean(said, 200) });
+      out.push({ id: m.id, to: clean(to.replace(/<[^>]+>/g, "").replace(/"/g, "").trim() || to.replace(/[<>]/g, ""), 60), subject: clean(head(m, "subject") || "no subject", 100), at: Number(m.internalDate ?? 0), said: clean(said, 200) });
     }
   }
   // The oldest wait is the one to chase first; the newest promise is the one still open.
@@ -74,7 +74,7 @@ export async function readCatch(token: string, kind: Catch): Promise<Caught[] | 
 }
 
 export function catchAnswer(kind: Catch, found: Caught[], now: Date): string {
-  if (!found.length) return kind === "waiting" ? "Nobody is keeping you waiting. I checked the last 15 conversations you wrote in over the past two weeks." : "I found no promises with a date in the last 15 conversations you wrote in over the past two weeks.";
+  if (!found.length) return kind === "waiting" ? "I found nobody who owes you an answer. I looked at your sent mail from the past two weeks (15 conversations at most), and left out the last two days." : "I found no promise with a date. I looked at your sent mail from the past two weeks (15 conversations at most).";
   const ago = (at: number) => {
     const d = Math.floor((now.getTime() - at) / 86_400_000);
     return d < 1 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
