@@ -8,6 +8,8 @@ const MAX_RSS_BYTES = 256 * 1024; // 256 KB cap
 export interface FeedItem {
   title: string;
   link: string;
+  /** The start of the piece, when the feed has one. */
+  text?: string;
 }
 
 export type HostLookup = (hostname: string) => Promise<Array<{ address: string }>>;
@@ -170,6 +172,7 @@ export async function fetchRssSummary(
         return {
           title: sanitiseExternalData(rawTitle).clean.slice(0, 100),
           link: safeLink,
+          text: sanitiseExternalData(unwrapText(entry.description).replace(/<[^>]+>/g, " ").replace(/The post .*$/s, "").replace(/\s+/g, " ")).clean.trim().slice(0, 220) || undefined,
         };
       })
       .filter((i) => Boolean(i.title));

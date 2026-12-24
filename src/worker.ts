@@ -8,6 +8,8 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
+import { localHelp } from "./tools/local-help.js";
+import { whenIs } from "./tools/nigeria-holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
 import { browserByCode, claimBrowser, keepBrowser, mayTakeOver, saysDone, saysLeave, signsInAlone } from "./core/takeover.js";
@@ -1597,6 +1599,18 @@ async function runD1Pipeline(
     const asked = [...recentHistory].reverse().find((t) => t.role === "user" && t.text !== sanitised.clean && !/not what i/i.test(t.text))?.text.slice(0, 60);
     const options = asked ? [`Search the web for ${asked}`, `Remind me: ${asked}`, `Just talk me through: ${asked}`] : [];
     return finish("help", "completed", asked ? `Sorry. What did you want with “${asked}”?` : "Sorry. Tell me what you wanted, in your own words.", { followUps: options });
+  }
+
+  if (!extra.forcedIntent && !effectiveInput.startsWith("/")) {
+    const local = await localHelp(effectiveInput, extra.aiBinding).catch(() => null);
+    if (local) return finish("help", "completed", local.text, { usedTools: [local.used], followUps: [] });
+    const holiday = holidayCountryFor(timeZone) === "NG" ? whenIs(effectiveInput, now) : null;
+    if (holiday) {
+      const on = new Date(`${holiday.date}T12:00:00Z`);
+      const days = Math.round((Date.parse(holiday.date) - Date.parse(now.toLocaleDateString("en-CA", { timeZone }))) / 86_400_000);
+      const [name, moon] = holiday.name.split(" (");
+      return finish("lookup_info", "completed", `**${name}** is ${moon ? "expected on" : "on"} **${on.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}**${days > 1 ? `, ${days} days away` : days === 1 ? ", tomorrow" : ", today"}.${moon ? " The moon decides, so it can move by a day." : ""}`, { usedTools: ["Public Holidays"], followUps: [] });
+    }
   }
 
   if (!extra.forcedIntent && asksAboutHolidays(effectiveInput, recentHistory)) {
@@ -3224,8 +3238,10 @@ async function runD1Pipeline(
       .prepare("SELECT label, lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
       .bind(userId, label)
       .first<{ label: string; lat: number; lon: number }>();
-    const lat = place?.lat ?? 38.7223;
-    const lon = place?.lon ?? -9.1393;
+    const area = place ?? (label === "home" ? null : await geocodePlaceNominatim(label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
+    // Never a stand-in place: a chemist in the wrong country is worse than a question.
+    if (!area) return finish(parsed.intent, "completed", label === "home" ? "Where should I look? Save your home in Integrations, or tell me the area, like “pharmacy in Surulere”." : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
+    const { lat, lon } = area;
     const tagMap: Record<string, [string, string]> = {
       pharmacy: ["amenity", "pharmacy"],
       cafe: ["amenity", "cafe"],
@@ -3255,7 +3271,7 @@ async function runD1Pipeline(
         return `${name} (https://www.openstreetmap.org/?mlat=${elat}&mlon=${elon}#map=17/${elat}/${elon})`;
       });
       if (list.length) {
-        const areaLabel = place?.label ?? (timeZone.includes("/") ? timeZone.split("/").pop()!.replace(/_/g, " ") : "your area");
+        const areaLabel = area.label;
         return finish(
           parsed.intent,
           "completed",
@@ -3264,7 +3280,7 @@ async function runD1Pipeline(
         );
       }
     }
-    return finish(parsed.intent, "completed", `No nearby **${amenity}** found right now.`, { usedTools: ["Overpass Places"] });
+    return finish(parsed.intent, "completed", res?.ok ? `I found no ${amenity} within about a kilometre of ${area.label}.` : "I could not reach the map just now. Try again in a minute.", { usedTools: ["Overpass Places"] });
   }
 
   if (parsed.intent === "rss_check") {
@@ -3274,9 +3290,9 @@ async function runD1Pipeline(
       return finish(parsed.intent, "completed", res.summary, { usedTools: ["RSS Monitor"] });
     }
 
-    const CURATED_FEEDS: Record<string, { label: string; url: string }> = {
+    const CURATED_FEEDS: Record<string, { label: string; url: string; also?: string }> = {
       tech: { label: "Tech News", url: "https://feeds.bbci.co.uk/news/technology/rss.xml" },
-      nigerian_politics: { label: "Nigerian & Africa News", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" },
+      nigerian_politics: { label: "Nigerian News", url: "https://businessday.ng/feed/", also: "https://nairametrics.com/feed/" },
       politics: { label: "Politics & World", url: "https://feeds.bbci.co.uk/news/politics/rss.xml" },
       economy: { label: "Business & Economy", url: "https://feeds.bbci.co.uk/news/business/rss.xml" },
       world: { label: "World Headlines", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
@@ -3326,11 +3342,13 @@ async function runD1Pipeline(
     }
 
     const feed = CURATED_FEEDS[topicKey];
-    const res = await fetchRssSummary(feed.url);
+    const got = await Promise.all([feed.url, feed.also].filter((u): u is string => Boolean(u)).map((u) => fetchRssSummary(u)));
+    // Headline, source and link only: the stories are the publishers'.
+    const lines = got.flatMap((g) => g.items.slice(0, feed.also ? 3 : 5).map((i) => `- ${i.link ? `[${i.title.replace(/[[\]]/g, "")}](${i.link})` : i.title}${i.link ? ` (${new URL(i.link).hostname.replace(/^www\./, "")})` : ""}`));
     return finish(
       parsed.intent,
       "completed",
-      `**${feed.label}** *(saved to your news preferences)*:\n${res.summary}`,
+      lines.length ? `**${feed.label}**\n${lines.join("\n")}` : `I could not reach ${feed.label} just now. Try again in a minute.`,
       { usedTools: ["News Feeds", feed.label] }
     );
   }
