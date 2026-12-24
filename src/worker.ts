@@ -754,6 +754,8 @@ async function openGmail(db: D1Database, userId: string, id: string): Promise<{ 
 export function asksForMore(intent: string, params: Record<string, unknown>, text: string): boolean {
   const steps = params.steps === true;
   if (parseWeatherQuestion(text)) return false;
+  // "Tell me when Doomsday comes out" is a question first: she answers, and offers to keep watch if it is not out yet.
+  if (intent === "manage_automation") return params.action === "create" && followedRelease(text) !== null;
   if (intent === "web_search" || intent === "lookup_info") return true;
   if (intent === "browse_web") return !/\b(?:cancel|unsubscribe|log ?in|sign ?in|buy|order|click|fill|select|book|reserve)\b/i.test(text);
   if (intent === "gmail_check") return steps || (typeof params.open !== "number" && Boolean(params.query)) || !/\b(?:e-?mails?|inbox|gmail|mail)\b/i.test(text);
@@ -1638,7 +1640,7 @@ async function runD1Pipeline(
       shown: shown.text,
       about: [homeLocation ? `lives in ${homeLocation}` : "", about.cinema ? `usual cinema ${about.cinema}` : "", connectedProviders.length ? `connected: ${connectedProviders.join(", ")}` : "nothing connected yet", conversationCtx.memory].filter(Boolean).join("; "),
       today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
-      call: (system, user) => callJsonModel(system, user, undefined, meter),
+      call: (system, user) => callJsonModel(system, user, undefined, meter, true),
       onProgress: extra.onProgress,
       tools: {
         calendar: async (range) => {

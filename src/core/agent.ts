@@ -63,7 +63,7 @@ Reply with ONLY JSON, one of:
 {"tool":"document","args":{"title":"short title","format":"pdf|docx|pptx","markdown":"the full document, written only from tool results"}}
 {"tool":"do","args":{"request":"one complete instruction"}}   (remind, schedule, send or draft mail, book, watch a page, automate, change or delete something, play with settings)
 {"tool":"ask","args":{"question":"one short question","options":["2 to 4 short answers"]}}
-{"tool":"final","args":{"answer":"the reply, in short markdown"}}
+{"tool":"final","args":{"answer":"the reply, in short markdown","next":["at most 2 useful next requests, worded as they would say them; usually none"]}}
 
 Understanding them:
 - "it", "that", "the X one", "the X email" is the thing On screen or last talked about. One email means that one email: open it by its ref. Do not search for more, and do not list others.
@@ -72,6 +72,9 @@ Understanding them:
 - Spelling mistakes are normal. Read "lahos" as Lagos when they live there.
 - Ask only if two readings are equally likely and a wrong guess would waste their time or change something. Otherwise pick the likelier one, say in a few words what you took it to mean, and go on.
 Working:
+- "Tell me when X comes out" is a question: look it up and answer now. Only if it is not out yet, put "Let me know when X is out" in next.
+- Compare dates with today before you say something is coming or already out.
+- For anything on at a cinema, use showtimes for the times; search only for what it does not give.
 - Take as many steps as the job needs. A search result only gives snippets: open the best page before stating times, prices, dates or news. If one source fails, try another before giving up.
 - Never make up a web address. Use one from the person, the conversation or a result.
 - "do" must stand alone: put in the names, titles, dates and times it needs from the conversation and the screen.
@@ -197,7 +200,8 @@ export async function runAgent(opts: {
       if (!answer) return null;
       steps.forEach((s) => (s.state = "done"));
       report();
-      return { answer: flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n")), steps, used, file };
+      const next = Array.isArray(only.args.next) ? only.args.next.filter((o): o is string => typeof o === "string" && Boolean(o.trim())).map((o) => o.trim().slice(0, 80)).slice(0, 2) : [];
+      return { answer: flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n")), steps, used, file, options: next };
     }
     if (last) {
       if (Date.now() > deadline) break;
