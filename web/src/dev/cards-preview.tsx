@@ -56,7 +56,7 @@ const attach = new URLSearchParams(location.search).has("attach");
 createRoot(document.getElementById("root")!).render(
   attach ? <Attach /> :
   settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} onNamed={none} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
-  <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
+  <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "var(--a-ink)", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
     <ProgressSteps steps={[{ label: "Checking your calendar", state: "done" }, { label: "Finding related emails", state: "doing" }, { label: "Making the document", state: "waiting" }]} />
     <ProgressSteps steps={[{ label: "Searching the web", state: "done" }]} />
     <MarkdownText content={answer} />
