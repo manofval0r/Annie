@@ -300,3 +300,13 @@ fn stops_push_for_the_person_before_they_sign_out() {
     p.session.unregister_push("fcm-token".into());
     assert_eq!(seen(&p), vec![r#"DELETE /api/app/push-token at1 {"token":"fcm-token"}"#]);
 }
+
+#[test]
+fn github_is_finished_by_the_account_that_asked() {
+    let p = signed_in(vec![Ok((200, r#"{"ok":true,"next":"https://github.com/apps/a/installations/new"}"#))]);
+    let next = p.session.finish_connect("annie://auth/callback?service=github&code=c&state=s.x".into()).unwrap();
+    assert_eq!(next.as_deref(), Some("https://github.com/apps/a/installations/new"));
+    assert!(seen(&p)[0].starts_with("POST /api/github/finish "));
+    assert!(seen(&p)[0].contains(r#""state":"s.x""#));
+    assert_eq!(p.session.finish_connect("annie://auth/callback?service=github&error=cancelled".into()), Err(AnnieError::Cancelled));
+}

@@ -250,3 +250,11 @@ fn slim_cards_never_repeat_the_question() {
     let search = card(&json!({ "type": "search", "query": "best suya", "results": [] })).unwrap();
     assert!(!format!("{search:?}").contains("best suya"));
 }
+
+#[test]
+fn github_opens_its_own_page_once_the_server_has_one() {
+    let shown = |v: serde_json::Value| integrations(&v)[0].rows[1].buttons[0].action.clone();
+    let url = "https://github.com/login/oauth/authorize?state=s";
+    assert_eq!(shown(json!({ "connections": { "connections": [], "githubSignInUrl": url } })), Action::Open { url: url.into() });
+    assert!(!matches!(shown(json!({ "connections": { "connections": [] } })), Action::Open { .. }));
+}

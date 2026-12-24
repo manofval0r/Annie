@@ -178,6 +178,18 @@ impl Session {
         }
     }
 
+    /// Finishes connecting GitHub from the link it came back with. Returns GitHub's page for picking
+    /// repositories when none are picked yet. Call off the main thread.
+    pub fn finish_connect(&self, callback: String) -> Result<Option<String>, AnnieError> {
+        let query = callback.strip_prefix(CALLBACK).unwrap_or_default();
+        let param = |key: &str| query.split('&').find_map(|p| p.strip_prefix(key)?.strip_prefix('='));
+        let (Some(code), Some(state)) = (param("code"), param("state")) else { return Err(AnnieError::Cancelled) };
+        // The server only accepts this from the account that started it.
+        let body = serde_json::json!({ "code": code, "state": state }).to_string();
+        let done: serde_json::Value = parse(&self.request("POST", "/api/github/finish", Some(&body))?)?;
+        Ok(done["next"].as_str().and_then(crate::ui::web_link))
+    }
+
     /// Asks the server who is signed in, which also proves the sign-in still works.
     /// Call off the main thread.
     pub fn refresh_account(&self) -> Result<Account, AnnieError> {
