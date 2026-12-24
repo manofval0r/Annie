@@ -34,6 +34,7 @@ export async function ensurePlanTables(db: D1Database): Promise<void> {
   // No longer written; kept so that deleting an account still clears what older versions put here.
   await db.prepare("CREATE TABLE IF NOT EXISTS shown_emails (user_id TEXT PRIMARY KEY, ids TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS on_screen (user_id TEXT PRIMARY KEY, lists TEXT NOT NULL, at TEXT NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS settled (user_id TEXT PRIMARY KEY, topic TEXT NOT NULL, facts TEXT NOT NULL, at TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS about_me (user_id TEXT PRIMARY KEY, city TEXT NOT NULL, cinema TEXT NOT NULL, state TEXT NOT NULL DEFAULT '')").run();
   // Tables made before there was a state. It fails when the column is there, which is fine.

@@ -1,5 +1,6 @@
 import { isUrlAllowed } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
+import { nigeriaHolidays } from "./nigeria-holidays.js";
 
 export interface PublicHoliday {
   date: string;
@@ -10,6 +11,7 @@ const MAX_CACHE_ENTRIES = 64;
 const holidayCache = new Map<string, PublicHoliday[]>();
 
 async function fetchYearHolidays(cc: string, year: number, signal?: AbortSignal): Promise<PublicHoliday[]> {
+  if (cc === "NG") return nigeriaHolidays(year);
   const cacheKey = `${year}-${cc}`;
   const cached = holidayCache.get(cacheKey);
   if (cached) return cached;

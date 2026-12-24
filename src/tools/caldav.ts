@@ -1,3 +1,4 @@
+import { fromWall } from "../core/zone.js";
 import { XMLParser } from "fast-xml-parser";
 import { isPrivateHost } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
@@ -121,7 +122,7 @@ export function formatIcsUtc(iso: string): string {
   return d.toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
 }
 
-function parseIcsDateToIso(raw: string): string | null {
+function parseIcsDateToIso(raw: string, tz = ""): string | null {
   const val = raw.trim();
   const m = val.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
   if (!m) {
@@ -129,7 +130,14 @@ function parseIcsDateToIso(raw: string): string | null {
     return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
   }
   const [, y, mo, da, hh = "09", mm = "00", ss = "00", z] = m;
-  return `${y}-${mo}-${da}T${hh}:${mm}:${ss}${z || "Z"}`;
+  const iso = `${y}-${mo}-${da}T${hh}:${mm}:${ss}Z`;
+  if (z || !tz || !m[4]) return iso;
+  // "DTSTART;TZID=Africa/Lagos:…" is the clock on the wall there. Apple and Google use names Intl knows; Outlook may not.
+  try {
+    return fromWall(new Date(iso), tz).toISOString().replace(".000Z", "Z");
+  } catch {
+    return iso;
+  }
 }
 
 export function parseIcsEvents(icsText: string): CaldavEventItem[] {
@@ -143,11 +151,12 @@ export function parseIcsEvents(icsText: string): CaldavEventItem[] {
       const re = new RegExp(`^${name}(?:;[^:]*)?:(.*)$`, "im");
       return body.match(re)?.[1]?.trim() || "";
     };
+    const zoneOf = (name: string) => body.match(new RegExp(`^${name};(?:[^:]*;)?TZID="?([^:;"]+)`, "im"))?.[1]?.trim();
     const uid = getProp("UID") || `caldav-${events.length + 1}`;
     const title = sanitiseExternalData(getProp("SUMMARY") || "Untitled Event").clean.slice(0, 120);
-    const dtStart = parseIcsDateToIso(getProp("DTSTART"));
+    const dtStart = parseIcsDateToIso(getProp("DTSTART"), zoneOf("DTSTART"));
     if (!dtStart) continue;
-    const dtEnd = parseIcsDateToIso(getProp("DTEND")) ?? undefined;
+    const dtEnd = parseIcsDateToIso(getProp("DTEND"), zoneOf("DTEND")) ?? undefined;
     const loc = getProp("LOCATION");
     events.push({
       uid,

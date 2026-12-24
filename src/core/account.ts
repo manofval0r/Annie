@@ -121,6 +121,7 @@ const USER_TABLES = [
   "open_browsers",
   "shown_emails",
   "on_screen",
+  "settled",
   "documents",
 ];
 
