@@ -1,13 +1,15 @@
 import { eventDay } from "../lib/eventDay";
 import { BookingCard } from "./BookingCard";
 import { CardTop } from "./CardTop";
+import { EmailList, OpenEmail, Sources } from "./QuietCards";
+import { automationTitle, safeHref } from "./cardWords";
 import { TodoCard } from "./TodoCard";
 import { SecureLoginCard } from "./SecureLogin";
 import { lazy, Suspense, useState } from "react";
 
 const LivingWeather = lazy(() => import("./LivingWeather"));
-import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, KeyRound, ListChecks, Mail, MapPin, Newspaper, PlugZap, Search, ShieldAlert, Ticket, Utensils } from "lucide-react";
+
+import { ArrowLeftRight, Bot, Calendar, CalendarPlus, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudSun, ExternalLink, Eye, Globe, KeyRound, ListChecks, Mail, MapPin, Newspaper, PlugZap, ShieldAlert, Ticket, Utensils } from "lucide-react";
 
 export type UiCard =
   | {
@@ -195,6 +197,8 @@ export type UiCard =
 
 interface ChatCardProps {
   card: UiCard;
+  /** What the person wrote, so no card repeats it as a title. */
+  asked?: string;
   busy?: boolean;
   onAskDraft: (draft: string) => void;
   onSendPrompt: (prompt: string) => void;
@@ -207,21 +211,6 @@ function ago(iso: string): string {
   if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
   const h = Math.round(m / 60);
   return h < 24 ? `${h} hour${h === 1 ? "" : "s"} ago` : new Date(iso).toLocaleDateString();
-}
-
-function safeHref(raw?: string): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("/auth/") || trimmed.startsWith("/api/")) return trimmed;
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:") {
-      return u.toString();
-    }
-  } catch {
-    // reject malformed or unsafe URLs
-  }
-  return null;
 }
 
 function MonthlyCalendarWidget({
@@ -354,8 +343,7 @@ function MonthlyCalendarWidget({
   );
 }
 
-export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }: ChatCardProps) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+export function ChatInlineCard({ card, asked, busy = false, onAskDraft, onSendPrompt }: ChatCardProps) {
   const [showAuthForm, setShowAuthForm] = useState(false);
   const [cookieDraft, setCookieDraft] = useState("");
   const [authStatus, setAuthStatus] = useState<string | null>(null);
@@ -472,95 +460,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
-  if (card.type === "emails") {
-    return (
-      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
-        <CardTop scene="mail" title={card.label ? `Gmail · ${card.label}` : "Unread inbox"} figure={`${card.unreadCount} email${card.unreadCount === 1 ? "" : "s"}`} />
-        {card.items.length === 0 ? (
-          <div className="px-4 py-3 text-[13px] text-[var(--a-mute)]">Zero unread messages.</div>
-        ) : (
-          <div className="annie-scroll max-h-[300px] divide-y divide-[var(--a-mute)]/10 overflow-y-auto">
-            {card.items.map((item) => {
-              const open = expandedId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className="px-4 py-3 text-left transition hover:bg-[var(--a-card)]/60"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(open ? null : item.id)}
-                    className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13.5px] font-bold text-[var(--a-ink)]">{item.subject}</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 shrink-0 text-[var(--a-mute)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-                      />
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px] text-[var(--a-mute)]">
-                      <span className="truncate">{item.from}</span>
-                      {item.date && <span className="shrink-0">{item.date}</span>}
-                    </div>
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {open && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
-                        className="overflow-hidden"
-                      >
-                        <p className="mt-2 border-t border-[var(--a-mute)]/15 pt-2 text-[12.5px] leading-relaxed text-[var(--a-ink)]">
-                          {item.snippet || "No preview text."}
-                        </p>
-                        <div className="mt-2.5 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onSendPrompt(`Read the full email about ${item.subject}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bar)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] disabled:opacity-40"
-                          >
-                            <Mail className="h-3 w-3" />
-                            Read full email
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAskDraft(`Draft a reply to ${item.from} about "${item.subject}" saying `)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)]"
-                          >
-                            Reply
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onSendPrompt(`Star the email about ${item.subject}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-                          >
-                            Star
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onSendPrompt(`Search the web for ${item.subject} ${item.from}`)}
-                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/20 bg-transparent px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-                          >
-                            <Search className="h-3 w-3" />
-                            Search web
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  }
+  if (card.type === "emails") return <EmailList label={card.label} count={card.unreadCount} items={card.items} busy={busy} onSend={onSendPrompt} />;
 
   if (card.type === "news_prefs") {
     return (
@@ -999,49 +899,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
-  if (card.type === "search") {
-    return (
-      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
-        <CardTop scene="search" title={card.query} meta={card.source} />
-        <div className="annie-scroll max-h-[300px] divide-y divide-[var(--a-mute)]/10 overflow-y-auto">
-          {card.results.map((r) => {
-            const href = safeHref(r.url);
-            return (
-              <div key={r.url} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-[var(--a-card)]/60">
-                <div className="min-w-0 flex-1">
-                  {href ? (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[13.5px] font-bold text-[var(--a-ink)] hover:underline"
-                    >
-                      <span className="truncate">{r.title}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0 text-[var(--a-mute)]" />
-                    </a>
-                  ) : (
-                    <span className="truncate text-[13.5px] font-bold text-[var(--a-ink)]">{r.title}</span>
-                  )}
-                  <div className="text-[11px] font-semibold text-[var(--a-mute)]">{r.domain}</div>
-                  {r.snippet && <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--a-ink)]">{r.snippet}</p>}
-                </div>
-                {href && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onSendPrompt(`Browse ${href}`)}
-                    className="shrink-0 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-2.5 py-1.5 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-                  >
-                    Open
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
+  if (card.type === "search") return <Sources results={card.results} busy={busy} onSend={onSendPrompt} />;
 
   if (card.type === "reminder") {
     const button = "min-h-[48px] flex-1 rounded-full px-4 text-[14.5px] font-extrabold disabled:opacity-50";
@@ -1078,52 +936,7 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
     );
   }
 
-  if (card.type === "email_detail") {
-    return (
-      <div className="relative mt-12 rounded-[18px] bg-[var(--a-card)]">
-        <CardTop scene="mail" title={card.subject} meta={`From ${card.from}${card.date ? ` · ${card.date}` : ""}`} />
-        <div className="annie-scroll max-h-[240px] overflow-y-auto px-4 py-3 text-[12.5px] leading-relaxed text-[var(--a-ink)] whitespace-pre-wrap">
-          {card.excerpt}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--a-mute)]/15 bg-[var(--a-bg)]/60 px-4 py-2.5">
-          {card.links &&
-            card.links.slice(0, 2).map((u) => {
-              const href = safeHref(u);
-              if (!href) return null;
-              let host = href;
-              try {
-                host = new URL(href).hostname.replace(/^www\./, "");
-              } catch {
-                // ignore
-              }
-              return (
-                <a
-                  key={href}
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/25 bg-[var(--a-bar)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  {host}
-                </a>
-              );
-            })}
-          {card.searchPrompt && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onSendPrompt(card.searchPrompt!)}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--a-mute)]/20 px-2.5 py-1 text-[11.5px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)] disabled:opacity-40"
-            >
-              <Search className="h-3 w-3" />
-              Search web for more
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  if (card.type === "email_detail") return <OpenEmail {...card} busy={busy} onSend={onSendPrompt} onDraft={onAskDraft} />;
 
   if (card.type === "email_draft") {
     // As the mockup: the letter on white paper, then the two choices. Nothing goes until Send.
@@ -1189,13 +1002,13 @@ export function ChatInlineCard({ card, busy = false, onAskDraft, onSendPrompt }:
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
             <ListChecks className="h-3.5 w-3.5 text-[var(--a-ink)]" />
-            <span>Autopilot · {card.kind.replace(/_/g, " ")}</span>
+            <span>Autopilot</span>
           </div>
           <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)]">
             {card.status}
           </span>
         </div>
-        <div className="mt-2 text-[14.5px] font-bold text-[var(--a-ink)]">{card.title}</div>
+        <div className="mt-2 text-[14.5px] font-bold text-[var(--a-ink)]">{automationTitle(card.title, card.kind, asked)}</div>
         {card.nextRunAt && (
           <div className="mt-1 text-[12px] text-[var(--a-mute)]">
             Next trigger: {new Date(card.nextRunAt).toLocaleString()}

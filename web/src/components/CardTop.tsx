@@ -7,7 +7,7 @@ import { CatBadge, type BadgeState } from "./CatBadge";
  * and the one big figure. The card around it needs `relative mt-12` and must not clip, so the object
  * can stand above its edge.
  */
-const OBJECT = { day: "calendar", reminder: "bell", mail: "mail", watch: "page", money: "coin", spend: "coin", search: "page", file: "page", list: "list", clock: "clock", sand: "sand" } as const satisfies Record<string, ObjectKind>;
+const OBJECT = { day: "calendar", reminder: "bell", mail: "mail", watch: "page", money: "coin", spend: "coin", file: "page", list: "list", clock: "clock", sand: "sand" } as const satisfies Record<string, ObjectKind>;
 
 /** "NGN" as "₦". */
 const symbol = (code: string) => { try { return new Intl.NumberFormat("en", { style: "currency", currency: code, currencyDisplay: "narrowSymbol" }).formatToParts(0).find((p) => p.type === "currency")?.value ?? code; } catch { return code; } };
