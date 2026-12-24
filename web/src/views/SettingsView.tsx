@@ -14,7 +14,7 @@ import { getLook, setLook, type Look } from "../theme";
  */
 interface SettingsViewProps {
   me: { userId: string; authenticated: boolean; name: string; email: string | null; callMe?: string | null } | null;
-  onNamed: (name: string) => void;
+  onNamed?: (name: string) => void;
   passkeyBusy: boolean;
   onSignIn: () => void;
   onPasskeySignIn: () => void;
@@ -41,7 +41,7 @@ function Row({ title, line, children }: { title: string; line: string; children:
 const pill =
   "inline-flex min-h-[var(--a-hit)] items-center gap-2 rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold transition-colors hover:bg-[var(--a-ink)]/8 disabled:opacity-50";
 
-export function SettingsView({ me, onNamed, passkeyBusy, onSignIn, onPasskeySignIn, onPasskeyRegister, onSignOut, onDownload, onDelete }: SettingsViewProps) {
+export function SettingsView({ me, onNamed = () => {}, passkeyBusy, onSignIn, onPasskeySignIn, onPasskeyRegister, onSignOut, onDownload, onDelete }: SettingsViewProps) {
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
   const signedIn = Boolean(me?.authenticated);
