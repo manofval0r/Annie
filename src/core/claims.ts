@@ -35,9 +35,9 @@ export function withoutClaims(answer: string, claims: string[]): string {
 }
 
 /** A tool's own words for not having worked. Finding nothing is not a failure. */
-export const didNotWork = (result: string) => /^(?:The tool failed\.|Not available\.|I (?:could not|couldn't) (?:reach|check|load|open)\b)/i.test(result.trim());
+export const didNotWork = (result: string) => /^(?:The tool failed\.|Not available\.|I (?:could not|couldn't) (?:reach|check|load|open)\b|[\w .]{2,60} refused that:)/i.test(result.trim());
 
-const WHAT: Record<string, string> = { calendar: "your calendar", email: "your email", open_email: "that email", search: "the web", page: "that page", showtimes: "the cinemas", document: "the document" };
+const WHAT: Record<string, string> = { calendar: "your calendar", email: "your email", open_email: "that email", search: "the web", page: "that page", showtimes: "the cinemas", document: "the document", use: "that service" };
 /** One line naming what could not be checked, unless a later try worked. */
 export function failureLine(failed: Iterable<string>): string {
   const names = [...new Set(failed)].map((t) => WHAT[t] ?? t);

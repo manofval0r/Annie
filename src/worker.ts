@@ -8,7 +8,7 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
-import { localHelp } from "./tools/local-help.js";
+import { localHelp, plainNigerianNews } from "./tools/local-help.js";
 import { whenIs } from "./tools/nigeria-holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
@@ -17,6 +17,9 @@ import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
 import { ensurePlanTables } from "./core/plans.js";
 import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
 import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
+import { finishConnect, keepAsk, serverToken, startConnect, takeConnectAsk } from "./core/connect.js";
+import { connectedServices, describeServices, runApproved, useService } from "./core/service-use.js";
+import { says, serviceNamed, SERVICES, wantsService } from "./core/services.js";
 import { saveSettled, settled, settledLine } from "./core/settled.js";
 import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState, revokeGitHub } from "./tools/github-app.js";
 import { snoozeMinutes } from "./core/snooze.js";
@@ -1024,6 +1027,8 @@ async function runD1Pipeline(
     files?: string;
     /** For a channel that stops waiting: Discord. */
     maxMs?: number;
+    /** They are signed in to the web page here, so a sign-in link opened from the chat comes back to the same person. */
+    connectHere?: boolean;
   } = {}
 ) {
   const now = new Date();
@@ -1483,6 +1488,8 @@ async function runD1Pipeline(
   // The very emails and pages last shown, so "the Rive email" is looked up here and not searched for.
   const screen = await onScreen(db as never, userId, now).catch(() => [] as Shown[][]);
   const shown = describeShown(screen);
+  const services = await connectedServices(db as never, userId).catch(() => []);
+  let usedService = "";
   const conversationCtx = {
     shown: shown.text,
     memory: await memoryNote(db, userId, sanitised.clean, recentSince).catch(() => ""),
@@ -1602,7 +1609,7 @@ async function runD1Pipeline(
   }
 
   if (!extra.forcedIntent && !effectiveInput.startsWith("/")) {
-    const local = await localHelp(effectiveInput, extra.aiBinding).catch(() => null);
+    const local = await localHelp(effectiveInput, extra.aiBinding, (system, user) => callJsonModel(system, user, undefined, meter)).catch(() => null);
     if (local) return finish("help", "completed", local.text, { usedTools: [local.used], followUps: [] });
     const holiday = holidayCountryFor(timeZone) === "NG" ? whenIs(effectiveInput, now) : null;
     if (holiday) {
@@ -1685,9 +1692,14 @@ async function runD1Pipeline(
       call: (system, user) => callJsonModel(system, user, undefined, meter, true),
       write: async (request, used) => (await generateQuickReply(request, { ...conversationCtx, history: [], personal: used.some((u) => u === "email" || u === "open_email" || u === "calendar") }))?.text ?? null,
       maxMs: extra.maxMs,
+      services: describeServices(services, `${effectiveInput} ${recentHistory.slice(-2).map((t) => t.text).join(" ")}`),
       answerIt,
       onProgress: extra.onProgress,
       tools: {
+        use: async (service, fn, input, seenPrivate) => {
+          usedService = service;
+          return useService(db as never, userId, services, { service, fn, input, seenPrivate }, now);
+        },
         calendar: async (range) => {
           const [from, to] = range === "today" ? [0, 1] : range === "tomorrow" ? [1, 2] : range === "week" ? [0, 7] : [0, 30];
           const start = new Date(dayStart.getTime() + from * dayMs).toISOString();
@@ -1756,6 +1768,12 @@ async function runD1Pipeline(
       },
     }).catch(() => null);
     if (!agent) return null;
+    if (agent.connect) {
+      // Connected already, so the model misread it: the ordinary tools take it from here.
+      if (services.some((x) => says(agent.connect!, SERVICES.find((k) => k.url === x.url) ?? { name: x.name }))) return null;
+      const offer = await offerService(agent.connect);
+      return offer ?? finish("help", "completed", `That needs **${agent.connect}**, which I cannot connect yet. If it has an MCP address, you can add it in Integrations under “Add your own”.`, { followUps: [] });
+    }
     if (agent.handoff) {
       // Theirs to do, now in words that stand alone: the ordinary tools take it from here, with their own checks.
       handedOver = true;
@@ -1769,7 +1787,7 @@ async function runD1Pipeline(
       if (mails.length) await putOnScreen(db as never, userId, mails.map((m) => ({ kind: "email", id: m.id, title: m.subject, from: m.from, when: m.date, text: m.snippet })), now).catch(() => {});
       else if (pages.length) await putOnScreen(db as never, userId, pages.map((x) => ({ kind: "page", url: x.url, title: x.title, text: x.snippet })), now).catch(() => {});
     }
-      const tool: Record<string, string> = { calendar: "Calendar", email: "Gmail", open_email: "Gmail", search: "Web search", page: "Web page", showtimes: "Cinema times", document: "Documents" };
+      const tool: Record<string, string> = { calendar: "Calendar", email: "Gmail", open_email: "Gmail", search: "Web search", page: "Web page", showtimes: "Cinema times", document: "Documents", use: usedService || "Your service" };
       return finish("help", "completed", agent.answer + (agent.file ? `\n\nI made [${agent.file.name}](${agent.file.url}). The link works for 7 days.` : ""), {
         usedTools: [...new Set(agent.used.map((u) => tool[u] ?? u))],
         followUps: agent.options ?? [],
@@ -1782,11 +1800,31 @@ async function runD1Pipeline(
               : {}),
       });
   };
+  /** The card to connect a service this needs, and the request kept so she can carry on after. */
+  const offerService = async (name: string) => {
+    const s = serviceNamed(name);
+    if (!s || services.some((x) => x.url === s.url)) return null;
+    if (!extra.connectHere) return finish("help", "completed", `This needs your **${s.name}**. For now you connect it on the web, at anny-bre.pages.dev under Integrations. Use the same account there and it works here too.`, { usedTools: [], followUps: [] });
+    if (!tags.private) await keepAsk(db as never, userId, s.url, effectiveInput, now).catch(() => {});
+    return finish("help", "completed", `This needs your **${s.name}**. Connect it and your message will be waiting here, ready to send.`, {
+      usedTools: [],
+      followUps: [],
+      uiCard: { type: "connect", provider: s.id, title: `Connect ${s.name}`, description: `${s.can}. You sign in on ${s.name}'s own page, and I ask before I change anything.`, ctaLabel: `Connect ${s.name}`, actionUrl: `https://anny-bre.pages.dev/auth/connect?service=${s.id}` },
+    });
+  };
+  if (!extra.forcedIntent) {
+    const ran = await runApproved(db as never, userId, effectiveInput, now).catch(() => "I tried, but I could not tell whether it worked. Check before asking again.");
+    if (ran) return finish("help", "completed", ran, { usedTools: ["Your service"], followUps: [] });
+    const wants = effectiveInput.startsWith("/") ? null : wantsService(effectiveInput);
+    const offer = wants && (await offerService(wants.name));
+    if (offer) return offer;
+  }
   // One email they point at is opened, that one and no other.
   const pointed = extra.forcedIntent || effectiveInput.startsWith("/") ? null : pointedAt(effectiveInput, screen);
   const openId = pointed?.kind === "email" ? pointed.id : undefined;
   const mayUseAgent = !openId && !extra.forcedIntent && !resolvedFollowUp && !effectiveInput.startsWith("/");
-  if (mayUseAgent && needsAgent(effectiveInput)) {
+  const forService = services.some((s) => says(effectiveInput, SERVICES.find((x) => x.url === s.url) ?? { name: s.name }));
+  if (mayUseAgent && (forService || needsAgent(effectiveInput))) {
     const done = await tryAgent();
     if (done) return done;
   }
@@ -1861,7 +1899,7 @@ async function runD1Pipeline(
 
   // Anything asked, rather than told, is answered by the agent: it reads the whole conversation and can look things up
   // in steps. The plain lists (unread mail, a day's calendar), the weather and small talk keep their quick paths.
-  if (mayUseAgent && !handedOver && !site && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
+  if (mayUseAgent && !handedOver && !site && !plainNigerianNews(effectiveInput) && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
     const before = effectiveInput;
     const done = await tryAgent();
     if (done) return done;
@@ -5900,6 +5938,7 @@ app.post("/message", async (c) => {
   const userId = await resolveHttpUserId(c, parsed.data.senderId);
   const forwardedHost = c.req.header("x-forwarded-host");
   const origin = forwardedHost ? `https://${forwardedHost}` : new URL(c.req.url).origin;
+  const connectHere = Boolean(sessionUid) && !appTokenFromHeader(c.req.header("authorization"));
 
   if (c.req.query("stream") === "1") {
     const encoder = new TextEncoder();
@@ -5915,6 +5954,7 @@ app.post("/message", async (c) => {
             vectorizeBinding: c.env.VECTORIZE,
             userHub: c.env.USER_HUB,
             origin,
+            connectHere,
             onRun: (runId) => emit("run", { runId }),
             onStep: (intent) => emit("step", { intent }),
             onProgress: (steps) => emit("progress", { steps }),
@@ -5943,6 +5983,7 @@ app.post("/message", async (c) => {
       vectorizeBinding: c.env.VECTORIZE,
       userHub: c.env.USER_HUB,
       origin,
+      connectHere,
     })
   );
 });
@@ -7967,6 +8008,65 @@ app.post("/webhooks/discord", async (c) => {
   return c.json({ type: 5, data: { flags: EPHEMERAL } });
 });
 
+/** The services anyone can connect by signing in, and which of them this person has. */
+app.get("/api/services", async (c) => {
+  const userId = await resolveHttpUserId(c, "web-sandbox");
+  const mine = await connectedServices(c.env.DB as never, userId).catch(() => []);
+  return c.json({ services: SERVICES.map(({ id, name, can, url }) => ({ id, name, can, serverId: mine.find((m) => m.url === url)?.id })) });
+});
+
+/** Services outside our list, by name, from the public MCP registry. Nobody here has checked them. */
+app.get("/api/services/search", async (c) => {
+  const q = (c.req.query("q") || "").trim().slice(0, 60);
+  if (q.length < 2) return c.json({ found: [] });
+  const res = await fetch(`https://registry.modelcontextprotocol.io/v0/servers?limit=30&version=latest&search=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8_000), redirect: "manual" }).catch(() => null);
+  if (!res?.ok) return c.json({ error: "The list of services did not answer" }, 502);
+  const { servers = [] } = (await res.json()) as { servers?: Array<{ server?: { name?: string; title?: string; description?: string; remotes?: Array<{ type?: string; url?: string; headers?: Array<{ isRequired?: boolean }> }> } }> };
+  const found = servers.flatMap(({ server: s }) => {
+    // Only those people can sign in to: one that needs a key pasted is left out.
+    const url = s?.remotes?.find((r) => r.type === "streamable-http" && !r.headers?.some((h) => h.isRequired))?.url ?? "";
+    // One with a blank to fill in, such as {tenant}, cannot be opened as it stands.
+    if (!s?.name || !validateMcpEndpoint(url).ok || /[{}]/.test(url)) return [];
+    const plain = (t: string, n: number) => sanitiseExternalData(t).clean.slice(0, n);
+    return [{ name: plain(s.title || s.name.split("/").pop() || s.name, 50), about: plain(s.description || "", 140), host: new URL(url).hostname, url }];
+  });
+  return c.json({ found: found.slice(0, 8) });
+});
+
+app.get("/auth/connect", async (c) => {
+  syncEnv(c.env);
+  const userId = sessionUserId(c);
+  const s = SERVICES.find((x) => x.id === c.req.query("service"));
+  if (!userId || !s) return c.redirect("/?connected=service-failed");
+  const started = await startConnect(c.env.DB as never, userId, s);
+  return c.redirect("go" in started ? started.go : "connected" in started ? "/?connected=service" : `/?connected=service-${started.problem}`);
+});
+
+/** One of their own, by address. */
+app.post("/api/connect", async (c) => {
+  syncEnv(c.env);
+  const userId = sessionUserId(c);
+  if (!userId) return c.json({ error: "Open Annie again, then try once more" }, 401);
+  const body = (await c.req.json().catch(() => ({}))) as { url?: string; name?: string };
+  const check = validateMcpEndpoint(body.url || "");
+  if (!check.ok) return c.json({ error: check.error }, 400);
+  const name = sanitiseExternalData(body.name || "").clean.trim().slice(0, 50) || new URL(check.url).hostname.replace(/^(?:mcp|api|www)\./, "");
+  return c.json(await startConnect(c.env.DB as never, userId, { name, url: check.url }));
+});
+
+app.get("/auth/connect/callback", async (c) => {
+  syncEnv(c.env);
+  const { code, state, iss } = c.req.query();
+  const name = await finishConnect(c.env.DB as never, sessionUserId(c), { code, state, iss }).catch(() => null);
+  return c.redirect(name ? "/?connected=service" : "/?connected=service-failed");
+});
+
+/** What they were asking for when they went off to connect something. Given once. */
+app.post("/api/connect/resume", async (c) => {
+  const userId = sessionUserId(c);
+  return c.json({ ask: userId ? await takeConnectAsk(c.env.DB as never, userId).catch(() => null) : null });
+});
+
 app.get("/api/mcp-clients", async (c) => {
   const db = c.env.DB;
   const userId = await resolveHttpUserId(c, c.req.query("senderId") || "web-sandbox");
@@ -8043,7 +8143,8 @@ app.post("/api/mcp-clients/:id/call", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { tool?: string; arguments?: Record<string, unknown> } | null;
   const toolName = (body?.tool || "").trim();
   if (!toolName) return c.json({ error: "tool name is required" }, 400);
-  const bearer = row.encrypted_bearer ? decryptSecret(row.encrypted_bearer) : undefined;
+  const bearer = await serverToken(db as never, { id, encrypted_bearer: row.encrypted_bearer });
+  if (bearer === null) return c.json({ error: "Connect this service again" }, 401);
   const res = await callRemoteMcp(row.endpoint_url, "tools/call", { name: toolName, arguments: body?.arguments ?? {} }, bearer);
   if (!res.ok) return c.json({ error: res.error }, 502);
   return c.json({ ok: true, result: res.result });

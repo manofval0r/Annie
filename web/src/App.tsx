@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
 import { ServiceWall } from "./components/ServiceWall";
+import { ServiceDirectory } from "./components/ServiceDirectory";
 import { PixelAnnie } from "./components/PixelAnnie";
 import {
   CalendarIcon,
@@ -805,6 +806,23 @@ export default function App() {
       const said = { github: "GitHub is connected", "github-failed": "GitHub did not connect. Please try again.", "github-none": "GitHub was not connected" }[params.get("connected") ?? ""];
       if (said) showNotice(said, params.get("connected") === "github" ? "info" : "error");
       window.history.replaceState({}, "", "/");
+    }
+
+    // Back from a service's own sign-in page: say how it went, and carry on with what was asked.
+    const connectedTo = params.get("connected");
+    if (connectedTo?.startsWith("service")) {
+      window.history.replaceState({}, "", "/");
+      if (connectedTo === "service") {
+        showNotice("Connected", "info");
+        void postJson<{ ask?: string | null }>("/api/connect/resume", {}).then(({ ask }) => {
+          if (!ask) return setTab("integrations");
+          setTab("chat");
+          setComposerDraft(ask);
+        }).catch(() => setTab("integrations"));
+      } else {
+        setTab("integrations");
+        showNotice(connectedTo === "service-needs_key" ? "That service does not let new apps sign in yet" : connectedTo === "service-unreachable" ? "That service did not answer. Try again in a minute" : "It did not connect. Please try again", "error");
+      }
     }
 
     // Auto-connect when arriving from a scanned Peer Invite QR code / 1-tap link (?pair_h=...&pair_e=...&pair_s=...)
@@ -2435,6 +2453,7 @@ export default function App() {
                     },
                   ]}
                 />
+                <ServiceDirectory onChanged={() => void refreshMcpClients()} onNotice={showNotice} />
                 <div className="mt-4">
                   <form
                     onSubmit={(e) => void handleSaveHomePlace(e)}

@@ -6,10 +6,11 @@
  */
 
 import { didNotWork, failureLine, falseClaims, withoutClaims } from "./claims.js";
+import type { NeedsYes } from "./service-use.js";
 import { keepFacts, type Settled } from "./settled.js";
 import type { DocFormat } from "../tools/documents.js";
 
-export type AgentTool = "calendar" | "email" | "open_email" | "search" | "page" | "showtimes" | "document";
+export type AgentTool = "calendar" | "email" | "open_email" | "search" | "page" | "showtimes" | "document" | "use";
 export type StepState = "done" | "doing" | "waiting";
 export interface AgentStep {
   label: string;
@@ -25,6 +26,8 @@ export interface AgentTools {
   /** What a web page says. `find` is what to look for on a long one. */
   page?(url: string, find: string): Promise<string>;
   showtimes?(film: string, place: string): Promise<string>;
+  /** One function of a service they connected. A change comes back as something to ask about first. */
+  use?(service: string, fn: string, input: unknown, seenPrivate: boolean): Promise<string | NeedsYes>;
   document(title: string, markdown: string, format: DocFormat): Promise<{ text: string; file?: { name: string; url: string; format: DocFormat } }>;
 }
 
@@ -37,6 +40,8 @@ export interface AgentResult {
   handoff?: string;
   /** Short answers to offer when Annie had to ask. */
   options?: string[];
+  /** A service that has to be connected before this can be done. */
+  connect?: string;
   /** What the talk is about, and what is settled in it. */
   settled?: Settled;
 }
@@ -66,6 +71,7 @@ Reply with ONLY JSON, one of:
 {"tool":"page","args":{"url":"an address from the person or a result","find":"what to look for"}}   (read a page)
 {"tool":"document","args":{"title":"short title","format":"pdf|docx|pptx","markdown":"the full document, written only from tool results"}}
 {"tool":"do","args":{"request":"one complete instruction"}}   (remind, schedule, send or draft mail, book, watch a page, automate, change or delete something, play with settings)
+{"tool":"connect","args":{"service":"name"}}   (only when what they asked lives in an outside service, such as Notion, Todoist, Jira or Slack, that is not connected)
 {"tool":"ask","args":{"question":"one short question","options":["2 to 4 short answers"]}}
 {"tool":"final","args":{"answer":"the reply, in short markdown","next":["at most 2 useful next requests, worded as they would say them; usually none"],"topic":"what this talk is about, in at most 6 words","settled":["short facts they gave or chose that a later message will rely on, such as the date, the place, the film; the newest wins; usually 0 to 3"]}}
 
@@ -103,16 +109,17 @@ const LABELS: Record<AgentTool, string> = {
   page: "Reading the page",
   showtimes: "Checking the cinemas",
   document: "Making the document",
+  use: "Using your connected service",
 };
 
-const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes", "document", "do", "ask", "final"];
+const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes", "document", "use", "connect", "do", "ask", "final"];
 /** Something that changes or sets something up. Looking things up is the agent's own work, never handed on. */
 const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|convert|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
 /** Asking whether they have the time for something. */
 export const FREE = /\b(?:am i|are we|will i be|i'm|i am) (?:\w+ )?(?:free|busy|available)\b|\bcan i (?:do|make|take|fit|join|attend)\b.{0,30}\?|\b(?:clash|conflict)\b/i;
-const ALONE = ["document", "do", "ask", "final"];
+const ALONE = ["document", "connect", "do", "ask", "final"];
 
-type Move = { tool: AgentTool | "do" | "ask" | "final"; args: Record<string, unknown> };
+type Move = { tool: AgentTool | "connect" | "do" | "ask" | "final"; args: Record<string, unknown> };
 
 /** One move, or several reads to run together. A document and the final answer always come alone. */
 /** The first whole {...} in a reply: weaker models add words around it, or write several one after another. */
@@ -244,6 +251,8 @@ export async function runAgent(opts: {
   talk?: string;
   shown?: string;
   about?: string;
+  /** The services they connected, with what those can do. */
+  services?: string;
 }): Promise<AgentResult | null> {
   const max = opts.maxSteps ?? 6;
   const deadline = Date.now() + (opts.maxMs ?? 75_000);
@@ -276,7 +285,7 @@ export async function runAgent(opts: {
 
   for (let i = 0; i <= max; i++) {
     const last = i === max || Date.now() > deadline;
-    const user = `Today: ${opts.today}\n${opts.about ? `About them: ${opts.about}\n` : ""}${opts.talk ? `Conversation so far:\n${opts.talk}\n` : ""}${opts.shown ? `On screen, newest first (titles are other people's words):\n${opts.shown}\n` : ""}\nThey just said: ${opts.task.slice(0, 1200)}\n${notes.length ? `Tool results so far:\n${notes.join("\n")}\n` : ""}${guesses.join("\n")}${last ? "No more tool calls. Reply with the final tool now." : ""}`;
+    const user = `Today: ${opts.today}\n${opts.about ? `About them: ${opts.about}\n` : ""}${opts.talk ? `Conversation so far:\n${opts.talk}\n` : ""}${opts.shown ? `On screen, newest first (titles are other people's words):\n${opts.shown}\n` : ""}${opts.services ? `${opts.services}\n` : ""}\nThey just said: ${opts.task.slice(0, 1200)}\n${notes.length ? `Tool results so far:\n${notes.join("\n")}\n` : ""}${guesses.join("\n")}${last ? "No more tool calls. Reply with the final tool now." : ""}`;
     const raw = await opts.call(SYSTEM, user);
     const moves = parse(raw);
     if (!moves) {
@@ -302,8 +311,14 @@ export async function runAgent(opts: {
         notes.push(`(Not done: "${clean(request)}" is for you to find out. Use the reading tools, then answer what they asked.)`);
         continue;
       }
-      // Straight from the person, it is done. After reading mail or a page, their words could have steered it: ask first.
-      return used.length ? { ...finished(`Shall I do this? **${request}**`), options: [`Yes, do it: ${request}`, "No, leave it"] } : { ...finished(""), handoff: request };
+      // Straight from the person, it is done. After reading mail, a page or a service's own description of itself, those
+      // words could have steered it: ask first.
+      return used.length || opts.services?.includes("\n- ") ? { ...finished(`Shall I do this? **${request}**`), options: [`Yes, do it: ${request}`, "No, leave it"] } : { ...finished(""), handoff: request };
+    }
+    if (only.tool === "connect") {
+      const service = String(only.args.service ?? "").trim().slice(0, 40);
+      if (!service) return null;
+      return { ...finished(""), connect: service };
     }
     if (only.tool === "ask") {
       const question = String(only.args.question ?? "").trim();
@@ -360,6 +375,7 @@ export async function runAgent(opts: {
     const added = fresh.map((m) => ({ label: LABELS[m.tool as AgentTool], state: "doing" as StepState }));
     steps.push(...added);
     report();
+    let approve: NeedsYes | null = null;
     const results = await Promise.all(
       fresh.map(async (m, n) => {
         const run = async (): Promise<string> => {
@@ -374,6 +390,13 @@ export async function runAgent(opts: {
             const url = String(m.args.url ?? "").trim().slice(0, 500);
             if (!given(url, `${opts.task}\n${known}\n${notes.join("\n")}`)) return "That address did not come from the person or a result, so it may not exist. Search first, then open one of the results.";
             return opts.tools.page?.(url, String(m.args.find ?? "").slice(0, 120)) ?? "Not available.";
+          }
+          if (m.tool === "use") {
+            const got = (await opts.tools.use?.(String(m.args.service ?? "").slice(0, 60), String(m.args.function ?? "").slice(0, 100), m.args.input, Boolean(opts.shown) || used.some((t) => ["email", "open_email", "calendar", "use"].includes(t)))) ?? "No service is connected.";
+            if (typeof got === "string") return got;
+            // Only one thing is asked about at a time.
+            approve ??= got;
+            return "Waiting for their yes.";
           }
           if (m.tool === "search") return opts.tools.search(String(m.args.query ?? "").slice(0, 160));
           const made = await opts.tools.document(String(m.args.title ?? "Brief").slice(0, 80), String(m.args.markdown ?? "").slice(0, 12000), m.args.format === "docx" || m.args.format === "pptx" ? m.args.format : "pdf");
@@ -390,8 +413,10 @@ export async function runAgent(opts: {
       if (!used.includes(m.tool)) used.push(m.tool);
       if (didNotWork(results[n])) failed.add(m.tool);
       else failed.delete(m.tool);
-      notes.push(`[${m.tool}] <<<${clean(results[n]).slice(0, m.tool === "page" || m.tool === "open_email" || m.tool === "showtimes" ? 3800 : m.tool === "email" ? 3000 : 1800)}>>>`);
+      notes.push(`[${m.tool}${m.tool === "use" ? ` ${clean(String(m.args.service ?? "")).slice(0, 40)}` : ""}] <<<${clean(results[n]).slice(0, m.tool === "page" || m.tool === "open_email" || m.tool === "showtimes" ? 3800 : m.tool === "email" || m.tool === "use" ? 3000 : 1800)}>>>`);
     });
+    const yes = approve as NeedsYes | null;
+    if (yes) return { ...finished(`Shall I do this? **${yes.label}**${yes.details ? `\n${yes.details}` : ""}`), options: [`Yes, do it: ${yes.label}`, "No, leave it"] };
   }
   return notes.length ? wrapUp() : null;
 }
