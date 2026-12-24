@@ -44,11 +44,13 @@ export const TALKS = [
 
 let bad = 0;
 for (const [name, talk] of TALKS.filter(([n]) => n.includes(only))) {
-  let cookie = "";
+  // Its own guest, as the page gets one: without it every run shares one account.
+  let cookie = ((await fetch(`${base}/api/me`)).headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
+  if (!cookie) throw new Error("no guest session");
   console.log(`\n=== ${name}`);
   for (const [say, must, mustNot] of talk) {
     const at = Date.now();
-    const res = await fetch(`${base}/message`, { method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ text: say, timezone: "Africa/Lagos" }), signal: AbortSignal.timeout(110_000) }).catch((e) => new Response(String(e), { status: 599 }));
+    const res = await fetch(`${base}/message`, { method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ text: say, timeZone: "Africa/Lagos" }), signal: AbortSignal.timeout(110_000) }).catch((e) => new Response(String(e), { status: 599 }));
     const set = res.headers.getSetCookie?.() ?? [];
     if (set.length) cookie = set.map((c) => c.split(";")[0]).join("; ");
     const body = await res.json().catch(() => ({}));
