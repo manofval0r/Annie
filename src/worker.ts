@@ -1,5 +1,5 @@
 import { plainText } from "./core/plain-text.js";
-import { flagGuesses, FREE, needsAgent, noMarks, runAgent, unseenNames, type AgentStep } from "./core/agent.js";
+import { asksOwn, DID_YOU, flagGuesses, needsAgent, noMarks, runAgent, unseenNames, type AgentStep } from "./core/agent.js";
 import { leaveBy, nextEvent, savedPlaceFor, skyOf } from "./core/glance.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
@@ -158,6 +158,7 @@ import {
   fetchMajorHolidaysForYear,
   generateWebhookToken,
   geocodePlaceNominatim,
+  placesNear,
   isValidDiscordWebhookUrl,
   isWithinQuietHours,
   normalizeTimezone,
@@ -1101,6 +1102,7 @@ async function runD1Pipeline(
   }).catch(() => {});
 
   const meter = { tokens: 0, calls: 0 };
+  let partOnly = "";
   const finish = async (
     intent: string,
     status: string,
@@ -1122,7 +1124,7 @@ async function runD1Pipeline(
     meter.calls = 0;
     const doneAt = new Date().toISOString();
     const uiCard = extra.uiCard ?? extra.card ?? undefined;
-    reply = noMarks(reply);
+    reply = noMarks(reply) + partOnly;
     // The question #ask puts is answered first; #draft applies when the held message then runs.
     const drafting = tags.draft && !extra.asking;
     const followUps = drafting
@@ -1976,11 +1978,18 @@ async function runD1Pipeline(
       }
       await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
     }
-    // Plain chat cannot see the calendar, and would say "yes, you're free" anyway. The day's real list cannot be wrong.
-    if (parsed.intent === "help" && FREE.test(effectiveInput)) {
-      const range = /\btomorrow\b/i.test(effectiveInput) ? "tomorrow" : /\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(effectiveInput) ? "today" : "week";
-      parsed = { intent: "calendar_list", confidence: 1, params: { range }, meta: parsed.meta };
-    }
+  }
+  // The agent could not take it (the free models rest now and then). Plain chat cannot see the calendar, the mail or what
+  // was done, and would make them up, so these are read from the real thing whatever the reason they got this far.
+  if (mayUseAgent && (parsed.intent === "help" || parsed.intent === "book_venue") && DID_YOU.test(effectiveInput)) {
+    const done = await db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE user_id = ? AND used = 1").bind(userId).first<{ n: number }>();
+    return finish("help", "completed", done?.n ? "I cannot check that just now, so I will not guess. Ask me again in a minute." : "No, I have not. I have not booked, bought or sent anything for you, and I always ask before I do.", { usedTools: [], followUps: [] });
+  }
+  const own = mayUseAgent && parsed.intent === "help" ? asksOwn(effectiveInput) : null;
+  if (own) {
+    const range = /\btomorrow\b/i.test(effectiveInput) ? "tomorrow" : /\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(effectiveInput) ? "today" : /\bmonth\b/i.test(effectiveInput) ? "month" : "week";
+    parsed = own === "calendar" ? { intent: "calendar_list", confidence: 1, params: { range }, meta: parsed.meta } : { intent: "gmail_check", confidence: 1, params: {}, meta: parsed.meta };
+    if (/\b(?:and|also|plus)\b/i.test(effectiveInput)) partOnly = `\n\n_I could only check your ${own} just now. Ask me the rest again in a minute._`;
   }
 
   // Not sure, and a wrong guess would change something: ask before doing it.
@@ -3373,8 +3382,12 @@ async function runD1Pipeline(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "AnnieAgent/1.0" },
       body: `data=${encodeURIComponent(q)}`,
+      signal: AbortSignal.timeout(9_000),
       redirect: "manual",
     }).catch(() => null);
+    // The free map server is often busy. The place search we already use knows the same shops.
+    const found = res?.ok ? null : await placesNear(tag[1], lat, lon);
+    if (found?.length) return finish(parsed.intent, "completed", `**Nearby ${amenity}** near ${area.label}:\n${found.map((p) => `- ${p.name} (https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon})`).join("\n")}`, { usedTools: ["OpenStreetMap"] });
     if (res?.ok) {
       const data = (await res.json()) as { elements?: Array<{ lat?: number; lon?: number; center?: { lat?: number; lon?: number }; tags?: { name?: string } }> };
       const list = (data.elements ?? []).slice(0, 3).map((e, i) => {
