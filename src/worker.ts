@@ -23,7 +23,8 @@ import { says, serviceNamed, SERVICES, wantsService } from "./core/services.js";
 import { saveSettled, settled, settledLine } from "./core/settled.js";
 import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState, revokeGitHub } from "./tools/github-app.js";
 import { snoozeMinutes } from "./core/snooze.js";
-import { sendTelegramDocument } from "./channels/telegram.js";
+import { sendTelegramDocument, telegramDraft } from "./channels/telegram.js";
+import { askedCatch, askedQuotes, catchAnswer, readCatch } from "./tools/mail-catch.js";
 import { decodeHtmlEntities } from "./core/html.js";
 import { describeShown, onScreen, pointedAt, putOnScreen, sameWord, type Shown } from "./core/on-screen.js";
 import { emailText, type GmailPart } from "./tools/gmail-read.js";
@@ -36,7 +37,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { bluebubblesAdapter } from "./channels/bluebubbles.js";
-import { discordMessage, EPHEMERAL, finishDiscordReply, normalizeDiscordInteraction, pickStatusEmoji, verifyDiscordSignature } from "./channels/discord.js";
+import { discordMessage, EPHEMERAL, expenseForm, finishDiscordReply, normalizeDiscordInteraction, pickStatusEmoji, verifyDiscordSignature } from "./channels/discord.js";
 import {
   answerTelegramCallback,
   editTelegramMessage,
@@ -1660,13 +1661,40 @@ async function runD1Pipeline(
   const files = extra.files ?? (!extra.forcedIntent && !goAhead && asksAboutFile(effectiveInput) ? await lastFiles(db as never, userId, now).catch(() => null) : null);
   if (files) {
     if (extra.files && !tags.private) await keepFiles(db as never, userId, files, now).catch(() => {});
-    const today = `${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone })} (${timeZone})`;
+    const today = `${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone })}, ${now.toLocaleDateString("en-CA", { timeZone })} (${timeZone})`;
     const read = await answerFiles(effectiveInput, files, today, (system, user) => callJsonModel(system, user, undefined, meter));
     if (read?.request) {
       return finish("help", "completed", `${read.answer}\n\nShall I do this? **${read.request}**`, { usedTools: ["Files"], followUps: [`Yes, do it: ${read.request}`, "No, leave it"] });
     }
-    if (read) return finish("help", "completed", read.answer, { usedTools: ["Files"], followUps: [] });
+    if (read) return finish("help", "completed", read.answer, { usedTools: ["Files"], followUps: extra.files ? read.offers : [] });
     if (extra.files) return finish("help", "completed", "I have your file, but I couldn't read through it just now. Ask me about the file again in a minute.", { followUps: [] });
+  }
+
+  const slipped = extra.forcedIntent || effectiveInput.startsWith("/") ? null : askedCatch(effectiveInput);
+  if (slipped) {
+    if (!connectedProviders.includes("google_gmail")) return finish("gmail_check", "completed", "I need your Gmail for that.", { usedTools: [], followUps: [], uiCard: makeGoogleConnectCard("So I can look through your sent mail. I read it only when you ask.") });
+    const found = await withGmail(db, userId, (token) => readCatch(token, slipped)).catch(() => null);
+    if (!found) return finish("gmail_check", "completed", "I could not read your sent mail just now, so I can't say. Try again in a minute.", { usedTools: ["Gmail"], followUps: [] });
+    if (found.length && !tags.private) await putOnScreen(db as never, userId, found.map((f) => ({ kind: "email", id: f.id, title: f.subject, from: `you, to ${f.to}`, when: new Date(f.at).toISOString().slice(0, 10), text: f.said })), now).catch(() => {});
+    return finish("gmail_check", "completed", catchAnswer(slipped, found, now), { usedTools: ["Gmail"], followUps: found.length && slipped === "waiting" ? [`Draft a short follow-up to the first one`] : [] });
+  }
+  const vendors = extra.forcedIntent || effectiveInput.startsWith("/") ? null : askedQuotes(effectiveInput);
+  if (vendors) {
+    if (!connectedProviders.includes("google_gmail")) return finish("gmail_check", "completed", "I need your Gmail to send those.", { usedTools: [], followUps: [], uiCard: makeGoogleConnectCard("So I can send the emails you approve.") });
+    const raw = await callJsonModel('Write one short, polite email asking a business for a quote. Reply with ONLY JSON: {"subject":"...","body":"..."}. Use only what the person said. Leave out names, dates, amounts and details they did not give. Never mention the other businesses. No placeholders.', effectiveInput, undefined, meter).catch(() => null);
+    let mail: { subject?: unknown; body?: unknown } = {};
+    try {
+      mail = JSON.parse(raw ?? "{}") as typeof mail;
+    } catch {
+      // handled below: no words, nothing to approve
+    }
+    const subject = typeof mail.subject === "string" ? mail.subject.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    const body = typeof mail.body === "string" ? mail.body.trim().slice(0, 2000) : "";
+    if (!subject || !body || vendors.some((v) => body.toLowerCase().includes(v)) || /\[[^\]]+\]/.test(body)) return finish("gmail_check", "completed", "I could not write that email just now, so nothing was sent. Ask me again in a minute.", { usedTools: [], followUps: [] });
+    const approvalId = `apr-${randomBytes(3).toString("hex")}`;
+    await db.prepare("INSERT INTO approvals (id, run_id, user_id, action, amount_usd, used, created_at) VALUES (?, ?, ?, 'send_quote_set', 0, 0, ?)").bind(approvalId, runId, userId, now.toISOString()).run();
+    await db.prepare("INSERT INTO memories (user_id, category, content, created_at) VALUES (?, ?, ?, ?)").bind(userId, `pending_email:${approvalId}`, JSON.stringify({ to: vendors, subject, body }), now.toISOString()).run();
+    return finish("gmail_check", "awaiting_approval", `Send this to each of them, one email each?\n\n${vendors.map((v) => `- ${v}`).join("\n")}\n\n**${subject}**\n\n${body}`, { usedTools: ["Gmail Draft"], followUps: [`YES ${approvalId}`, "No, leave it"] });
   }
 
   // "Make me a PDF of …" or "put that in a Word file". The link works in every chat; Telegram also gets the file itself.
@@ -2656,6 +2684,17 @@ async function runD1Pipeline(
           : `Practice booking confirmed: **${booking.venue_name}** — **${booking.slot_label}** (${booking.seats_or_party}). Practice code: \`${confCode}\`.\n\n_Practice · no real seat or table is held_`,
         { usedTools: ["A2A Booking", "Policy Approval"] }
       );
+    }
+
+    if (apr.action === "send_quote_set") {
+      const row = await db.prepare("SELECT content FROM memories WHERE user_id = ? AND category = ? ORDER BY id DESC LIMIT 1").bind(userId, `pending_email:${apr.id}`).first<{ content: string }>();
+      if (!row) return finish(parsed.intent, "completed", "I no longer have those emails, so nothing was sent. Please ask me again.");
+      const set = JSON.parse(row.content) as { to: string[]; subject: string; body: string };
+      const results = await Promise.all(set.to.map(async (to) => ({ to, ok: (await sendGmailMessageD1(db, userId, to, set.subject, set.body).catch(() => ({ ok: false }))).ok })));
+      const sent = results.filter((r) => r.ok).map((r) => r.to);
+      const not = results.filter((r) => !r.ok).map((r) => r.to);
+      if (sent.length) await d1AppendAudit(db, { runId, actor: "gmail", type: "email_sent", summary: `Sent a quote request to ${sent.length} (${set.subject})` });
+      return finish(parsed.intent, "completed", [sent.length ? `Sent to ${sent.join(", ")}.` : "", not.length ? `**Not confirmed** for ${not.join(", ")}. Check your Sent folder before trying again.` : ""].filter(Boolean).join("\n\n"), { usedTools: ["Gmail Send"], followUps: sent.length ? ["Remind me in 3 days to chase the quotes"] : [] });
     }
 
     // If this approval corresponds to a pending Gmail reply / renewal inquiry draft, send it via Gmail API
@@ -7929,7 +7968,14 @@ app.post("/webhooks/telegram", async (c) => {
   }
   // Immediately react with 👀 so the user knows Annie saw the message and is working
   await setTelegramReaction(msg.senderId, msg.messageId, "👀");
-  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev" });
+  const draft = telegramDraft(msg.senderId);
+  const result = await runD1Pipeline(c.env.DB, msg, undefined, "UTC", {
+    browserBinding: c.env.MYBROWSER,
+    aiBinding: c.env.AI,
+    origin: "https://anny-bre.pages.dev",
+    onDelta: draft.delta,
+    onProgress: (steps) => draft.step(steps.find((s) => s.state === "doing")?.label ?? ""),
+  }).finally(draft.stop);
   const doneEmoji = pickStatusEmoji(result.intent, result.status);
   await setTelegramReaction(msg.senderId, msg.messageId, doneEmoji);
   await telegramAdapter.sendReply(msg.senderId, result.reply, "buttons" in result ? result.buttons : undefined, choicesIn(result)).catch(() => {});
@@ -7996,12 +8042,15 @@ app.post("/webhooks/discord", async (c) => {
   // Type 1 = Discord Endpoint Verification PING
   if (payload?.type === 1) return c.json({ type: 1 });
 
+  // A form has to be the first thing sent back, so this comes before "Annie is thinking".
+  if (payload?.type === 2 && String(payload.data?.name).toLowerCase() === "expense") return c.json(expenseForm());
+
   const msg = normalizeDiscordInteraction(payload);
   if (!msg) return c.json({ type: 4, data: { flags: EPHEMERAL, content: "Try `/annie` with a prompt — e.g., `Brief me for today` or `Convert $100 to NGN`." } });
 
   // Discord waits 3 seconds, so it is told at once that an answer is coming, and the answer is put in after. Cloudflare
   // gives work left over after a reply 30 seconds. Only the person who asked sees any of it: it can hold their mail.
-  const work = runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, origin: "https://anny-bre.pages.dev", maxMs: 18_000 })
+  const work = runD1Pipeline(c.env.DB, msg, undefined, "UTC", { browserBinding: c.env.MYBROWSER, aiBinding: c.env.AI, origin: "https://anny-bre.pages.dev", maxMs: 18_000 })
     .then((r) => discordMessage(`${pickStatusEmoji(r.intent, r.status)} ${String(r.reply || "Done.")}`, choicesIn(r), "buttons" in r ? r.buttons : []))
     .catch(() => discordMessage("Something went wrong on my side, and I don't know if it finished. Check before you ask again.", []));
   c.executionCtx.waitUntil(work.then((m) => finishDiscordReply(payload, m)));
