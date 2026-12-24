@@ -420,6 +420,8 @@ private fun Chips(texts: List<String>, enabled: Boolean, send: (String) -> Unit,
 private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action) -> Unit, rows: List<Any>, list: LazyListState, modifier: Modifier) {
     val messages = annie.messages
     val working = annie.working
+    // What the person wrote before each answer, so no card repeats it as a title.
+    val asked = remember(messages.size) { var last: String? = null; buildMap { messages.forEach { if (it.mine) last = it.text else put(it.id, last) } } }
     // The list is upside down, so its start is the newest message. New ones pull it down,
     // unless the person has scrolled up to read.
     LaunchedEffect(messages.lastOrNull()?.id, working != null) {
@@ -436,7 +438,7 @@ private fun Conversation(annie: Annie, approvalShown: Boolean, onAction: (Action
             val m = row as uniffi.annie_core.Message
             val newest = m === messages.lastOrNull()
             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) {
-                if (m.mine) Mine(m, annie::takeBack) else Theirs(m, newest, hideCard = newest && approvalShown, annie, onAction)
+                if (m.mine) Mine(m, annie::takeBack) else Theirs(m, asked[m.id], newest, hideCard = newest && approvalShown, annie, onAction)
             }
         }
     }
@@ -464,13 +466,13 @@ private fun Mine(m: Message, takeBack: (Message) -> Unit) {
 }
 
 @Composable
-private fun Theirs(m: Message, newest: Boolean, hideCard: Boolean, annie: Annie, onAction: (Action) -> Unit) {
+private fun Theirs(m: Message, asked: String?, newest: Boolean, hideCard: Boolean, annie: Annie, onAction: (Action) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         FormattedText(m.blocks, onSend = if (annie.working == null) annie::send else null)
         m.card?.takeUnless { hideCard }?.let { card ->
             // An older question has been answered or replaced by now.
             if (card.kind == "secure_login") SecureLoginCard(card.title, card.meta, annie, Modifier.padding(top = 12.dp).ledge("card-${m.id}"))
-            else CardView(if (card.approval) card.copy(buttons = emptyList()) else card, { true }, onAction, Modifier.padding(top = 12.dp), ledge = "card-${m.id}")
+            else CardView(named(if (card.approval) card.copy(buttons = emptyList()) else card, asked), { true }, onAction, Modifier.padding(top = 12.dp), ledge = "card-${m.id}")
         }
         if (newest && annie.working == null) TextButton({ annie.send("Not what I meant") }) { Text("Not what I meant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (newest && m.chips.isNotEmpty()) Chips(m.chips, annie.working == null, annie::send, Modifier.padding(top = 8.dp))

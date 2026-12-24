@@ -1958,6 +1958,7 @@ export default function App() {
                                 <div className="max-w-[560px]">
                                 <ChatInlineCard
                                   card={m.uiCard}
+                                  asked={turn.user.text}
                                   busy={busy}
                                   onAskDraft={handleAskInChat}
                                   onSendPrompt={(p) => void handleSend(p)}

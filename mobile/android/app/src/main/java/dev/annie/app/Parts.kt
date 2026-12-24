@@ -144,6 +144,7 @@ private fun whenText(iso: String): String {
 
 @Composable
 fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit, modifier: Modifier = Modifier, ledge: String? = null, maxHeight: Dp = Dp.Unspecified) {
+    if (isQuiet(card)) return QuietCard(card, enabled, onAction, modifier)
     val art = objectFor(card)
     // The object stands above the card's top edge, so the card starts lower. Only the card is a ledge.
     Box(modifier.fillMaxWidth()) {
@@ -159,7 +160,6 @@ fun CardView(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Uni
 
 @Composable
 private fun CardBody(card: Card, enabled: (Action) -> Boolean, onAction: (Action) -> Unit) {
-    if (card.kind == "email_detail" && card.note.isNotEmpty()) Text(card.note, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge)
     if (card.kind == "email_draft") MailPaper(card)
     if (card.kind == "calendar") WeekOf(card)
     val rows = if (card.kind == "watcher") { WasNow(card); card.rows.filter { it.title != "Was" && it.title != "Now" } } else card.rows
@@ -178,7 +178,7 @@ private fun CardBody(card: Card, enabled: (Action) -> Boolean, onAction: (Action
     if (card.kind == "todo") return Ticks(card, enabled, onAction)
     if (card.kind != "email_draft" && card.kind != "calendar") rows.forEachIndexed { i, row ->
         if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        if (card.kind == "emails") MailRow(row, enabled, onAction) else RowView(row, enabled, onAction)
+        RowView(row, enabled, onAction)
     }
     if (card.buttons.isNotEmpty()) Buttons(card.buttons, enabled, onAction, Modifier.fillMaxWidth().padding(top = 10.dp), fill = true)
 }

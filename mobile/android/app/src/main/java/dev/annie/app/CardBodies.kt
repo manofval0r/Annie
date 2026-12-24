@@ -71,7 +71,7 @@ fun CardHead(card: Card, art: Boolean) {
                 Modifier.padding(top = 16.dp), fontSize = size, lineHeight = size * 1.05f, letterSpacing = (-1.8).sp, fontWeight = FontWeight.ExtraBold,
             )
         }
-        if (card.note.isNotEmpty() && card.kind != "email_detail") Text(card.note, if (figure.isEmpty()) clear.padding(top = 2.dp) else Modifier, color = mute, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+        if (card.note.isNotEmpty()) Text(card.note, if (figure.isEmpty()) clear.padding(top = 2.dp) else Modifier, color = mute, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -22,8 +22,10 @@ const CARDS: UiCard[] = [
   { type: "currency", amount: 100, from: "USD", to: "NGN", converted: 154320, rate: 1543.2, date: "23 Dec", source: "Frankfurter" },
   { type: "watcher", id: "w1", url: "https://jumia.com.ng/ps5", domain: "jumia.com.ng", label: "PS5", lastHash: "x", status: "active", was: "₦612,000", now: "₦589,000", lastCheckedAt: new Date().toISOString() },
   { type: "file", name: "Trip plan.pdf", format: "pdf", url: "https://example.com/f" },
-  { type: "search", query: "best suya in Lekki", source: "Web search", results: [{ title: "Suya spots", url: "https://example.com", domain: "example.com", snippet: "Five places worth the queue." }] },
-  { type: "email_detail", subject: "Your flight", from: "Air Peace", date: "Mon", excerpt: "Your flight to Abuja leaves at 7:10 AM." },
+  { type: "search", query: "best suya in Lekki", source: "Web search", results: ["eatdrinklagos.com", "guardian.ng", "tripadvisor.com", "timeout.com", "pulse.ng"].map((d) => ({ title: `Five suya spots worth the queue, says ${d}`, url: `https://${d}/suya`, domain: d, snippet: "Five places worth the queue." })) },
+  { type: "emails", label: "Unread", unreadCount: 6, items: ["Your flight to Abuja", "Invoice 204", "Lunch on Friday?", "Your order has shipped", "Minutes from Monday", "Password changed"].map((subject, i) => ({ id: String(i), subject, from: ["Air Peace", "Ada Obi", "Ife", "Jumia", "Tunde Bello", "GitHub"][i], snippet: "", date: "Tue 22 Dec, 9:14 AM" })) },
+  { type: "email_detail", subject: "Your flight to Abuja", from: "Air Peace", date: "Tue 22 Dec, 9:14 AM", excerpt: "Your flight to Abuja leaves at 7:10 AM from the domestic terminal.\nBoarding is at 6:30 AM. Bring the card you paid with.\nBags close 45 minutes before.\nThank you for flying with us.", links: ["https://flyairpeace.com/checkin"], searchPrompt: "Search the web for air peace" },
+  { type: "automation", id: "a", kind: "cron_routine", title: "Every weekday at 8am send me the news", status: "active", nextRunAt: at(20) },
 ];
 
 // /cards.html?settings shows Settings, with the server's answers made up.
@@ -56,10 +58,10 @@ const attach = new URLSearchParams(location.search).has("attach");
 createRoot(document.getElementById("root")!).render(
   attach ? <Attach /> :
   settings ? <SettingsView me={{ authenticated: true, name: "Tola", email: "tola@example.com" } as never} passkeyBusy={false} onSignIn={none} onPasskeySignIn={none} onPasskeyRegister={none} onSignOut={none} onDownload={none} onDelete={none} /> :
-  <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "#F4F6F8", display: "grid", gap: 8 }}>
+  <div style={{ maxWidth: 420, margin: "0 auto", padding: "20px 14px 80px", color: "var(--a-ink)", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
     <ProgressSteps steps={[{ label: "Checking your calendar", state: "done" }, { label: "Finding related emails", state: "doing" }, { label: "Making the document", state: "waiting" }]} />
     <ProgressSteps steps={[{ label: "Searching the web", state: "done" }]} />
     <MarkdownText content={answer} />
-    {CARDS.map((c, i) => <ChatInlineCard key={i} card={c} onAskDraft={() => {}} onSendPrompt={() => {}} />)}
+    {CARDS.map((c, i) => <ChatInlineCard key={i} card={c} asked="Every weekday at 8am send me the news please" onAskDraft={() => {}} onSendPrompt={() => {}} />)}
   </div>,
 );
