@@ -1750,7 +1750,7 @@ async function runD1Pipeline(
         ...(agent.file
           ? { uiCard: { type: "file", name: agent.file.name, format: agent.file.format, url: agent.file.url } }
           : wantsList && mails.length > 1
-            ? { uiCard: { type: "emails", label: "", unreadCount: mails.length, items: mails.slice(0, 6) } }
+            ? { uiCard: { type: "emails", label: "", unreadCount: Math.min(mails.length, 6), items: mails.slice(0, 6) } }
             : pages.length && !mails.length
               ? { card: { type: "search", query: "", source: "Web", results: pages.slice(0, 5) } }
               : {}),
