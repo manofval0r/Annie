@@ -175,6 +175,48 @@ export async function sendTelegramDocument(chatId: string, name: string, data: U
   await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form, signal: AbortSignal.timeout(15_000) }).catch(() => {});
 }
 
+/** Green for yes and red for no, so an approval is hard to press by mistake. */
+const toneOf = (label: string) => (/^(?:yes|approve|confirm|send)\b/i.test(label) ? { style: "success" } : /^(?:no|decline|cancel|don'?t)\b/i.test(label) ? { style: "danger" } : {});
+
+/**
+ * Shows the answer as it is written, in a private chat. Telegram drops a draft by itself, and the real message takes
+ * its place, so a draft that fails to show loses nothing.
+ */
+export function telegramDraft(chatId: string) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  // A group has a negative number, and takes no drafts.
+  const works = Boolean(token && TELEGRAM_BOT_TOKEN_RE.test(token)) && /^\d+$/.test(chatId);
+  const draftId = Math.floor(Math.random() * 2_000_000_000) + 1;
+  let last = 0;
+  let off = !works;
+  let written = "";
+  const show = (text: string) => {
+    if (off || !text.trim() || Date.now() - last < 1_000) return;
+    last = Date.now();
+    void fetch(`https://api.telegram.org/bot${token}/sendMessageDraft`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: Number(chatId), draft_id: draftId, text: stripMarkdownPlain(text).slice(0, 4000) }),
+      signal: AbortSignal.timeout(4_000),
+      redirect: "manual",
+    })
+      .then((r) => {
+        if (!r.ok) off = true;
+      })
+      .catch(() => {
+        off = true;
+      });
+  };
+  return {
+    step: (label = "") => show(label && `${label}…`),
+    delta: (chunk: string) => show((written += chunk)),
+    /** Nothing may be drawn over the real answer. */
+    stop: () => {
+      off = true;
+    },
+  };
+}
+
 export const telegramAdapter: ChannelAdapter = {
   channel: "telegram",
 
@@ -226,13 +268,13 @@ export const telegramAdapter: ChannelAdapter = {
           buttons.map((b) =>
             b.url?.startsWith("https://")
               ? { text: b.label, url: b.url }
-              : { text: b.label, callback_data: b.action.slice(0, 64) }
+              : { text: b.label, callback_data: b.action.slice(0, 64), ...toneOf(b.label) }
           ),
         ],
       };
     }
     // A tap on one of these sends its words, so a choice works here as it does in the app. They go away after one use.
-    else if (choices?.length) body.reply_markup = { keyboard: choices.slice(0, 4).map((text) => [{ text }]), one_time_keyboard: true, resize_keyboard: true };
+    else if (choices?.length) body.reply_markup = { keyboard: choices.slice(0, 4).map((text) => [{ text, ...toneOf(text) }]), one_time_keyboard: true, resize_keyboard: true };
     else body.reply_markup = { remove_keyboard: true };
 
     let res = await fetch(url, {

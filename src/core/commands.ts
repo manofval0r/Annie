@@ -192,7 +192,9 @@ export function buildDiscordCommandsPayload(): Array<{
   description: string;
   options?: Array<{ name: string; description: string; type: number; required: boolean }>;
 }> {
-  return SLASH_COMMANDS.filter((c) => c.registerRemote).map((c) => ({
+  // This one opens a form, which only Discord has.
+  const form = { name: "expense", description: "Add something you spent" };
+  return [form, ...SLASH_COMMANDS.filter((c) => c.registerRemote).map((c) => ({
     name: c.command.toLowerCase(),
     description: c.description.slice(0, 100),
     ...(c.argsHint
@@ -207,5 +209,5 @@ export function buildDiscordCommandsPayload(): Array<{
           ],
         }
       : {}),
-  }));
+  }))];
 }
