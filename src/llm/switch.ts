@@ -28,6 +28,8 @@ export const answeredBy = (res: Response): string | undefined => answered.get(re
 
 function rest(id: string, res?: Response): void {
   const asked = Number(res?.headers.get("retry-after"));
+  const left = (what: string) => `${res?.headers.get(`x-ratelimit-remaining-${what}`) ?? "?"}/${res?.headers.get(`x-ratelimit-limit-${what}`) ?? "?"}`;
+  console.warn(`model rests: ${id} ${res?.status ?? "no reply"} after ${asked || "?"}s, requests ${left("requests")}, tokens ${left("tokens")}`);
   const seconds = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 3600) : 30;
   resting.set(id, Date.now() + seconds * 1000);
 }

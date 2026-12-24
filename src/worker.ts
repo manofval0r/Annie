@@ -1641,6 +1641,7 @@ async function runD1Pipeline(
       about: [homeLocation ? `lives in ${homeLocation}` : "", about.cinema ? `usual cinema ${about.cinema}` : "", connectedProviders.length ? `connected: ${connectedProviders.join(", ")}` : "nothing connected yet", conversationCtx.memory].filter(Boolean).join("; "),
       today: `${now.toISOString().slice(0, 10)}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone})`,
       call: (system, user) => callJsonModel(system, user, undefined, meter, true),
+      write: async (request) => (await generateQuickReply(request, { ...conversationCtx, history: [] }))?.text ?? null,
       onProgress: extra.onProgress,
       tools: {
         calendar: async (range) => {

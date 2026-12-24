@@ -2117,7 +2117,8 @@ export async function callJsonModel(system: string, user: string, signal?: Abort
       body: JSON.stringify({
         model: ((strong ? process.env.GROQ_ROUTER_MODEL || "openai/gpt-oss-120b" : process.env.GROQ_MODEL) || "openai/gpt-oss-20b").trim(),
         temperature: again ? 0.1 : 0.4,
-        max_tokens: 1800,
+        // The allowance counts what is asked for, not what is used, so only a document gets room for one.
+        max_tokens: !strong || /\b(?:pdf|docx?|pptx?|word|document|slides?|brief|report|file)\b/i.test(user.match(/They just said: .{0,600}/)?.[0] ?? user) ? 1800 : 900,
         reasoning_effort: "low",
         response_format: { type: "json_object" },
         messages: [

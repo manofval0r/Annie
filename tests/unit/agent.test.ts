@@ -46,7 +46,8 @@ describe("agent loop", () => {
     const same = '{"tool":"search","args":{"query":"x"}}';
     const out = await runAgent({ task: "t", today: "d", tools: tools(log), call: script([same, same, same, same, same, same, same]), maxSteps: 3 });
     expect(log).toEqual(["search:x"]);
-    expect(out).toBeNull();
+    // It found something, so it says so; it does not throw that away or show its notes.
+    expect(out?.answer).toContain("Ask me again");
     expect(await runAgent({ task: "t", today: "d", tools: tools(log), call: async () => null })).toBeNull();
   });
 });
@@ -94,5 +95,23 @@ describe("following the conversation", () => {
   it("leaves no citation marks", async () => {
     const out = await runAgent({ ...base, task: "x", call: script(['{"tool":"final","args":{"answer":"Out on 18 December【1†L1-L2】."}}']) });
     expect(out?.answer).toBe("Out on 18 December.");
+  });
+});
+
+describe("when the model's reply is no use", () => {
+  const search = '{"tool":"search","args":{"query":"x"}}';
+  it("reads the first of several objects", async () => {
+    const log: string[] = [];
+    await runAgent({ today: "2026-12-24", task: "x", tools: tools(log), call: script([`Sure! ${search}\n{"tool":"final","args":{"answer":"made up"}}`, '{"tool":"final","args":{"answer":"ok } \\" fine"}} done']) });
+    expect(log).toEqual(["search:x"]);
+  });
+  it("has the answer written from what it found, and never shows its notes", async () => {
+    let asked = "";
+    const base = { today: "2026-12-24", task: "when is it on", tools: tools([]) };
+    const out = await runAgent({ ...base, call: script([search, "I think it is on"]), write: async (r) => ((asked = r), "It is on tonight.") });
+    expect(asked).toContain("result");
+    expect(out?.answer).toBe("It is on tonight.");
+    const none = await runAgent({ ...base, call: script([search, ""]) });
+    expect(none?.answer).not.toContain("[search]");
   });
 });
