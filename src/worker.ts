@@ -15,6 +15,7 @@ import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
 import { ensurePlanTables } from "./core/plans.js";
 import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
 import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
+import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState } from "./tools/github-app.js";
 import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
 import { decodeHtmlEntities } from "./core/html.js";
@@ -235,6 +236,10 @@ interface WorkerEnv {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
   GITHUB_TOKEN?: string;
+  GITHUB_APP_CLIENT_ID?: string;
+  GITHUB_APP_CLIENT_SECRET?: string;
+  GITHUB_APP_SLUG?: string;
+  GITHUB_REDIRECT_URI?: string;
   TREG_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
@@ -273,6 +278,10 @@ const SYNC_ENV_KEYS: Array<keyof WorkerEnv> = [
   "GOOGLE_CLIENT_SECRET",
   "GOOGLE_REDIRECT_URI",
   "GITHUB_TOKEN",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GITHUB_APP_SLUG",
+  "GITHUB_REDIRECT_URI",
   "TREG_TOKEN",
   "TELEGRAM_BOT_TOKEN",
   "TELEGRAM_WEBHOOK_SECRET",
@@ -4771,25 +4780,9 @@ async function runD1Pipeline(
   }
 
   if (parsed.intent === "github_check") {
-    const repo = String(parsed.params.repo || "manofval0r/Annie");
-    const url = `https://api.github.com/repos/${repo}`;
-    if (isUrlAllowed(url).allowed) {
-      const userGhToken = await getGoogleTokenD1(db, userId, "github").catch(() => null);
-      const ghToken = (userGhToken && !userGhToken.startsWith("sandbox") ? userGhToken : "") || (process.env.GITHUB_TOKEN || "").trim();
-      const headers: Record<string, string> = { "User-Agent": "AnnieAgent/1.0", Accept: "application/vnd.github+json" };
-      if (ghToken) headers.Authorization = `Bearer ${ghToken}`;
-      const res = await fetch(url, { headers, redirect: "manual" });
-      if (res.ok) {
-        const d = (await res.json()) as { full_name?: string; open_issues_count?: number; stargazers_count?: number; html_url?: string };
-        return finish(
-          parsed.intent,
-          "completed",
-          `**GitHub [${d.full_name}](${d.html_url || `https://github.com/${repo}`}):** ${d.open_issues_count ?? 0} open issues/PRs · ${d.stargazers_count ?? 0} stars.`,
-          { usedTools: ["GitHub"] }
-        );
-      }
-    }
-    return finish(parsed.intent, "completed", `Could not fetch GitHub repo \`${repo}\`.`, { usedTools: ["GitHub"] });
+    const repo = String(parsed.params.repo || "") || undefined;
+    const found = await readGitHub(await githubToken(db, userId).catch(() => null), repo);
+    return finish(parsed.intent, "completed", found.replace("They can connect it in Integrations.", "You can connect it in Integrations, no token needed."), { usedTools: ["GitHub"] });
   }
 
   // Round 45: Expense & Receipt Radar natural-language shortcuts
@@ -7377,6 +7370,8 @@ app.get("/api/connections", async (c) => {
     userId,
     connections,
     googleOAuthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID),
+    // Only once the GitHub App is set up; until then the apps keep the token box.
+    githubSignInUrl: githubReady() && sessionUserId(c) ? githubSignInUrl({ userId, app: Boolean(c.req.header("x-annie-device") || c.req.header("authorization")) }) : undefined,
     mcpConfigured: Boolean((process.env.ANNIE_MCP_TOKEN || "").trim()),
     discordConfigured: Boolean(discordRow),
   });
@@ -7495,6 +7490,26 @@ app.get("/auth/google/callback", async (c) => {
   const res = await finishGoogleSignIn(c, state, challenge);
   // Every web-style error page means the same thing to the app.
   return res.status === 302 ? res : c.redirect(`${APP_CALLBACK}?error=failed`);
+});
+
+/** GitHub's answer. The phone app finishes it itself, since only it can prove who is asking. */
+app.get("/auth/github/callback", async (c) => {
+  syncEnv(c.env);
+  const code = c.req.query("code") || "";
+  const state = c.req.query("state") || "";
+  const who = readGitHubState(state);
+  if (who?.app) return c.redirect(`${APP_CALLBACK}?${new URLSearchParams(code ? { service: "github", code, state } : { service: "github", error: "cancelled" })}`);
+  // Picking repositories later, from GitHub's own page, comes back with nothing to finish.
+  if (!code) return c.redirect("/?connected=github-none");
+  const done = await finishGitHub(c.env.DB, code, state, sessionUserId(c));
+  return c.redirect(done.ok ? done.next ?? "/?connected=github" : "/?connected=github-failed");
+});
+
+app.post("/api/github/finish", async (c) => {
+  syncEnv(c.env);
+  const body = (await c.req.json().catch(() => ({}))) as { code?: string; state?: string };
+  const done = await finishGitHub(c.env.DB, body.code || "", body.state || "", sessionUserId(c));
+  return done.ok ? c.json(done) : c.json({ error: "GitHub did not connect. Please try again." }, 400);
 });
 
 /** Completes Google's redirect. With an app challenge it ends in a one-time code; without, in the web cookie. */

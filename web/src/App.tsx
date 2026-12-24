@@ -409,6 +409,8 @@ export default function App() {
   const [homeAddress, setHomeAddress] = useState("");
   const [savedHomeLabel, setSavedHomeLabel] = useState<string | null>(null);
   const [savingHome, setSavingHome] = useState(false);
+  /** GitHub's own sign-in page, once the server has one. */
+  const [githubSignIn, setGithubSignIn] = useState("");
   const [credProvider, setCredProvider] = useState<"github" | "treg" | "discord_webhook">("github");
   const [credToken, setCredToken] = useState("");
   const [savingCred, setSavingCred] = useState(false);
@@ -550,7 +552,8 @@ export default function App() {
     try {
       const res = await fetch("/api/connections");
       if (res.ok) {
-        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean; discordConfigured?: boolean };
+        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean; discordConfigured?: boolean; githubSignInUrl?: string };
+        setGithubSignIn(data.githubSignInUrl ?? "");
         setConnections(data.connections ?? []);
         setMcpConfigured(Boolean(data.mcpConfigured));
         setDiscordConfigured(Boolean(data.discordConfigured));
@@ -794,6 +797,13 @@ export default function App() {
       } else {
         setTab("integrations");
       }
+      window.history.replaceState({}, "", "/");
+    }
+
+    if (params.get("connected")?.startsWith("github")) {
+      setTab("integrations");
+      const said = { github: "GitHub is connected", "github-failed": "GitHub did not connect. Please try again.", "github-none": "GitHub was not connected" }[params.get("connected") ?? ""];
+      if (said) showNotice(said, params.get("connected") === "github" ? "info" : "error");
       window.history.replaceState({}, "", "/");
     }
 
@@ -2100,10 +2110,13 @@ export default function App() {
                       ),
                     },
                     {
-                      id: "github", name: "GitHub", line: "Private repos, read only", connected: connectedKeys.has("github"),
+                      id: "github", name: "GitHub", line: "The repos you pick, read only", connected: connectedKeys.has("github"),
                       can: "Read your repositories, issues and pull requests.", onOpen: () => setCredProvider("github"),
                       body: (
 <>
+                  {githubSignIn ? (
+                    <a href={githubSignIn} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">{connectedKeys.has("github") ? "Reconnect GitHub" : "Connect GitHub"}</a>
+                  ) : (
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
                     className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
@@ -2151,6 +2164,7 @@ export default function App() {
                       </button>
                     </div>
                   </form>
+                  )}
                         {connectedKeys.has("github") && <button type="button" onClick={() => void handleRemoveCredential("github")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect GitHub</button>}
                         </>
                       ),
