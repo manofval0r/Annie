@@ -2906,7 +2906,7 @@ async function runD1Pipeline(
       const total = rawQuery || ids.length < 6 ? items.length : Math.max(items.length, (await unreadCount(token)) ?? 0);
       const prefix = rawQuery
         ? `Found **${items.length}** email${items.length === 1 ? "" : "s"} for **${filterLabel}**.`
-        : `You have **${total} unread** email${total === 1 ? "" : "s"}${total > items.length ? `. These are the newest ${items.length}` : ""}.`;
+        : `You have **${total.toLocaleString("en-GB")} unread** email${total === 1 ? "" : "s"}${total > items.length ? `. These are the newest ${items.length}` : ""}.`;
       let reply = latest
         ? `${prefix} Most recent is from **${latest.from}**: **${latest.subject}** — ${latest.snippet}`
         : prefix;

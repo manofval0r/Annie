@@ -142,3 +142,17 @@ it.each([
   expect(log).toEqual(["calendar:tomorrow"]);
   expect(out?.answer).toBe("Yes, you are free.");
 });
+
+it("checks the calendar before saying they are free, even if the talk seems to say", async () => {
+  const log: string[] = [];
+  const out = await runAgent({ today: "d", talk: "You: tomorrow you just have Duolingo at 8", task: "Someone wants a call tomorrow at 12. Can I do it?", tools: tools(log), call: script(['{"tool":"final","args":{"answer":"Yes."}}', '{"tool":"calendar","args":{"range":"tomorrow"}}', '{"tool":"final","args":{"answer":"Yes, you are free."}}']) });
+  expect(log).toEqual(["calendar:tomorrow"]);
+  expect(out?.answer).toBe("Yes, you are free.");
+});
+
+it("puts the question first when another writer finishes, so long mail cannot push it out", async () => {
+  let asked = "";
+  await runAgent({ today: "d", task: "which need something from me", tools: { ...tools([]), email: async () => "x".repeat(9000) }, call: script(['{"tool":"email","args":{"query":"a"}}', "?", "?"]), write: async (r) => ((asked = r), "None.") });
+  expect(asked.slice(0, 200)).toContain("which need something from me");
+  expect(asked.length).toBeLessThan(10_000);
+});
