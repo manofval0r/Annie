@@ -1,5 +1,5 @@
 import { plainText } from "./core/plain-text.js";
-import { flagGuesses, needsAgent, noMarks, runAgent, type AgentStep } from "./core/agent.js";
+import { flagGuesses, needsAgent, noMarks, runAgent, unseenNames, type AgentStep } from "./core/agent.js";
 import { leaveBy, nextEvent, savedPlaceFor, skyOf } from "./core/glance.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
@@ -774,6 +774,8 @@ export function asksForMore(intent: string, params: Record<string, unknown>, tex
   if (intent === "gmail_check") return steps || (typeof params.open !== "number" && Boolean(params.query)) || !/\b(?:e-?mails?|inbox|gmail|mail)\b/i.test(text);
   if (intent === "calendar_list") return steps || !/\b(?:calendar|meetings?|schedule|events?|agenda|appointments?|reminders?|free|busy)\b/i.test(text);
   if (intent === "book_venue") return /\b(?:cinemas?|movies?|films?|tickets?|showtimes?|showing|imax)\b/i.test(text);
+  // The router's own reply is from memory: a correction, or names nobody mentioned, need looking up.
+  if (intent === "help" && (/^\s*(?:no|nope|not|actually|i mean|i meant|the other)\b(?!,? *(?:thanks|thank you|worries|problem|need|rush|that.s all)).{4,}/i.test(text) || unseenNames(String(params.reply ?? ""), text).length > 1)) return true;
   if (intent === "help") return steps || typeof params.reply !== "string" || /\?|\b(?:what|when|where|who|how|why|which|tell|find|check|show|not what i)\b/i.test(text);
   return (intent === "daily_briefing" || intent === "plan_schedule") && steps;
 }

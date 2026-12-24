@@ -2130,7 +2130,7 @@ export async function callJsonModel(system: string, user: string, signal?: Abort
       }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
       redirect: "manual",
-    });
+    }, !again);
     if (!res.ok) {
       const refused = await res.text().catch(() => "");
       const wrote = res.status === 400 ? refusedReply(refused) : null;

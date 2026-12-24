@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { flagGuesses, inventedPhones, rightDates, runAgent } from "../../src/core/agent.js";
+import { flagGuesses, inventedPhones, rightDates, runAgent, unseenNames } from "../../src/core/agent.js";
+import { callJsonModel } from "../../src/llm/provider.js";
+import { useAiBinding } from "../../src/llm/switch.js";
 import { homeOf } from "../../src/core/plans.js";
 import { filmTimes } from "../../src/tools/showtimes.js";
 import { asksForMore } from "../../src/worker.js";
@@ -47,3 +49,31 @@ it("knows home from the state when there is no city", () => {
 });
 
 it("asks the agent what 'it' is even when the router guessed", () => expect(asksForMore("schedule_reminder", { title: "Avengers: Doomsday" }, "remind me about it tomorrow at 10am")).toBe(true));
+
+describe("facts from memory", () => {
+  it("sees names nobody said", () => {
+    expect(unseenNames("PSG won, and the goals came from Mbappé and Rashford.", "PSG beat Arsenal")).toEqual(["Mbappé", "Rashford"]);
+    expect(unseenNames("You have a call with Tomi on Friday in Lagos.", "tomi: call, lagos")).toEqual([]);
+  });
+  it("makes the agent search before it states them", async () => {
+    const searched: string[] = [];
+    const replies = ['{"tool":"final","args":{"answer":"It was Mbappé, then Rashford and Neymar."}}', '{"tool":"search","args":{"query":"2026 final scorers"}}', '{"tool":"final","args":{"answer":"Kai Havertz scored first."}}'];
+    const out = await runAgent({ today: "d", task: "who scored?", tools: { search: async (q: string) => (searched.push(q), "Havertz put Arsenal ahead") } as never, call: async () => replies.shift() ?? null });
+    expect(searched).toEqual(["2026 final scorers"]);
+    expect(out?.answer).toContain("Havertz");
+  });
+  it.each([["no, I meant the women's one", { reply: "Barcelona won." }, true], ["tell her hi", { reply: "It was Marta, and Aitana, and Alexia Putellas." }, true], ["no thanks", { reply: "Okay!" }, false], ["good morning", { reply: "Good morning!" }, false]])("%s", (text, params, want) => expect(asksForMore("help", params, text)).toBe(want));
+});
+
+it("asks another host when Groq refuses its own model's reply", async () => {
+  const real = globalThis.fetch;
+  const env = { ...process.env };
+  process.env.GROQ_API_KEY = "k"; process.env.LLM_PROVIDER = "hybrid";
+  let groq = 0;
+  globalThis.fetch = (async () => (groq++, new Response('{"error":{"code":"json_validate_failed","failed_generation":""}}', { status: 400 }))) as never;
+  useAiBinding({ run: async () => ({ choices: [{ message: { content: '{"tool":"calendar"}' } }] }) } as never);
+  try {
+    expect(await callJsonModel("s", "u", undefined, undefined, true)).toBe('{"tool":"calendar"}');
+    expect(groq).toBe(1);
+  } finally { globalThis.fetch = real; process.env = env; useAiBinding(undefined as never); }
+});

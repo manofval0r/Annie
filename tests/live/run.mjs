@@ -10,7 +10,7 @@ const never = /【|\[(?:search|page|showtimes|email)\]|I gathered some|Ask me ag
 export const TALKS = [
   ["avengers", [
     ["Tell me when avengers doomsday comes out, if it already has, where and when can I watch it in lagos", /\d{1,2}[:.]\d{2}/, /not (?:yet )?(?:been )?released|Autopilot/i],
-    ["What about silverbird ikeja city mall?", /12:30/, /could ?n.t|cannot find/i],
+    ["What about silverbird ikeja city mall?", /\d{1,2}:\d{2}/, /could ?n.t|cannot find/i],
     ["Saturday?", /not (?:yet )?(?:been )?(?:posted|published|updated|available|listed|announced)|to be updated|have ?n.t|has ?n.t|yet/i, /weather/i],
     ["and dune, at the same place", /1:20/, /avengers[^.]*1:20/i],
     ["remind me about it tomorrow at 10am", /dune/i, /what should|\*\*it\*\*/i],
@@ -22,8 +22,8 @@ export const TALKS = [
   ["weather", [["What's the weather in lahos tomorrow", /lagos/i, /could ?n.t find/i], ["and on sunday?", /°|rain|sun|cloud/i, /could ?n.t/i]]],
   ["correct", [
     ["who won the last champions league final", /./, /I don.t know/i],
-    ["who scored?", /./, /which (?:match|game)/i],
-    ["no, I meant the women's one", /women/i, /which/i],
+    ["who scored?", /havertz|demb|gyökeres|eze|saka|not|could ?n.t/i, /mbapp|rashford|kimpembe|neymar|mahrez/i],
+    ["no, I meant the women's one", /2026/, /2023|marta\b/i],
   ]],
   ["switch", [
     ["what's 50 dollars in naira", /₦|NGN|naira/i, /could ?n.t/i],

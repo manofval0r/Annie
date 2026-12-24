@@ -92,8 +92,9 @@ function spares(asked: string, groqUrl: string, groqKey: string, groqDown: boole
   return list;
 }
 
-/** Same shape as `fetch` for a Groq chat completion. */
-export async function chatFetch(url: string, init: RequestInit): Promise<Response> {
+/** Same shape as `fetch` for a Groq chat completion. `elsewhere`: Groq has just refused this one, so ask another host if there is one. */
+export async function chatFetch(url: string, init: RequestInit, elsewhere = false): Promise<Response> {
+  const notGroq = elsewhere && Boolean(ai);
   const body = JSON.parse(String(init.body)) as Record<string, unknown>;
   const asked = String(body.model ?? "");
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
@@ -101,7 +102,7 @@ export async function chatFetch(url: string, init: RequestInit): Promise<Respons
   let failed: Response | undefined;
   let thrown: unknown;
 
-  if (awake(first)) {
+  if (!notGroq && awake(first)) {
     try {
       const res = await fetch(url, init);
       if (!moveOn(res.status)) return res;
@@ -118,7 +119,7 @@ export async function chatFetch(url: string, init: RequestInit): Promise<Respons
   if (!body.tools) {
     const groqDown = thrown !== undefined || (failed !== undefined && failed.status >= 500);
     for (const spare of spares(asked, url, groqKey, groqDown)) {
-      if (!awake(spare.id)) continue;
+      if (!awake(spare.id) || (notGroq && spare.id.startsWith("groq:"))) continue;
       try {
         const res = await spare.send(body, init.signal);
         if (res?.ok) {
