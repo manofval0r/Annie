@@ -15,8 +15,8 @@ export function safeHref(raw?: string): string | null {
 
 /** A sender or a folder is worth a heading. Anything else is the person's own words coming back at them. The app does the same (ui.rs). */
 export function emailHeading(label: string | undefined, count: number): string {
-  if (!label || label === "Unread") return `${count} unread`;
-  if (/^(Recent|Promotions|Updates|Social|Starred|Jobs|Bills & Orders|From \S+)$/.test(label)) return label;
+  if (label === "Unread") return `${count} unread`;
+  if (label && /^(Recent|Promotions|Updates|Social|Starred|Jobs|Bills & Orders|From \S+)$/.test(label)) return label;
   return `${count} email${count === 1 ? "" : "s"}`;
 }
 

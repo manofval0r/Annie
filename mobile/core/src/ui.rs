@@ -445,7 +445,7 @@ fn events(v: &Value) -> Vec<Row> {
 fn email_heading(label: &str, count: u64) -> String {
     let sender = label.strip_prefix("From ").is_some_and(|who| !who.is_empty() && !who.contains(char::is_whitespace));
     match label {
-        "" | "Unread" => format!("{count} unread"),
+        "Unread" => format!("{count} unread"),
         "Recent" | "Promotions" | "Updates" | "Social" | "Starred" | "Jobs" | "Bills & Orders" => label.into(),
         _ if sender => label.into(),
         _ if count == 1 => "1 email".into(),
