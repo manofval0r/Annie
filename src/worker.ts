@@ -3238,9 +3238,9 @@ async function runD1Pipeline(
       .prepare("SELECT label, lat, lon FROM saved_places WHERE user_id = ? AND label = ?")
       .bind(userId, label)
       .first<{ label: string; lat: number; lon: number }>();
-    const area = place ?? (label === "home" ? null : await geocodePlaceNominatim(label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
+    const area = place ?? (/^(?:home|school|work|office|gym)$/.test(label) ? null : await geocodePlaceNominatim(label).then((g) => (g ? { label, lat: g.lat, lon: g.lon } : null)).catch(() => null));
     // Never a stand-in place: a chemist in the wrong country is worse than a question.
-    if (!area) return finish(parsed.intent, "completed", label === "home" ? "Where should I look? Save your home in Integrations, or tell me the area, like “pharmacy in Surulere”." : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
+    if (!area) return finish(parsed.intent, "completed", /^(?:home|school|work|office|gym)$/.test(label) ? `Where should I look? Save your ${label} in Integrations, or tell me the area, like “pharmacy in Surulere”.` : `I could not find **${label}** on the map. Add the city, or save it as a place in Integrations.`, { usedTools: [], followUps: [] });
     const { lat, lon } = area;
     const tagMap: Record<string, [string, string]> = {
       pharmacy: ["amenity", "pharmacy"],
