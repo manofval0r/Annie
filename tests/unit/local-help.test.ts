@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { askedTranslation, localHelp, parcel, power, purchase } from "../../src/tools/local-help.js";
+import { askedTranslation, localHelp, plainNigerianNews, parcel, power, purchase } from "../../src/tools/local-help.js";
 import { nigeriaHolidays, whenIs } from "../../src/tools/nigeria-holidays.js";
 
 it("knows a translation request from a sentence with a language in it", () => {
@@ -12,6 +12,7 @@ it("knows a translation request from a sentence with a language in it", () => {
 
 it("says so when the translator is down, and gives its words when it is not", async () => {
   expect((await localHelp("translate hello to yoruba"))?.text).toContain("could not translate");
+  expect((await localHelp("translate hello to yoruba", undefined, async () => '{"translation":"Ẹ \\"n lẹ\\""}'))?.text).toContain('Ẹ "n lẹ"');
   expect((await localHelp("translate hello to yoruba", { run: async () => ({ translated_text: "Bawo" }) }))?.text).toContain("**Yoruba:** Bawo");
 });
 
@@ -48,4 +49,9 @@ it("finds the next one asked for, and only when asked when", () => {
   expect(whenIs("when is big sallah", now)?.date).toBe("2027-05-16");
   expect(whenIs("Remind me at Easter to call mum", now)).toBeNull();
   expect(whenIs("When is my meeting", now)).toBeNull();
+});
+
+it("sends only plain news requests to the papers' feeds", () => {
+  for (const yes of ["Get me Nigerian politics news", "any Nigerian news?", "What's the latest Nigeria news today"]) expect(plainNigerianNews(yes), yes).toBe(true);
+  for (const no of ["Nigerian news about fuel prices", "Is Nigeria in the news for football", "news"]) expect(plainNigerianNews(no), no).toBe(false);
 });

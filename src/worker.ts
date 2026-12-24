@@ -8,7 +8,7 @@ import { actionReceipt } from "./core/receipts.js";
 import { deleteGoogleCalendarEvent, searchGmailMessages } from "./tools/google.js";
 import { chatFile, type ChatRow } from "./tools/chat-export.js";
 import { asksAboutHolidays } from "./tools/holidays.js";
-import { localHelp } from "./tools/local-help.js";
+import { localHelp, plainNigerianNews } from "./tools/local-help.js";
 import { whenIs } from "./tools/nigeria-holidays.js";
 import { askedDocument, KIND, makeDocument, MIME, readDocument, saveDocument } from "./tools/documents.js";
 import { askedList, moveLists, ownLists, runList } from "./core/lists.js";
@@ -1602,7 +1602,7 @@ async function runD1Pipeline(
   }
 
   if (!extra.forcedIntent && !effectiveInput.startsWith("/")) {
-    const local = await localHelp(effectiveInput, extra.aiBinding).catch(() => null);
+    const local = await localHelp(effectiveInput, extra.aiBinding, (system, user) => callJsonModel(system, user, undefined, meter)).catch(() => null);
     if (local) return finish("help", "completed", local.text, { usedTools: [local.used], followUps: [] });
     const holiday = holidayCountryFor(timeZone) === "NG" ? whenIs(effectiveInput, now) : null;
     if (holiday) {
@@ -1861,7 +1861,7 @@ async function runD1Pipeline(
 
   // Anything asked, rather than told, is answered by the agent: it reads the whole conversation and can look things up
   // in steps. The plain lists (unread mail, a day's calendar), the weather and small talk keep their quick paths.
-  if (mayUseAgent && !handedOver && !site && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
+  if (mayUseAgent && !handedOver && !site && !plainNigerianNews(effectiveInput) && !needsAgent(effectiveInput) && asksForMore(parsed.intent, parsed.params, effectiveInput)) {
     const before = effectiveInput;
     const done = await tryAgent();
     if (done) return done;
