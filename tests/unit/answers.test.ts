@@ -67,7 +67,7 @@ describe("web search", () => {
     const r = await say("is dune showing tonight", { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } }, "Dune is on at 7:00 PM for ₦5,000.");
     expect(r.calls).toEqual(["route", "route", "route", "tavily", "reply"]);
     expect(r.body.reply).not.toContain("Check these");
-    expect(r.tokens).toBe(1800); // three calls of 1,000, less 400 cached each
+    expect(r.tokens).toBe(2400); // four calls of 1,000, less 400 cached each
   });
   it("flags a time the results never gave", async () => {
     const r = await say("is dune showing tonight", { intent: "web_search", confidence: 0.95, params: { query: "dune showtimes" } }, "Dune is on at 9:45 PM.");
