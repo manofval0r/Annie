@@ -1,5 +1,5 @@
 import { plainText } from "./core/plain-text.js";
-import { flagGuesses, needsAgent, noMarks, runAgent, unseenNames, type AgentStep } from "./core/agent.js";
+import { flagGuesses, FREE, needsAgent, noMarks, runAgent, unseenNames, type AgentStep } from "./core/agent.js";
 import { leaveBy, nextEvent, savedPlaceFor, skyOf } from "./core/glance.js";
 import { useAiBinding } from "./llm/switch.js";
 import { deleteLogin, listLogins, loginForSite, normalizeSite, saveLogin, siteMatches } from "./core/logins.js";
@@ -1696,7 +1696,9 @@ async function runD1Pipeline(
               ref = `E${[...shown.refs.keys()].filter((k) => k.startsWith("E")).length + 1}`;
               shown.refs.set(ref, { kind: "email", id: h.id, title: h.subject, from: h.from, when: h.date });
             }
-            return `${ref} | ${h.date} | ${h.from}${h.to ? ` to ${h.to}` : ""} | ${h.subject} | ${h.snippet}`;
+            // Said here, so an alert about their own account is not passed over as one more notification.
+            const alert = /\b(?:access token|security alert|new (?:sign-?in|login|device)|password (?:was )?(?:changed|reset)|payment (?:failed|declined)|suspicious)\b/i.test(h.subject) ? "[ACCOUNT ALERT: they should check it was them] " : "";
+            return `${ref} | ${alert}${h.date} | ${h.from}${h.to ? ` to ${h.to}` : ""} | ${h.subject} | ${h.snippet}`;
           });
           return lines.length ? lines.join("\n") : `No emails matched "${query}".`;
         },
@@ -1847,6 +1849,11 @@ async function runD1Pipeline(
         if (answered) return answered;
       }
       await db.prepare("UPDATE runs SET intent = ? WHERE id = ?").bind(parsed.intent, runId).run();
+    }
+    // Plain chat cannot see the calendar, and would say "yes, you're free" anyway. The day's real list cannot be wrong.
+    if (parsed.intent === "help" && FREE.test(effectiveInput)) {
+      const range = /\btomorrow\b/i.test(effectiveInput) ? "tomorrow" : /\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(effectiveInput) ? "today" : "week";
+      parsed = { intent: "calendar_list", confidence: 1, params: { range }, meta: parsed.meta };
     }
   }
 

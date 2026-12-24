@@ -104,7 +104,8 @@ const LABELS: Record<AgentTool, string> = {
 const TOOLS = ["calendar", "email", "open_email", "search", "page", "showtimes", "document", "do", "ask", "final"];
 /** Something that changes or sets something up. Looking things up is the agent's own work, never handed on. */
 const CHANGES = /\b(?:remind|schedule|add|create|make|set|send|draft|write|reply|forward|book|reserve|watch|monitor|track|let me know|alert|every|automate|convert|cancel|delete|remove|archive|unsubscribe|move|change|update|rename|undo|snooze|save|remember|forget|turn|mark|buy|order|pay|plan|connect|disconnect)\b/i;
-const FREE = /\b(?:am i|are we|will i be|i'm|i am) (?:\w+ )?(?:free|busy|available)\b|\bcan i (?:do|make|take|fit|join|attend)\b.{0,30}\?|\b(?:clash|conflict)\b/i;
+/** Asking whether they have the time for something. */
+export const FREE = /\b(?:am i|are we|will i be|i'm|i am) (?:\w+ )?(?:free|busy|available)\b|\bcan i (?:do|make|take|fit|join|attend)\b.{0,30}\?|\b(?:clash|conflict)\b/i;
 const ALONE = ["document", "do", "ask", "final"];
 
 type Move = { tool: AgentTool | "do" | "ask" | "final"; args: Record<string, unknown> };
