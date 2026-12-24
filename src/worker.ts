@@ -15,6 +15,7 @@ import { readYes, siteFor, startUrl, yesPhrase } from "./core/site-tasks.js";
 import { ensurePlanTables } from "./core/plans.js";
 import { answerFiles, asksAboutFile, keepFiles, lastFiles } from "./core/files.js";
 import { googleLists, GoogleTasksError } from "./tools/google-tasks.js";
+import { saveSettled, settled, settledLine } from "./core/settled.js";
 import { finishGitHub, githubReady, githubSignInUrl, githubToken, readGitHub, readGitHubState, revokeGitHub } from "./tools/github-app.js";
 import { snoozeMinutes } from "./core/snooze.js";
 import { sendTelegramDocument } from "./channels/telegram.js";
@@ -1660,11 +1661,12 @@ async function runD1Pipeline(
       .slice(-10)
       .map((t, i, all) => `${t.role === "user" ? "Them" : "You"}: ${t.text.replace(/\s+/g, " ").slice(0, i >= all.length - 3 ? 900 : 240)}`)
       .join("\n");
+    const about1 = await settled(db as never, userId, now).catch(() => null);
     const agent = await runAgent({
       task: effectiveInput,
       talk,
       shown: shown.text,
-      about: [homeLocation ? `lives in ${homeLocation}` : "", about.cinema ? `usual cinema ${about.cinema}` : "", connectedProviders.length ? `connected: ${connectedProviders.join(", ")}` : "nothing connected yet", conversationCtx.memory].filter(Boolean).join("; "),
+      about: [settledLine(about1), homeLocation ? `lives in ${homeLocation}` : "", about.cinema ? `usual cinema ${about.cinema}` : "", connectedProviders.length ? `connected: ${connectedProviders.join(", ")}` : "nothing connected yet", conversationCtx.memory].filter(Boolean).join("; "),
       today: `${now.toLocaleDateString("en-CA", { timeZone })}, ${now.toLocaleDateString("en-GB", { weekday: "long", timeZone })} (${timeZone}). The next 7 days: ${upcomingDays(now.toLocaleDateString("en-CA", { timeZone }))}`,
       call: (system, user) => callJsonModel(system, user, undefined, meter, true),
       write: async (request, used) => (await generateQuickReply(request, { ...conversationCtx, history: [], personal: used.some((u) => u === "email" || u === "open_email" || u === "calendar") }))?.text ?? null,
@@ -1749,6 +1751,7 @@ async function runD1Pipeline(
     }
     const wantsList = /\be-?mails\b|\binbox\b|\bmessages\b/i.test(effectiveInput);
     if (!tags.private) {
+      if (agent.settled) await saveSettled(db as never, userId, agent.settled, now).catch(() => {});
       if (mails.length) await putOnScreen(db as never, userId, mails.map((m) => ({ kind: "email", id: m.id, title: m.subject, from: m.from, when: m.date, text: m.snippet })), now).catch(() => {});
       else if (pages.length) await putOnScreen(db as never, userId, pages.map((x) => ({ kind: "page", url: x.url, title: x.title, text: x.snippet })), now).catch(() => {});
     }

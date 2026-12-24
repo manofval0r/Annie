@@ -5,6 +5,8 @@
  * or make a file: nothing sends, deletes or books.
  */
 
+import { didNotWork, failureLine, falseClaims, withoutClaims } from "./claims.js";
+import { keepFacts, type Settled } from "./settled.js";
 import type { DocFormat } from "../tools/documents.js";
 
 export type AgentTool = "calendar" | "email" | "open_email" | "search" | "page" | "showtimes" | "document";
@@ -35,6 +37,8 @@ export interface AgentResult {
   handoff?: string;
   /** Short answers to offer when Annie had to ask. */
   options?: string[];
+  /** What the talk is about, and what is settled in it. */
+  settled?: Settled;
 }
 
 const DOMAINS: Array<[string, RegExp]> = [
@@ -63,7 +67,7 @@ Reply with ONLY JSON, one of:
 {"tool":"document","args":{"title":"short title","format":"pdf|docx|pptx","markdown":"the full document, written only from tool results"}}
 {"tool":"do","args":{"request":"one complete instruction"}}   (remind, schedule, send or draft mail, book, watch a page, automate, change or delete something, play with settings)
 {"tool":"ask","args":{"question":"one short question","options":["2 to 4 short answers"]}}
-{"tool":"final","args":{"answer":"the reply, in short markdown","next":["at most 2 useful next requests, worded as they would say them; usually none"]}}
+{"tool":"final","args":{"answer":"the reply, in short markdown","next":["at most 2 useful next requests, worded as they would say them; usually none"],"topic":"what this talk is about, in at most 6 words","settled":["short facts they gave or chose that a later message will rely on, such as the date, the place, the film; the newest wins; usually 0 to 3"]}}
 
 Understanding them:
 - "it", "that", "the X one", "the X email" is the thing On screen or last talked about. One email means that one email: open it by its ref. Do not search for more, and do not list others.
@@ -255,8 +259,11 @@ export async function runAgent(opts: {
   let checked = false;
   let lookedBack = false;
   let reshaped = false;
+  let claimed = false;
+  /** Tools whose latest try did not work. */
+  const failed = new Set<string>();
   const report = () => opts.onProgress?.(steps.map((s) => ({ ...s })));
-  const grounded = (answer: string) => flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n"));
+  const grounded = (answer: string) => withoutClaims(flagGuesses(answer, [notes.join("\n"), known, opts.task].join("\n")), falseClaims(answer, opts.talk, Boolean(file))) + failureLine(failed);
   /** What was found is never lost, and never shown raw. */
   const wrapUp = async (): Promise<AgentResult> => {
     const wrote = await opts
@@ -319,6 +326,12 @@ export async function runAgent(opts: {
         guesses.push("(You have not checked the calendar for this. Check that day now, then answer.)");
         continue;
       }
+      const claims = falseClaims(answer, opts.talk, Boolean(file));
+      if (!last && !claimed && claims.length) {
+        claimed = true;
+        guesses.push(`(Nothing you did makes this true: "${clean(claims[0]).slice(0, 160)}". To act, use the do tool. Otherwise say it is not done.)`);
+        continue;
+      }
       // Something nobody said: one chance to look it up or leave it out.
       const said = [notes.join("\n"), known, opts.task].join("\n");
       const names = unseenNames(answer, said);
@@ -331,7 +344,8 @@ export async function runAgent(opts: {
       steps.forEach((s) => (s.state = "done"));
       report();
       const next = Array.isArray(only.args.next) ? only.args.next.filter((o): o is string => typeof o === "string" && Boolean(o.trim())).map((o) => o.trim().slice(0, 80)).slice(0, 2) : [];
-      return { answer: grounded(answer), steps, used, file, options: next };
+      const topic = String(only.args.topic ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+      return { answer: grounded(answer), steps, used, file, options: next, ...(topic ? { settled: { topic, facts: keepFacts(only.args.settled, said) } } : {}) };
     }
     if (last) {
       if (Date.now() > deadline) break;
@@ -374,6 +388,8 @@ export async function runAgent(opts: {
     );
     fresh.forEach((m, n) => {
       if (!used.includes(m.tool)) used.push(m.tool);
+      if (didNotWork(results[n])) failed.add(m.tool);
+      else failed.delete(m.tool);
       notes.push(`[${m.tool}] <<<${clean(results[n]).slice(0, m.tool === "page" || m.tool === "open_email" || m.tool === "showtimes" ? 3800 : m.tool === "email" ? 3000 : 1800)}>>>`);
     });
   }

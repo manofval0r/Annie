@@ -39,7 +39,7 @@ const awake = (id: string) => (resting.get(id) ?? 0) <= Date.now();
 /** Busy, used up, broken or withdrawn: worth asking someone else. A bad request is not. */
 const moveOn = (status: number) => status === 429 || status === 402 || status === 404 || status >= 500;
 
-function openAiStyle(id: string, url: string, key: string, model: string, keepEffort: boolean): Spare {
+function openAiStyle(id: string, url: string, key: string, model: string, keepEffort: boolean, more: Record<string, unknown> = {}): Spare {
   return {
     id,
     send: (body, signal) => {
@@ -47,7 +47,7 @@ function openAiStyle(id: string, url: string, key: string, model: string, keepEf
       return fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ ...rest_, ...(keepEffort && reasoning_effort && /gpt-oss/.test(model) ? { reasoning_effort } : {}), model }),
+        body: JSON.stringify({ ...rest_, ...(keepEffort && reasoning_effort && /gpt-oss/.test(model) ? { reasoning_effort } : {}), ...more, model }),
         signal: signal ?? undefined,
         redirect: "manual",
       });
@@ -87,7 +87,8 @@ function spares(asked: string, groqUrl: string, groqKey: string, groqDown: boole
   // The same large model as Groq's, on Cloudflare's own daily allowance; the older one only if that fails.
   if (ai) list.push(workersAi(ai, env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b"), workersAi(ai, "@cf/meta/llama-3.3-70b-instruct-fp8-fast"));
   if (env.CEREBRAS_API_KEY) list.push(openAiStyle("cerebras", "https://api.cerebras.ai/v1/chat/completions", env.CEREBRAS_API_KEY, env.CEREBRAS_MODEL || "gpt-oss-120b", true));
-  if (env.OPENROUTER_API_KEY) list.push(openAiStyle("openrouter", "https://openrouter.ai/api/v1/chat/completions", env.OPENROUTER_API_KEY, env.OPENROUTER_MODEL || "openrouter/free", false));
+  // Its free hosts may train on what they are sent, and mail can be in it: only hosts that keep nothing.
+  if (env.OPENROUTER_API_KEY) list.push(openAiStyle("openrouter", "https://openrouter.ai/api/v1/chat/completions", env.OPENROUTER_API_KEY, env.OPENROUTER_MODEL || "openrouter/free", false, { provider: { data_collection: "deny" } }));
   // Gemini is not listed: the callers already fall back to it themselves.
   return list;
 }
