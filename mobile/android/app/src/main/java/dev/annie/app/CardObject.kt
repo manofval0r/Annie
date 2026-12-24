@@ -59,10 +59,10 @@ enum class CardArtwork(@param:RawRes val enter: Int, @param:RawRes val loop: Int
 fun objectFor(card: Card): CardArtwork? = when (card.kind) {
     "todo" -> CardArtwork.LIST
     "reminder" -> CardArtwork.BELL
-    "emails", "email_detail", "email_draft" -> CardArtwork.MAIL
+    "email_draft" -> CardArtwork.MAIL
     "currency" -> if (card.title.contains("NGN") || card.figure.contains("₦")) CardArtwork.NAIRA else CardArtwork.COIN
     "subscriptions" -> CardArtwork.COIN
-    "watcher", "browser", "search", "file" -> CardArtwork.PAGE
+    "watcher", "browser", "file" -> CardArtwork.PAGE
     "calendar", "plan", "briefing" -> CardArtwork.CALENDAR
     "automation" -> CardArtwork.CLOCK
     else -> null

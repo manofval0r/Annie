@@ -287,19 +287,15 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.buttons.extend(open("Open", &v.text("url")));
         }
         "emails" => {
-            c.title = v.filled("label").unwrap_or_else(|| "Email".into());
-            c.figure = match v["unreadCount"].as_u64() {
-                Some(1) => "1 email".into(),
-                Some(n) => format!("{n} emails"),
-                None => String::new(),
-            };
+            c.title = email_heading(&v.text("label"), v["unreadCount"].as_u64().unwrap_or_default());
             c.rows = v.list("items").iter().map(email).collect();
         }
         "email_detail" => {
             c.title = v.text("subject");
             c.note = v.text("excerpt");
-            c.rows = vec![row(v.text("from"), v.text("date"))];
-            c.buttons = v.list("links").iter().filter_map(|l| open("Open link", l.as_str()?)).take(3).collect();
+            c.meta = join(&[v.text("from"), v.text("date")]);
+            c.buttons = vec![draft("Reply", format!("Draft a reply to {} about \"{}\" saying ", v.text("from"), v.text("subject")).as_str())];
+            c.buttons.extend(v.list("links").iter().filter_map(|l| open("Open link", l.as_str()?)).take(2));
             c.buttons.extend(v.filled("searchPrompt").map(|p| send("Search the web", p)));
         }
         "email_draft" => {
@@ -394,7 +390,7 @@ pub(crate) fn card(v: &Value) -> Option<Card> {
             c.buttons.push(draft("Change amount", "Convert "));
         }
         "search" => {
-            c.title = v.text("query");
+            // The query is the person's own words, so it is not a title.
             c.rows = v.list("results").iter().map(|r| {
                 let url = web_link(&r.text("url"));
                 let buttons = url.map(|u| vec![open("Open", &u).unwrap(), send("Read for me", format!("Browse {u}"))]);
@@ -443,15 +439,25 @@ fn events(v: &Value) -> Vec<Row> {
     v.list("events").iter().map(|e| row(e.text("title"), join(&[e.text("timeLabel"), e.text("location")]))).collect()
 }
 
+/// A sender or a folder is worth a heading. Anything else is the person's own words coming back at them.
+/// The web does the same (cardWords.ts).
+fn email_heading(label: &str, count: u64) -> String {
+    let sender = label.strip_prefix("From ").is_some_and(|who| !who.is_empty() && !who.contains(char::is_whitespace));
+    match label {
+        "" | "Unread" => format!("{count} unread"),
+        "Recent" | "Promotions" | "Updates" | "Social" | "Starred" | "Jobs" | "Bills & Orders" => label.into(),
+        _ if sender => label.into(),
+        _ if count == 1 => "1 email".into(),
+        _ => format!("{count} emails"),
+    }
+}
+
+/// Who, then when, on two lines. The one button opens that very email.
 fn email(e: &Value) -> Row {
-    let (subject, from) = (e.text("subject"), e.text("from"));
+    let subject = e.text("subject");
     Row {
-        buttons: vec![
-            send("Read", format!("Read the full email about {subject}")),
-            draft("Reply", format!("Draft a reply to {from} about \"{subject}\" saying ")),
-            send("Star", format!("Star the email about {subject}")),
-        ],
-        ..row(subject, join(&[from, e.text("snippet")]))
+        buttons: vec![send("Open", format!("Open email: {subject}"))],
+        ..row(subject, format!("{}\n{}", e.text("from"), e.text("date")))
     }
 }
 

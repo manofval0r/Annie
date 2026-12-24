@@ -232,3 +232,18 @@ fn a_tick_keeps_an_item_whole() {
     assert_eq!(said(0), "Tick off \"mac and cheese\" from my shopping list");
     assert_eq!(said(1), "Tick off \"a 6 pan\" from my shopping list");
 }
+
+#[test]
+fn slim_cards_never_repeat_the_question() {
+    let item = json!({ "id": "1", "subject": "Lease", "from": "Bo", "date": "Mon", "snippet": "Hi" });
+    let emails = |label: &str, n: u64| card(&json!({ "type": "emails", "label": label, "unreadCount": n, "items": [item] })).unwrap();
+    assert_eq!(emails("Unread", 6).title, "6 unread");
+    assert_eq!(emails("From Bo", 2).title, "From Bo");
+    assert_eq!(emails("Promotions", 2).title, "Promotions");
+    assert_eq!(emails("my design interview", 2).title, "2 emails");
+    let first = &emails("", 1).rows[0];
+    assert_eq!(first.detail, "Bo\nMon");
+    assert!(matches!(&first.buttons[0].action, Action::Send { text } if text == "Open email: Lease"));
+    let search = card(&json!({ "type": "search", "query": "best suya", "results": [] })).unwrap();
+    assert!(!format!("{search:?}").contains("best suya"));
+}
