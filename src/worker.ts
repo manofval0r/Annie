@@ -97,6 +97,7 @@ import {
   sessionIdOf,
   createGuestUserId,
   getSessionUserId,
+  hasOperatorSecret,
   verifySessionToken,
 } from "./core/session.js";
 import { NormalizedMessageSchema, type IntentName } from "./core/types.js";
@@ -905,13 +906,6 @@ async function resolveHttpUserId(
   if (sessionUid) return sessionUid;
   const linked = await resolveUserId(c.env.DB, "web", senderId);
   return linked === "usr-sandbox" ? linked : `web:${senderId}`;
-}
-
-/** Operator-only actions. A session is not enough: anyone can get a guest one. */
-function hasOperatorSecret(authorization: string | undefined): boolean {
-  const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
-  const given = Buffer.from((authorization || "").replace(/^Bearer\s+/i, "").trim());
-  return Boolean(secret) && given.length === Buffer.byteLength(secret) && timingSafeEqual(given, Buffer.from(secret));
 }
 
 function escapeIcsText(s: string): string {

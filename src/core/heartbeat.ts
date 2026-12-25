@@ -57,15 +57,17 @@ interface PlaceRow {
 export async function tickHeartbeat(
   db: DatabaseSync,
   deps: HeartbeatDeps,
-  now = new Date()
+  now = new Date(),
+  /** HTTP callers pass their own id; the background timer runs everyone's. */
+  onlyUserId: string | null = null
 ): Promise<{ processed: number; reminderIds: string[] }> {
   const due = db
     .prepare(
       `SELECT id, user_id, run_id, title, location_label, event_at, notify_at, channel, sender_id
        FROM reminders
-       WHERE status = 'scheduled' AND notify_at <= ?`
+       WHERE status = 'scheduled' AND notify_at <= ?1 AND (?2 IS NULL OR user_id = ?2)`
     )
-    .all(now.toISOString()) as unknown as DueReminderRow[];
+    .all(now.toISOString(), onlyUserId) as unknown as DueReminderRow[];
 
   const processedIds: string[] = [];
 

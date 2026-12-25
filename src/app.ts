@@ -16,6 +16,7 @@ import {
   buildSetSessionCookie,
   createGuestUserId,
   getSessionUserId,
+  hasOperatorSecret,
 } from "./core/session.js";
 import { triggerVoiceReminder } from "./tools/telnyx-voice.js";
 import { fetchOpenMeteoWeather, fetchOsrmRouteEta, sendNtfyAlert } from "./tools/free-apis.js";
@@ -40,7 +41,6 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   const artifactDir = opts.artifactDir ?? "./data/artifacts";
   const publicDir = opts.publicDir ?? "./public";
   const traceDir = opts.traceDir ?? "./traces";
-  const proactiveAlerts: Array<{ ts: string; title: string; body: string; buttons: unknown[] }> = [];
 
   const defaultHeartbeatDeps: HeartbeatDeps = opts.heartbeatDeps ?? {
     getRouteEta: async (from, to) => {
@@ -58,13 +58,6 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
       return live ?? { tempC: 19, rainProbability: 60, summary: "light rain (cached fallback)" };
     },
     notify: async (payload) => {
-      proactiveAlerts.unshift({
-        ts: new Date().toISOString(),
-        title: payload.title,
-        body: payload.body,
-        buttons: payload.buttons,
-      });
-      if (proactiveAlerts.length > 50) proactiveAlerts.pop();
       if (process.env.NTFY_TOPIC) {
         await sendNtfyAlert(process.env.NTFY_TOPIC, payload);
       }
@@ -225,12 +218,15 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   });
 
   app.get("/monitor", (c) => {
+    const senderId = c.req.query("senderId") || "web-sandbox";
     return streamSSE(c, async (stream) => {
       if (c.req.raw.signal.aborted) return;
       let unsubscribe: () => void = () => {};
       try {
         await stream.writeSSE({ event: "connected", data: JSON.stringify({ ts: new Date().toISOString() }) });
         unsubscribe = subscribeAuditEvents((ev: StoredAuditEvent) => {
+          const run = db.prepare("SELECT user_id FROM runs WHERE id = ?").get(ev.runId) as { user_id: string } | undefined;
+          if (run?.user_id !== httpUserId(senderId)) return;
           stream.writeSSE({ event: "audit", data: JSON.stringify(ev) }).catch(() => unsubscribe());
         });
         await new Promise<void>((resolve) => {
@@ -439,14 +435,26 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
     if (!Number.isFinite(now.getTime())) {
       return c.json({ error: "Invalid nowOverride timestamp" }, 400);
     }
-    const res = await tickHeartbeat(db, defaultHeartbeatDeps, now);
-    return c.json({ ...res, alerts: proactiveAlerts.slice(0, 5) });
+    const alerts: Array<{ ts: string; title: string; body: string; buttons: unknown[] }> = [];
+    const deps: HeartbeatDeps = {
+      ...defaultHeartbeatDeps,
+      notify: async (payload) => {
+        await defaultHeartbeatDeps.notify(payload);
+        alerts.push({ ts: new Date().toISOString(), title: payload.title, body: payload.body, buttons: payload.buttons });
+      },
+    };
+    const res = await tickHeartbeat(db, deps, now, httpUserId("web-sandbox"));
+    return c.json({ ...res, alerts: alerts.slice(0, 5) });
   });
 
   app.post("/api/voice-escalate", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { toNumber?: string; message?: string };
     const message = String(body.message || "").trim();
     if (!message) return c.json({ error: "message is required" }, 400);
+    // Without a number this is the browser speech fallback; dialling one spends money and rings a stranger.
+    if (body.toNumber && !hasOperatorSecret(c.req.header("authorization"))) {
+      return c.json({ error: "Placing a phone call requires the operator secret" }, 401);
+    }
     const result = await triggerVoiceReminder({ toNumber: body.toNumber, message });
     return c.json(result);
   });

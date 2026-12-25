@@ -125,7 +125,8 @@ describe("#private", () => {
     expect(out.reply).toContain("haven't kept that note");
     expect(count("chat_messages")).toBe(before);
     expect(count("memories")).toBe(0);
-    const audit = db.sql.prepare("SELECT * FROM events").all();
+    // Not the hashes: random hex can hold these digits by chance.
+    const audit = db.sql.prepare("SELECT run_id, actor, type, summary FROM events").all();
     expect(JSON.stringify(audit)).not.toContain("4471");
   });
 });
