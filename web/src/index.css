@@ -1,17 +1,19 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@import "./tokens.css";
 
 @layer base {
   html, body, #root {
     height: 100%;
-    font-family: "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "Nunito Variable", "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
   }
+  body { background: var(--a-bg); color: var(--a-ink); }
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid rgba(244, 246, 248, 0.72);
+    outline: 2px solid color-mix(in srgb, var(--a-ink) 72%, transparent);
     outline-offset: 2px;
   }
 }
@@ -19,8 +21,8 @@
 .spotlight-card {
   position: relative;
   overflow: hidden;
-  background: #1A1C20;
-  border: 1px solid rgba(168, 176, 184, 0.16);
+  background: var(--a-card);
+  border: 1px solid color-mix(in srgb, var(--a-mute) 16%, transparent);
   transition: border-color 180ms cubic-bezier(0.05, 0.7, 0.1, 1);
 }
 .spotlight-card::before {
@@ -31,7 +33,7 @@
   opacity: 0;
   background: radial-gradient(
     240px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(214, 220, 226, 0.12),
+    color-mix(in srgb, var(--a-ink) 12%, transparent),
     transparent 70%
   );
   transition: opacity 220ms cubic-bezier(0.05, 0.7, 0.1, 1);
@@ -63,7 +65,7 @@
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(168, 176, 184, 0.26);
+  background: color-mix(in srgb, var(--a-mute) 26%, transparent);
   border-radius: 9999px;
 }
 *::-webkit-scrollbar-thumb:hover {
@@ -103,25 +105,94 @@
 .tok-fn { color: #a8c7fa; }
 .tok-key { color: #d6dce2; font-weight: 600; }
 
+:root[data-theme="light"] .tok-kw { color: #1a56c4; }
+:root[data-theme="light"] .tok-str { color: #0b6b3a; }
+:root[data-theme="light"] .tok-num { color: #8a5a00; }
+:root[data-theme="light"] .tok-cmt { color: #5a6270; }
+:root[data-theme="light"] .tok-fn { color: #1b5cb0; }
+:root[data-theme="light"] .tok-key { color: #14161c; }
+
 .annie-math-block .katex-display {
   margin: 0;
   padding: 0.25rem 0;
-  color: #f4f6f8;
+  color: var(--a-ink);
 }
 .annie-math-inline .katex {
   font-size: 1.03em;
-  color: #f4f6f8;
+  color: var(--a-ink);
 }
 .annie-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 .annie-scroll::-webkit-scrollbar-thumb {
-  background: rgba(168, 176, 184, 0.26);
+  background: color-mix(in srgb, var(--a-mute) 26%, transparent);
   border-radius: 9999px;
 }
 .annie-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(214, 220, 226, 0.48);
+  background: color-mix(in srgb, var(--a-ink) 48%, transparent);
 }
 .annie-scroll::-webkit-scrollbar-button {
   display: none;
 }
+
+/* The living weather card: two canvases the shared renderer paints into. */
+.living > canvas { position: absolute; left: 0; width: 100%; display: block; }
+.living > canvas.sky { top: 0; height: 100%; border-radius: inherit; }
+.living > canvas.world { pointer-events: none; border-radius: 0 0 18px 18px; }
+
+/* The cat badge's eyes: they look about, or read left to right when she is working. */
+.annie-look { animation: annie-look 5s steps(1) infinite; }
+.annie-read { animation: annie-read 1.6s steps(4) infinite; }
+@keyframes annie-look { 0%, 45% { transform: translateX(0); } 50%, 70% { transform: translateX(2px); } 75%, 100% { transform: translateX(-2px); } }
+@keyframes annie-read { from { transform: translateX(-3px); } to { transform: translateX(5px); } }
+@media (prefers-reduced-motion: reduce) { .annie-look, .annie-read { animation: none; } }
+
+/* Annie sitting: four frames, three a second. */
+.pixel-annie { background: url("/annie_roam.png") no-repeat var(--from); image-rendering: pixelated; animation: annie-sit 1.333s steps(4) infinite; }
+@keyframes annie-sit { from { background-position: var(--from); } to { background-position: var(--to); } }
+@media (prefers-reduced-motion: reduce) { .pixel-annie { animation: none; } }
+
+/* The drawings on card tops move in small loops. */
+.cm-bob { animation: cm-bob 5s ease-in-out infinite; }
+.cm-pulse { animation: cm-pulse 2.5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.cm-look { animation: cm-look 5s steps(1) infinite; }
+.cm-blink { animation: cm-blink 4.6s steps(1) infinite; transform-origin: 50px 50px; }
+.cm-sweep { animation: cm-sweep 5s ease-in-out infinite; }
+@keyframes cm-bob { 50% { transform: translateY(-4px); } }
+@keyframes cm-pulse { 50% { transform: scale(1.25); } }
+@keyframes cm-look { 0% { transform: translateX(0); } 45% { transform: translateX(6px); } 70% { transform: translateX(-6px); } }
+@keyframes cm-blink { 0%, 100% { transform: scaleY(1); } 93% { transform: scaleY(0.08); } 96% { transform: scaleY(1); } }
+@keyframes cm-sweep { 25% { transform: translate(5px, 3px); } 75% { transform: translate(-5px, 3px); } }
+@media (prefers-reduced-motion: reduce) { .cm-bob, .cm-pulse, .cm-look, .cm-blink, .cm-sweep { animation: none; } }
+
+/* Settings: the sky that sets light or dark. --k is 0 by day, 1 by night. From the mockup's .skysw. */
+.annie-sky { position: relative; height: 148px; overflow: hidden; touch-action: pan-y; cursor: grab; background: linear-gradient(#7fa9c8, #e9dcc4); border-radius: var(--a-r-card) var(--a-r-card) 0 0; }
+.annie-sky::before { content: ""; position: absolute; inset: 0; background: linear-gradient(#070b18, #1d2f55); opacity: var(--k); transition: opacity .5s; }
+.annie-sky .stars { position: absolute; inset: 0; opacity: var(--k); transition: opacity .5s; background: radial-gradient(1.4px 1.4px at 12% 30%, #fff, #0000), radial-gradient(1px 1px at 24% 62%, #fff, #0000), radial-gradient(1.6px 1.6px at 37% 22%, #fff, #0000), radial-gradient(1px 1px at 48% 48%, #fff, #0000), radial-gradient(1.3px 1.3px at 60% 18%, #fff, #0000), radial-gradient(1px 1px at 70% 55%, #fff, #0000), radial-gradient(1.4px 1.4px at 92% 26%, #fff, #0000); }
+.annie-sky .hills { position: absolute; inset: auto 0 0; width: 100%; height: 56px; }
+.annie-sky .hills path { transition: fill .5s; }
+.annie-sky .far { fill: color-mix(in srgb, #16254a calc(var(--k) * 100%), #93aa92); }
+.annie-sky .near { fill: color-mix(in srgb, #0c1830 calc(var(--k) * 100%), #5f7f58); }
+.annie-sky .ball { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; left: calc(18% + var(--k) * 64%); top: calc(44% - (var(--k) - var(--k) * var(--k)) * 64%); border-radius: 50%; background: radial-gradient(circle at 42% 38%, #fff2c4, #ffc04a 62%, #f39a25); box-shadow: 0 0 44px #ffd58a88; transition: left .5s cubic-bezier(.3, .9, .3, 1), top .5s; }
+.annie-sky .ball u { position: absolute; inset: 0; border-radius: 50%; opacity: var(--k); transition: opacity .5s; background: radial-gradient(circle at 32% 36%, #b9c4d8 0 13%, #0000 14%), radial-gradient(circle at 62% 60%, #bcc7da 0 17%, #0000 18%), radial-gradient(circle at 66% 27%, #c0cadb 0 8%, #0000 9%), radial-gradient(circle at 42% 38%, #f5f7fb, #cfd8e8 70%, #a9b6cd); }
+.annie-sky .word { position: absolute; left: 18px; bottom: 12px; color: #fff; font-weight: 900; font-size: 24px; letter-spacing: -.03em; text-shadow: 0 1px 10px #0008; }
+.annie-sky.live *, .annie-sky.live::before { transition: none; }
+@media (prefers-reduced-motion: reduce) { .annie-sky *, .annie-sky::before { transition: none !important; } }
+
+/* Page changes and footer icons, from the mockup's app.css. Each icon arrives its own way, once. */
+.annie-page { animation: annie-page .34s cubic-bezier(.2, .8, .3, 1); }
+@keyframes annie-page { from { opacity: 0; transform: translateX(var(--from, 0)); } }
+.annie-go > svg { animation: go-dip .34s .1s cubic-bezier(.3, 0, .3, 1); }
+@keyframes go-dip { 35% { transform: translateY(4px) scale(1.08, .88); } 70% { transform: translateY(-1px) scale(.97, 1.04); } }
+.annie-go .go-eyes { animation: go-wink .5s .28s steps(1); }
+@keyframes go-wink { 0%, 40%, 80% { opacity: 0; } 20%, 60% { opacity: 1; } }
+.go-round, .go-fly { transform-box: view-box; transform-origin: center; }
+.go-fly { transform-box: fill-box; }
+.annie-go .go-round { animation: go-round .85s .1s cubic-bezier(.5, 0, .15, 1); }
+@keyframes go-round { to { transform: rotate(360deg); } }
+.go-tick { stroke-dasharray: 1; }
+.annie-go .go-tick { animation: go-tick .34s .65s ease-out backwards; }
+@keyframes go-tick { from { stroke-dashoffset: 1; } }
+.annie-go .go-fly { animation: go-fly .5s .1s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+@keyframes go-fly { from { transform: translate(var(--d)) rotate(45deg) scale(.6); } }
+@media (prefers-reduced-motion: reduce) { .annie-page, .annie-go *, .annie-go > svg { animation: none !important; } }

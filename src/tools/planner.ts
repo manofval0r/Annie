@@ -67,7 +67,7 @@ export async function buildWeekendPlan(
   const rainSwap = weather && weather.rainProbability >= 50;
   const walkNote = eta ? `${eta.durationMinutes} min walk (${eta.distanceKm} km)` : "central walk";
   const weatherLine = weather
-    ? `${weather.tempC}Â°C, ${weather.rainProbability}% rain (${weather.summary})`
+    ? `${weather.tempC}°C, ${weather.rainProbability}% rain (${weather.summary})`
     : "weather unavailable (partial plan)";
   const holidayNote = holidays[0] ? ` Heads up: ${holidays[0].name} on ${holidays[0].date}.` : "";
 

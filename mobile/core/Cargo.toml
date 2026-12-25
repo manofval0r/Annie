@@ -17,7 +17,19 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
 uniffi = "=0.33.0"
+ureq = { version = "3.6.0", default-features = false }
+
+# TLS only on the phone: tests talk to a fake server, and ring needs a C compiler this host lacks.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [profile.release]
 lto = true

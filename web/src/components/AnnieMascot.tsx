@@ -286,7 +286,7 @@ export function AnnieMascot({
         height: size,
         transform: `translate3d(${shiftX}px, ${mode === "purr" ? -3 : 0}px, 0)`,
       }}
-      className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-300 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
+      className={`group relative grid shrink-0 place-items-center rounded-xl transition-transform duration-300 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--a-ink)] ${
         interactive ? "cursor-pointer hover:scale-105 active:scale-95" : "cursor-default"
       } ${className}`}
     >

@@ -1,0 +1,438 @@
+{
+ "commands": [
+  {
+   "command": "brief",
+   "description": "Today at a glance",
+   "group": "Today",
+   "args": null,
+   "pinned": true,
+   "runsNow": true,
+   "screenAction": false,
+   "will": "Brief you on today",
+   "takes": [
+    "send",
+    "answer"
+   ]
+  },
+  {
+   "command": "cal",
+   "description": "Your calendar",
+   "group": "Today",
+   "args": "today, week or month",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Check your calendar",
+   "takes": [
+    "send",
+    "answer",
+    "place"
+   ]
+  },
+  {
+   "command": "mail",
+   "description": "Your inbox, or search it",
+   "group": "Today",
+   "args": "what to find",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Check your mail",
+   "takes": [
+    "send",
+    "answer",
+    "private"
+   ]
+  },
+  {
+   "command": "remind",
+   "description": "Set a reminder",
+   "group": "Get done",
+   "args": "what and when",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Set a reminder",
+   "takes": [
+    "when",
+    "send",
+    "repeat",
+    "place",
+    "private"
+   ]
+  },
+  {
+   "command": "watch",
+   "description": "Tell me when a page changes",
+   "group": "Get done",
+   "args": "a web address",
+   "pinned": true,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Watch that page",
+   "takes": [
+    "when",
+    "send",
+    "repeat"
+   ]
+  },
+  {
+   "command": "automate",
+   "description": "Do something on repeat",
+   "group": "Get done",
+   "args": "what, and how often",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Set that up to repeat",
+   "takes": [
+    "when",
+    "send",
+    "repeat",
+    "place",
+    "answer"
+   ]
+  },
+  {
+   "command": "ask-friend",
+   "description": "Plan with a friend’s Annie",
+   "group": "Get done",
+   "args": "friend and plan",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Ask your friend’s Annie",
+   "takes": [
+    "when",
+    "send",
+    "answer"
+   ]
+  },
+  {
+   "command": "browse",
+   "description": "Read a web page",
+   "group": "Get done",
+   "args": "a web address",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Read that page",
+   "takes": [
+    "send",
+    "answer",
+    "private"
+   ]
+  },
+  {
+   "command": "remember",
+   "description": "Keep a note",
+   "group": "Memory",
+   "args": "the note",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Keep that note",
+   "takes": []
+  },
+  {
+   "command": "rule",
+   "description": "Something to always keep to",
+   "group": "Memory",
+   "args": "the rule",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Keep to that from now on",
+   "takes": []
+  },
+  {
+   "command": "recall",
+   "description": "Find a saved note",
+   "group": "Memory",
+   "args": "what to find",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Look through your notes",
+   "takes": [
+    "send",
+    "answer",
+    "private"
+   ]
+  },
+  {
+   "command": "subs",
+   "description": "Subscriptions and costs",
+   "group": "Memory",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false,
+   "will": "Add up your subscriptions",
+   "takes": [
+    "send",
+    "answer"
+   ]
+  },
+  {
+   "command": "focus",
+   "description": "Hold everything for a while",
+   "group": "Control Annie",
+   "args": "how long, or until when",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Hold everything except #now",
+   "takes": []
+  },
+  {
+   "command": "quiet",
+   "description": "Set your quiet hours",
+   "group": "Control Annie",
+   "args": "from and to, or off",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Change your quiet hours",
+   "takes": []
+  },
+  {
+   "command": "autopilot",
+   "description": "What I’m running for you",
+   "group": "Control Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false,
+   "will": "Show what I’m running",
+   "takes": []
+  },
+  {
+   "command": "pause",
+   "description": "Pause something I’m running",
+   "group": "Control Annie",
+   "args": "which one, or all",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Pause it until you resume",
+   "takes": []
+  },
+  {
+   "command": "undo",
+   "description": "Take back my last action",
+   "group": "Control Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false,
+   "will": "Take back the last thing I did",
+   "takes": []
+  },
+  {
+   "command": "look",
+   "description": "Light, dark or system",
+   "group": "Control Annie",
+   "args": "light, dark or system",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Change how the app looks",
+   "takes": []
+  },
+  {
+   "command": "cat",
+   "description": "Play with the cat",
+   "group": "Control Annie",
+   "args": "nap or zoomies",
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": false,
+   "will": "Play with the cat",
+   "takes": []
+  },
+  {
+   "command": "clean",
+   "description": "Clear the screen",
+   "group": "Control Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": false,
+   "screenAction": true,
+   "will": "Clear the screen",
+   "takes": []
+  },
+  {
+   "command": "stop",
+   "description": "Stop what I’m doing",
+   "group": "Control Annie",
+   "args": null,
+   "pinned": false,
+   "runsNow": true,
+   "screenAction": false,
+   "will": "Stop",
+   "takes": []
+  }
+ ],
+ "tags": [
+  {
+   "tag": "now",
+   "family": "when",
+   "group": "How loud",
+   "description": "Buzz me, even in quiet hours",
+   "will": "buzz you even in quiet hours",
+   "onePerFamily": true,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "later",
+   "family": "when",
+   "group": "How loud",
+   "description": "No buzz. Put it in the morning brief",
+   "will": "hold it for your morning brief",
+   "onePerFamily": true,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "phone",
+   "family": "send",
+   "group": "Send it to",
+   "description": "Notification on this phone",
+   "will": "notify your phone",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "telegram",
+   "family": "send",
+   "group": "Send it to",
+   "description": "Send it on Telegram",
+   "will": "send it on Telegram",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "email",
+   "family": "send",
+   "group": "Send it to",
+   "description": "Send it to my email",
+   "will": "email it to you",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "discord",
+   "family": "send",
+   "group": "Send it to",
+   "description": "Post it on Discord",
+   "will": "post it on Discord",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "short",
+   "family": "answer",
+   "group": "How I answer",
+   "description": "A line or two",
+   "will": "keep it short",
+   "onePerFamily": false,
+   "excludes": "len",
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "detail",
+   "family": "answer",
+   "group": "How I answer",
+   "description": "Everything you found",
+   "will": "give you the full detail",
+   "onePerFamily": false,
+   "excludes": "len",
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "ask",
+   "family": "answer",
+   "group": "How I answer",
+   "description": "Show the plan and wait for my yes",
+   "will": "wait for your yes before doing anything",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "draft",
+   "family": "answer",
+   "group": "How I answer",
+   "description": "Write it, send nothing",
+   "will": "only draft it, nothing gets sent",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "daily",
+   "family": "repeat",
+   "group": "Repeat",
+   "description": "Every day",
+   "will": "repeat every day",
+   "onePerFamily": true,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "weekdays",
+   "family": "repeat",
+   "group": "Repeat",
+   "description": "Monday to Friday",
+   "will": "repeat on weekdays",
+   "onePerFamily": true,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "weekly",
+   "family": "repeat",
+   "group": "Repeat",
+   "description": "Every week",
+   "will": "repeat every week",
+   "onePerFamily": true,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  },
+  {
+   "tag": "private",
+   "family": "private",
+   "group": "Privacy",
+   "description": "Don’t keep this in memory",
+   "will": "not remember this",
+   "onePerFamily": false,
+   "excludes": null,
+   "pinned": true,
+   "live": true
+  }
+ ],
+ "aliases": {
+  "urgent": "now",
+  "quiet": "later",
+  "push": "phone"
+ }
+}

@@ -1,7 +1,7 @@
 import { extractText, getDocumentProxy } from "unpdf";
 import { sanitiseExternalData } from "../core/sanitise.js";
 
-export const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB cap
+export const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_PAGES = 50;
 
 /**
@@ -12,7 +12,7 @@ export async function extractSafePdfText(
   bytes: Uint8Array
 ): Promise<{ ok: true; text: string; totalPages: number; suspicions: string[] } | { ok: false; error: string }> {
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_PDF_BYTES) {
-    return { ok: false, error: "PDF must be between 1 byte and 2 MB" };
+    return { ok: false, error: "PDF must be between 1 byte and 5 MB" };
   }
   // Verify %PDF- header
   if (

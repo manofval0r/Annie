@@ -218,12 +218,15 @@ export function createApp(db: DatabaseSync, opts: AppOptions = {}) {
   });
 
   app.get("/monitor", (c) => {
+    const senderId = c.req.query("senderId") || "web-sandbox";
     return streamSSE(c, async (stream) => {
       if (c.req.raw.signal.aborted) return;
       let unsubscribe: () => void = () => {};
       try {
         await stream.writeSSE({ event: "connected", data: JSON.stringify({ ts: new Date().toISOString() }) });
         unsubscribe = subscribeAuditEvents((ev: StoredAuditEvent) => {
+          const run = db.prepare("SELECT user_id FROM runs WHERE id = ?").get(ev.runId) as { user_id: string } | undefined;
+          if (run?.user_id !== httpUserId(senderId)) return;
           stream.writeSSE({ event: "audit", data: JSON.stringify(ev) }).catch(() => unsubscribe());
         });
         await new Promise<void>((resolve) => {

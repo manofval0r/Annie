@@ -422,6 +422,12 @@ export function buildHolidayGreeting(holidayName: string, tone = "simple"): stri
  * Deterministic compiler for high-signal elastic automation prompts so common
  * multi-stage routines work reliably even without LLM tool-calling variance.
  */
+/** "Tell me when Doomsday comes out" names the thing to follow. */
+export function followedRelease(text: string): string | null {
+  const m = text.trim().match(/^(?:please\s+)?(?:tell|alert|ping|notify|let)\s+me(?:\s+know)?\s+when\s+(.{2,60}?)\s+(?:comes?\s+out|is\s+out|is\s+released|releases|opens(?:\s+in\s+cinemas)?|drops)\b/i);
+  return m ? m[1].replace(/^["']|["']$/g, "") : null;
+}
+
 export function compileAutomationFromText(
   rawText: string,
   now = new Date(),
@@ -429,6 +435,28 @@ export function compileAutomationFromText(
 ): Omit<AutomationSpec, "id" | "userId" | "createdAt"> | null {
   const text = rawText.trim();
   const tz = normalizeTimezone(timezone);
+  const release = followedRelease(text);
+  if (release) {
+    const trigger: AutomationTrigger = { type: "cron", expr: "0 9 * * *" };
+    return {
+      kind: "agent_task",
+      title: `Waiting for ${release}`.slice(0, 76),
+      timezone: tz,
+      trigger,
+      preAlerts: [],
+      condition: null,
+      action: {
+        type: "agent_task",
+        prompt: `Search the web: is "${release}" out yet, or does it have a release date? Give the date and any showtimes. If nothing is new, say so in one line.`,
+        allowedTools: ["web_search"],
+        deliverVia: ["push", "telegram"],
+      },
+      status: "active",
+      approvalRequired: false,
+      webhookToken: null,
+      nextRunAt: computeNextRun(trigger, tz, now.getTime(), { isAgentTask: true }),
+    };
+  }
 
   // 1. Public holiday team greeting routine
   if (/\b(?:every|each)\s+(?:major\s+)?public\s+holiday\b/i.test(text) && /\b(?:send|message|greet|greeting|post|text|email)\b/i.test(text)) {
@@ -979,6 +1007,21 @@ export function applyAutomationPatch(
  * Respectful OpenStreetMap Nominatim geocoder (called only on D1 geocode_cache miss,
  * compliant with Nominatim <= 1 req/s & descriptive User-Agent policy).
  */
+export async function placesNear(kind: string, lat: number, lon: number): Promise<Array<{ name: string; lat: number; lon: number }>> {
+  const box = [lon - 0.015, lat + 0.015, lon + 0.015, lat - 0.015].map((n) => n.toFixed(4)).join(",");
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&bounded=1&viewbox=${box}&q=${encodeURIComponent(kind)}`, {
+    headers: { "User-Agent": "Annie-LifeAdmin/1.0 (https://anny-bre.pages.dev)" },
+    signal: AbortSignal.timeout(6_000),
+    redirect: "manual",
+  }).catch(() => null);
+  if (!res?.ok) return [];
+  const rows = (await res.json().catch(() => [])) as Array<{ lat?: string; lon?: string; display_name?: string; type?: string }>;
+  return (Array.isArray(rows) ? rows : [])
+    .filter((r) => r.type === kind && Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
+    .slice(0, 3)
+    .map((r) => ({ name: sanitiseExternalData((r.display_name ?? kind).split(",").slice(0, 3).join(",")).clean.slice(0, 80), lat: Number(r.lat), lon: Number(r.lon) }));
+}
+
 export async function geocodePlaceNominatim(
   query: string
 ): Promise<{ lat: number; lon: number; displayName: string } | null> {

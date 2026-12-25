@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "annie_session";
 const SESSION_TTL_MS = 7 * 24 * 3600_000; // 7 days
@@ -11,13 +11,14 @@ function getSessionSecret(): string {
   return (ephemeralSessionSecret ??= randomBytes(32).toString("hex"));
 }
 
-function hmacSign(data: string): string {
+/** Signs with the session key. Other token kinds must prefix `data` so one can never pass as another. */
+export function hmacSign(data: string): string {
   return createHmac("sha256", getSessionSecret()).update(data, "utf8").digest("base64url");
 }
 
 export function signSessionToken(userId: string, nowMs = Date.now()): string {
   const payload = Buffer.from(
-    JSON.stringify({ uid: userId, exp: nowMs + SESSION_TTL_MS }),
+    JSON.stringify({ uid: userId, exp: nowMs + SESSION_TTL_MS, sid: `w-${randomBytes(12).toString("hex")}` }),
     "utf8"
   ).toString("base64url");
   return `${payload}.${hmacSign(payload)}`;
@@ -44,6 +45,26 @@ export function verifySessionToken(token: string, nowMs = Date.now()): string | 
   } catch {
     return null;
   }
+}
+
+/**
+ * The session behind a token already verified. One made before tokens carried an id gets a stable
+ * "l-" id from the token itself, so it can still be listed and signed out.
+ */
+export function sessionIdOf(token: string): string {
+  const parts = token.split(".");
+  try {
+    const { sid } = JSON.parse(Buffer.from(parts[parts.length - 2] ?? "", "base64url").toString("utf8")) as { sid?: unknown };
+    if (typeof sid === "string" && sid) return sid;
+  } catch {
+    // no id in it
+  }
+  return `l-${createHash("sha256").update(token, "utf8").digest("hex").slice(0, 24)}`;
+}
+
+/** The session cookie's token, or null. */
+export function sessionCookie(cookieHeader: string | undefined): string | null {
+  return new RegExp(`(?:^|;)\\s*${COOKIE_NAME}=([^;]*)`).exec(cookieHeader ?? "")?.[1]?.trim() || null;
 }
 
 export function getSessionUserId(cookieHeader: string | undefined, nowMs = Date.now()): string | null {

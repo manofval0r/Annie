@@ -74,11 +74,13 @@ export function extractExpenseFromText(rawText: string, now = new Date()): Extra
 
   const vendorMatch =
     clean.match(/\b(?:at|from|to|merchant|vendor|on)\s+([A-Z][A-Za-z0-9&'.-]{1,30}(?:\s+[A-Z0-9][A-Za-z0-9&'.-]{0,20}){0,2})/) ||
-    clean.match(/^([A-Z][A-Za-z0-9&'.-]{1,28})\s+(?:receipt|invoice|payment|order|charge)/i);
-  const vendor = (vendorMatch?.[1] || clean.split(/[:\-–—]/)[0] || "Expense").trim().slice(0, 50);
+    clean.match(/^([A-Z][A-Za-z0-9&'.-]{1,28})\s+(?:receipt|invoice|payment|order|charge)/i) ||
+    // "on fuel", "for lunch yesterday": most things people buy have no capital letter.
+    clean.match(/\b(?:at|on|for|to)\s+(?:the\s+|my\s+|some\s+|an?\s+)?([a-z][a-z0-9&'-]*(?:\s+(?!today|yesterday|this|last|at|on|for|from|with)[a-z0-9&'-]+){0,2})/i);
+  const vendor = (vendorMatch?.[1] || clean.split(/[:\-–—]/)[0] || "Expense").trim().slice(0, 50).replace(/^./, (c) => c.toUpperCase());
 
   const dateMatch = clean.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
-  const occurredAt = dateMatch ? `${dateMatch[1]}T12:00:00.000Z` : now.toISOString();
+  const occurredAt = dateMatch ? `${dateMatch[1]}T12:00:00.000Z` : new Date(now.getTime() - (/\byesterday\b/i.test(clean) ? 86_400_000 : 0)).toISOString();
 
   return {
     vendor,
@@ -88,6 +90,24 @@ export function extractExpenseFromText(rawText: string, now = new Date()): Extra
     occurredAt,
   };
 }
+
+/** "I spent 4500 on lunch": with no currency said, it is the one they live with. Not "2 hours" or a year. */
+export function spentSaid(text: string, home: string, now = new Date()): ExtractedExpense | null {
+  if (text.includes("?") || !/^\s*(?:please\s+)?(?:(?:today|yesterday|so|ok(?:ay)?)[,\s]+)?(?:(?:i|i've|we)\s+)?(?:just\s+)?(?:spent|paid|log\s+(?:an?\s+)?expense|debit\s+alert)\b/i.test(text)) return null;
+  const said = extractExpenseFromText(text, now);
+  if (said) return said;
+  const bare = /\b(?:spent|paid|expense)\s+(?:about\s+)?(\d[\d,]*(?:\.\d{1,2})?)(k)?(?:\s+naira)?\s+(?:on|at|for|to)\b/i.exec(text);
+  return bare ? extractExpenseFromText(text.replace(`${bare[1]}${bare[2] ?? ""}`, `${home} ${Number(bare[1].replace(/,/g, "")) * (bare[2] ? 1000 : 1)}`), now) : null;
+}
+
+/** Which days "how much have I spent" is about. Null when it is not that question. */
+export function askedSpending(text: string): "today" | "this month" | "last month" | null {
+  if (!/\bhow much (?:money )?(?:did|have|do|did we|have we) (?:i|we)\b.{0,20}\bsp(?:ent|end|ending)\b|\b(?:my|show|total) (?:expenses|spending|spend)\b|\bspending summary\b|\bmonthly spend\b/i.test(text) || /\b(?:budget|week|year|in (?:january|february|march|april|may|june|july|august|september|october|november|december))\b/i.test(text)) return null;
+  return /\btoday\b/i.test(text) ? "today" : /\blast month\b/i.test(text) ? "last month" : "this month";
+}
+
+export const moneyText = (amount: number, currency: string) =>
+  new Intl.NumberFormat("en-NG", { style: "currency", currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" } as Intl.NumberFormatOptions).format(amount);
 
 export function evaluateBudgetStatus(
   spent: number,

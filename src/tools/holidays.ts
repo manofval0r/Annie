@@ -1,5 +1,6 @@
 import { isUrlAllowed } from "../core/policy.js";
 import { sanitiseExternalData } from "../core/sanitise.js";
+import { nigeriaHolidays } from "./nigeria-holidays.js";
 
 export interface PublicHoliday {
   date: string;
@@ -10,6 +11,7 @@ const MAX_CACHE_ENTRIES = 64;
 const holidayCache = new Map<string, PublicHoliday[]>();
 
 async function fetchYearHolidays(cc: string, year: number, signal?: AbortSignal): Promise<PublicHoliday[]> {
+  if (cc === "NG") return nigeriaHolidays(year);
   const cacheKey = `${year}-${cc}`;
   const cached = holidayCache.get(cacheKey);
   if (cached) return cached;
@@ -73,4 +75,14 @@ export async function fetchUpcomingHolidays(
     const ms = Date.parse(`${h.date}T00:00:00Z`);
     return Number.isFinite(ms) && ms >= startDayMs && ms <= endDayMs;
   });
+}
+
+/** "Any holidays coming up?", or "what about Christmas?" straight after. Not "email me at Christmas". */
+export function asksAboutHolidays(text: string, history: Array<{ role: string; text: string }> = []): boolean {
+  const t = text.trim();
+  if (t.length > 90) return false;
+  if (/\b(?:public|bank|national)\s+holidays?\b|\bholidays?\s+(?:coming|soon|this|next)\b|\bnext\s+holiday\b/i.test(t)) {
+    return !/\b(?:remind|send|message|every|skip|schedule|email)\b/i.test(t);
+  }
+  return /^(?:and\s+|what\s+about\s+|when(?:'s| is)\s+)(?:christmas|new year|easter|boxing day|eid)/i.test(t) && history.slice(-3).some((h) => /holiday/i.test(h.text));
 }

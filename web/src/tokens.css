@@ -1,0 +1,80 @@
+/*
+ * Annie's design tokens: the one place the web reads colour, shape and motion from.
+ * Dark is the default. A light theme is `<html data-theme="light">`, and needs only this file to change.
+ * The values match docs/mobile/ui-rules.md and the app (Theme.kt), so both stay one product.
+ *
+ * Use them as Tailwind arbitrary values, for example `bg-[var(--a-card)]` or `rounded-[var(--a-r-card)]`.
+ * Old components still hold fixed hex colours; moving them over one at a time is how the light theme arrives.
+ */
+:root {
+  /* surfaces, darkest to lightest */
+  --a-bg: #0d0e11;
+  --a-bar: #14161a;
+  --a-card: #1a1c20;
+  --a-mod: #23262c;
+  /* lines and text */
+  --a-line: #33383f;
+  --a-edge: #6b7482;
+  --a-ink: #f4f6f8;
+  --a-mute: #a8b0b8;
+  /* the strong button: light on dark, dark on light */
+  --a-inv: #f4f6f8;
+  --a-on: #0d0e11;
+  /* states, always paired with words */
+  --a-ok: #6ee7b7;
+  --a-wait: #fdd663;
+  --a-err: #ff9a8f;
+  --a-work: #8fb8ff;
+  --a-home: #ffb27a;
+  --a-fam: #c4a8ff;
+  /* shape: a card is 18, what sits inside it is 10, pills and bubbles are fully round */
+  --a-r-card: 18px;
+  --a-r-inner: 10px;
+  --a-r-pill: 999px;
+  /* touch targets are never smaller than this */
+  --a-hit: 44px;
+  /* motion: quick things 180ms, panels 300ms, scenes 500ms. The spring overshoots a little, on purpose. */
+  --a-ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --a-spring: cubic-bezier(0.3, 1.25, 0.4, 1);
+  --a-t1: 180ms;
+  --a-t2: 300ms;
+  --a-t3: 500ms;
+  --a-shadow-float: 0 6px 22px rgb(0 0 0 / 0.33), 0 0 0 1.5px var(--a-line);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --a-bg: #ffffff;
+  --a-bar: #f5f6f8;
+  --a-card: #f0f1f4;
+  --a-mod: #ffffff;
+  --a-line: #d5d9e0;
+  --a-edge: #8a929e;
+  --a-ink: #14161c;
+  --a-mute: #545c69;
+  --a-inv: #14161c;
+  --a-on: #ffffff;
+  --a-ok: #0b7a53;
+  --a-wait: #8a5a00;
+  --a-err: #b3261e;
+  --a-work: #245fcb;
+  --a-home: #a04a10;
+  --a-fam: #6b3fc4;
+  --a-shadow-float: 0 6px 22px rgb(20 22 28 / 0.14), 0 0 0 1.5px var(--a-line);
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --a-t1: 1ms;
+    --a-t2: 1ms;
+    --a-t3: 1ms;
+  }
+}
+
+/* The theme reveal draws its own circle, so the browser's cross-fade is off. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}

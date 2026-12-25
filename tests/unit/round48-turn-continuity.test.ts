@@ -102,3 +102,10 @@ describe("Round 48: Stateful Turn Continuity & One-Tap Follow-Up Actions", () =>
     expect(String(enriched.params.eventAt).slice(0, 10)).toBe("2026-12-18");
   });
 });
+
+describe("readings are not recommendations", () => {
+  it("offers no follow-ups for a weather report", () => {
+    const report = "Today in Lagos:\n• **Current**: 92 °F, clear.\n• **High/Low:** 93 °F / 79 °F.\n• **Humidity**: 41 %.\n• **Rain**: 0 % chance.";
+    expect(extractTurnContext("weather", report)).toBeNull();
+  });
+});

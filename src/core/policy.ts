@@ -2,6 +2,8 @@ import type { IntentName, PolicyDecision, ToolRisk } from "./types.js";
 
 export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "schedule_reminder",
+  // Routines, /autopilot and /quiet. Anything a routine sends out still asks first.
+  "manage_automation",
   "delete_reminder",
   "calendar_list",
   "plan_weekend",
@@ -26,6 +28,8 @@ export const ALLOWED_INTENTS: ReadonlySet<IntentName> = new Set([
   "recall_memory",
   "link_channel",
   "approve_action",
+  // Saying no must always work.
+  "decline_action",
   "cancel_run",
   "help",
 ]);
@@ -45,6 +49,9 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "en.wikipedia.org",
   "hn.algolia.com",
   "html.duckduckgo.com",
+  "api.tavily.com",
+  "api.search.brave.com",
+  "api.exa.ai",
   "api.duckduckgo.com",
   "news.google.com",
   "ntfy.sh",
@@ -57,6 +64,7 @@ export const ALLOWED_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
   "generativelanguage.googleapis.com",
   "gmail.googleapis.com",
   "www.googleapis.com",
+  "tasks.googleapis.com",
   "openidconnect.googleapis.com",
   "oauth2.googleapis.com",
   "api.github.com",

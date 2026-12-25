@@ -1,3 +1,12 @@
+import { shrinkPhoto } from "./lib/shrink";
+import { Welcome } from "./components/Welcome";
+import { AnswerActions } from "./components/AnswerActions";
+import { LoginLink } from "./components/SecureLogin";
+import { RoamingCat } from "./components/RoamingCat";
+import { AutopilotIcon, ChatIcon, GridIcon } from "./components/NavIcons";
+import { ProgressSteps, readSteps, type Step } from "./components/ProgressSteps";
+import { CatBadge } from "./components/CatBadge";
+import { ChatExport, type ExportMode } from "./components/ChatExport";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
@@ -22,8 +31,12 @@ import {
   Volume2,
   X,
   Zap,
+  Trash2,
 } from "lucide-react";
 import { AnnieMascot } from "./components/AnnieMascot";
+import { ServiceWall } from "./components/ServiceWall";
+import { ServiceDirectory } from "./components/ServiceDirectory";
+import { PixelAnnie } from "./components/PixelAnnie";
 import {
   CalendarIcon,
   GitHubIcon,
@@ -39,6 +52,9 @@ import {
 import { ChatInlineCard, type UiCard } from "./components/ChatCards";
 import { ChatTickNav, type ChatTurnAnchor } from "./components/ChatTickNav";
 import { CommandPalette, type CommandItem } from "./components/CommandPalette";
+import { MenuPanel, TopPills, type MenuItem } from "./components/TopPills";
+import { SettingsView } from "./views/SettingsView";
+import { ChatDrawer } from "./components/ChatDrawer";
 import { FloatingComposer } from "./components/FloatingComposer";
 import { MarkdownText } from "./components/MarkdownText";
 import { SpotlightCard } from "./components/SpotlightCard";
@@ -58,13 +74,15 @@ import type {
   ReminderItem,
 } from "./views/AutopilotView";
 
+const FriendsPanel = lazy(() => import("./components/FriendsPanel"));
 const DevicesView = lazy(() => import("./views/DevicesView"));
 const AutopilotView = lazy(() => import("./views/AutopilotView"));
 
-type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor";
+type TabKey = "chat" | "integrations" | "reminders" | "devices" | "monitor" | "settings";
 type IntegrationFilter = "all" | "connected" | "services" | "channels";
 type MonitorFilter = "all" | "quarantined" | "policy" | "tools";
-type ChatGroupKey = "All" | "Calendar" | "Gmail" | "Briefs" | "News" | "General";
+// "All", then the subject names the server gave. Older messages fall back to the local guess below.
+type ChatGroupKey = string;
 
 interface ChatMessage {
   id: string;
@@ -76,8 +94,20 @@ interface ChatMessage {
   reminderId?: string;
   mapsUrl?: string;
   uiCard?: UiCard;
+  /** What the person attached to this message. Kept on this device only (the previews are local). */
+  attachments?: Array<{ name: string; url?: string }>;
   usedTools?: string[];
   followUps?: string[];
+  groupId?: string;
+  groupName?: string;
+  smallTalk?: boolean;
+}
+
+/** The server's subject for a turn, or the local guess when it gave none. Greetings stay in General. */
+function groupFor(user: ChatMessage, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
+  const served = user.groupName || reply?.groupName;
+  if (user.smallTalk || reply?.smallTalk) return "General";
+  return served ? served : classifyChatGroup(user.text, reply);
 }
 
 function classifyChatGroup(prompt: string, reply?: ChatMessage): Exclude<ChatGroupKey, "All"> {
@@ -105,14 +135,25 @@ function isQuickFillerTurn(prompt: string, reply?: ChatMessage): boolean {
   return trimmed.length <= 24 && /^(hi|hey|hello|sup|yo|thanks|thank you|ok|okay|cool|nice|we all good\??|good morning|good evening)\b/i.test(trimmed);
 }
 
+/** What a button sent, in words: nobody typed "YES apr-1f3c". */
+function plainAsk(text: string): string {
+  if (/^YES \S+$/.test(text)) return "Yes";
+  if (/^NO \S+$/.test(text)) return "No";
+  if (/^Undo reminder \S+$/.test(text)) return "Undo that reminder";
+  return text;
+}
+
 function inferWorkingStatus(text: string): string {
   const lower = text.toLowerCase();
-  if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Arming background watcher...";
-  if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening headless Chromium...";
-  if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Negotiating via A2A v1.0...";
-  if (/\b(plan\s+(?:my|the)\s+(?:month|week|day|schedule)|organize\s+(?:my|the))\b/.test(lower)) return "Building your schedule plan...";
-  if (/\b(search\s+(?:the\s+)?web|tell\s+me\s+more|read\s+(?:the\s+)?full\s+email|google\s+)\b/.test(lower)) return "Searching inbox & open web...";
-  if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Fetching news from feeds...";
+  // The server writes a whole document before it answers, so say what she is doing meanwhile.
+  const document = /\b(pdf|word (doc|document|file)|docx)\b/.exec(lower);
+  if (document && /\b(make|create|write|put|turn|save|export|draft|give|send)\b/.test(lower)) return document[1] === "pdf" ? "Writing your PDF..." : "Writing your Word file...";
+  if (/\b(watch|monitor|track)\b/.test(lower) && /https?:\/\//.test(lower)) return "Setting up the watch...";
+  if (/\b(browse|visit|screenshot|scrape|website|menu)\b/.test(lower)) return "Opening the page...";
+  if (/\b(book|reserve|table|seat|ticket|cinema|theater|movie|agent|a2a)\b/.test(lower)) return "Looking for seats and tables...";
+  if (/\b(plan\s+(?:my|the)\s+(?:month|week|day|schedule)|organize\s+(?:my|the))\b/.test(lower)) return "Planning around your calendar...";
+  if (/\b(search\s+(?:the\s+)?web|tell\s+me\s+more|read\s+(?:the\s+)?full\s+email|google\s+)\b/.test(lower)) return "Looking it up...";
+  if (/\b(news|headline|rss|feed)\b/.test(lower)) return "Reading the news...";
   if (/\b(gmail|email|inbox|mail)\b/.test(lower)) return "Searching your Gmail...";
   if (/\b(calendar|remind|schedule|event|meeting|due)\b/.test(lower)) return "Checking Google Calendar...";
   if (/\b(brief|weather|today)\b/.test(lower)) return "Building your daily brief...";
@@ -122,36 +163,7 @@ function inferWorkingStatus(text: string): string {
   return "Thinking...";
 }
 
-const BUILTIN_TOOLS: Array<{ key: string; name: string; desc: string; prompt: string }> = [
-  { key: "browser", name: "Background Headless Browser", desc: "Real Cloudflare Chromium visits live pages, extracts data, and captures screenshots", prompt: "Browse https://news.ycombinator.com" },
-  { key: "a2a_dining", name: "A2A Restaurant & Cinema Agents", desc: "Linux Foundation A2A v1.0 agent-to-agent seat/table negotiation with calendar conflict checks", prompt: "Check available seats for Dune tonight and hold 2 tickets" },
-  { key: "watchers", name: "Cron Background Watchers", desc: "Monitor any URL every 5 minutes on Cloudflare Cron and alert on changes", prompt: "Watch https://example.com for ticket drops" },
-  { key: "currency", name: "Live Currency Exchange", desc: "Convert 160+ currencies (USD, EUR, GBP, NGN) via Frankfurter & Open ExchangeRate", prompt: "Convert $250 to NGN" },
-  { key: "weather", name: "Weather & Air Quality", desc: "Live Open-Meteo forecasts, rain chance, and UV alerts", prompt: "Brief me for today" },
-  { key: "news", name: "Personalized News Feeds", desc: "Tech, Nigerian Politics, Economy, and World RSS saved to memory", prompt: "Any interesting news?" },
-  { key: "places", name: "Nearby Places & Routes", desc: "OpenStreetMap Overpass places plus OSRM live ETA directions", prompt: "Find a pharmacy near school" },
-  { key: "holidays", name: "Public Holidays", desc: "Upcoming national holidays factored into your daily briefs", prompt: "Brief me for today" },
-  { key: "knowledge", name: "Wikipedia & Groceries", desc: "Fast factual lookups and OpenFoodFacts nutrition checks", prompt: "Look up Lisbon" },
-  { key: "github_pub", name: "GitHub Public Repos", desc: "Check open issues, PRs, and stars with zero setup", prompt: "Check open pull requests on manofval0r/Annie" },
-];
 
-const INTEGRATION_SPOTLIGHTS = [
-  {
-    eyebrow: "Welcome to the Integration Family",
-    title: "Connect Google once, use it everywhere",
-    desc: "Gmail, Google Calendar, and Search Console share one encrypted vault across Web, Telegram, WhatsApp, and iMessage.",
-  },
-  {
-    eyebrow: "One-Tap Phone Pairing",
-    title: "Take Annie into Telegram and WhatsApp",
-    desc: "Tap Pair Phone to open @nianniebot with a single-use deep link. Every message syncs back to your web timeline.",
-  },
-  {
-    eyebrow: "Built-In Zero-Setup Tools",
-    title: "Weather, curated news, routes, and memory work out of the box",
-    desc: "Ask for your daily brief, local places, or personalized news beats with zero API keys required.",
-  },
-];
 
 interface TraceEvent {
   runId: string;
@@ -339,6 +351,14 @@ function humanizeStepType(type: string): string {
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>("chat");
+  // A page comes in from the side it lies on: to the right of where you were, from the right.
+  const lastTab = useRef<TabKey>(tab);
+  const from = useMemo(() => {
+    const order: string[] = ["chat", "integrations", "reminders", "devices", "settings"];
+    const step = Math.sign(order.indexOf(tab) - order.indexOf(lastTab.current));
+    lastTab.current = tab;
+    return { "--from": `${step * 26}px` } as React.CSSProperties;
+  }, [tab]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [traces, setTraces] = useState<TraceEvent[]>([]);
@@ -349,7 +369,6 @@ export default function App() {
   const [autopilotApprovals, setAutopilotApprovals] = useState<AutopilotApproval[]>([]);
   const [peerProposals, setPeerProposals] = useState<AutopilotPeerProposal[]>([]);
   const [mascotMood, setMascotMood] = useState<"rest" | "nap" | "purr" | "zoomies">("rest");
-  const [dynamicPeerTags, setDynamicPeerTags] = useState<Array<{ tag: string; description: string }>>([]);
   const [calendarFeedPath, setCalendarFeedPath] = useState<string | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [mcpConfigured, setMcpConfigured] = useState(false);
@@ -364,15 +383,19 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [workingStatus, setWorkingStatus] = useState<string>("Thinking...");
   const [composerDraft, setComposerDraft] = useState<string>("");
-  const [activeTools, setActiveTools] = useState<string[]>([]);
-  const [toolIndex, setToolIndex] = useState(0);
+  // What a long job has done, is doing and has left, as the server reports it.
+  const [steps, setSteps] = useState<Step[]>([]);
   const [chatGroupFilter, setChatGroupFilter] = useState<ChatGroupKey>("All");
   const [historyRevealed, setHistoryRevealed] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerH, setDrawerH] = useState(0);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const [foldFillers, setFoldFillers] = useState(true);
   const [expandedFillers, setExpandedFillers] = useState<Record<string, boolean>>({});
   const [spotlightIdx, setSpotlightIdx] = useState(0);
-  const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null } | null>(
+  const [me, setMe] = useState<{ userId: string; authenticated: boolean; name: string; email: string | null; callMe?: string | null; suggestedName?: string | null } | null>(
     null
   );
 
@@ -387,6 +410,8 @@ export default function App() {
   const [homeAddress, setHomeAddress] = useState("");
   const [savedHomeLabel, setSavedHomeLabel] = useState<string | null>(null);
   const [savingHome, setSavingHome] = useState(false);
+  /** GitHub's own sign-in page, once the server has one. */
+  const [githubSignIn, setGithubSignIn] = useState("");
   const [credProvider, setCredProvider] = useState<"github" | "treg" | "discord_webhook">("github");
   const [credToken, setCredToken] = useState("");
   const [savingCred, setSavingCred] = useState(false);
@@ -424,13 +449,27 @@ export default function App() {
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
 
-  const refreshMessages = async () => {
+  const refreshMessages = async (groupsOnly = false) => {
     try {
       const res = await fetch("/api/messages");
       if (res.ok) {
         const data = (await res.json()) as { messages?: ChatMessage[] };
         if (data.messages && data.messages.length > 0) {
-          setMessages(data.messages);
+          if (!groupsOnly) setMessages(data.messages);
+          else {
+            // Only borrow the subject. Replacing the list could drop a message sent while this was loading.
+            const served = data.messages;
+            setMessages((prev) => {
+              const used = new Set<number>();
+              return prev.map((m) => {
+                if (m.groupName || m.smallTalk) return m;
+                const at = served.findIndex((s, i) => !used.has(i) && s.role === m.role && s.text === m.text);
+                if (at < 0) return m;
+                used.add(at);
+                return { ...m, groupId: served[at].groupId, groupName: served[at].groupName, smallTalk: served[at].smallTalk };
+              });
+            });
+          }
         }
       }
     } catch {
@@ -481,19 +520,6 @@ export default function App() {
         setAutopilotApprovals(data.pendingApprovals ?? []);
         setPeerProposals(data.peerProposals ?? []);
       }
-      fetch("/api/peers")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { contacts?: Array<{ friendName: string; peerHandle: string }> } | null) => {
-          if (d?.contacts) {
-            setDynamicPeerTags(
-              d.contacts.map((c) => ({
-                tag: c.friendName.toLowerCase().replace(/[^a-z0-9_-]/g, "") || c.peerHandle,
-                description: `Target ${c.friendName}'s Annie (${c.peerHandle})`,
-              }))
-            );
-          }
-        })
-        .catch(() => {});
     } catch {
       // ignore offline
     }
@@ -527,7 +553,8 @@ export default function App() {
     try {
       const res = await fetch("/api/connections");
       if (res.ok) {
-        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean; discordConfigured?: boolean };
+        const data = (await res.json()) as { connections?: ConnectionItem[]; mcpConfigured?: boolean; discordConfigured?: boolean; githubSignInUrl?: string };
+        setGithubSignIn(data.githubSignInUrl ?? "");
         setConnections(data.connections ?? []);
         setMcpConfigured(Boolean(data.mcpConfigured));
         setDiscordConfigured(Boolean(data.discordConfigured));
@@ -701,6 +728,12 @@ export default function App() {
     }
   };
 
+  const handleRemoveCredential = async (provider: string) => {
+    const res = await fetch(`/api/credentials/${provider}`, { method: "DELETE" });
+    if (!res.ok) showNotice("Could not disconnect. Try again in a moment.", "error");
+    await refreshConnections();
+  };
+
   const handleDisconnectCaldav = async () => {
     const res = await fetch("/api/caldav", { method: "DELETE" });
     if (res.ok) {
@@ -762,11 +795,34 @@ export default function App() {
           text: "**Google connected.** Your Gmail, Google Calendar, and Search Console are now live — ask me to check your inbox or today's schedule.",
           usedTools: ["Google OAuth"],
         });
-        setActiveTools(["Google OAuth"]);
       } else {
         setTab("integrations");
       }
       window.history.replaceState({}, "", "/");
+    }
+
+    if (params.get("connected")?.startsWith("github")) {
+      setTab("integrations");
+      const said = { github: "GitHub is connected", "github-failed": "GitHub did not connect. Please try again.", "github-none": "GitHub was not connected" }[params.get("connected") ?? ""];
+      if (said) showNotice(said, params.get("connected") === "github" ? "info" : "error");
+      window.history.replaceState({}, "", "/");
+    }
+
+    // Back from a service's own sign-in page: say how it went, and carry on with what was asked.
+    const connectedTo = params.get("connected");
+    if (connectedTo?.startsWith("service")) {
+      window.history.replaceState({}, "", "/");
+      if (connectedTo === "service") {
+        showNotice("Connected", "info");
+        void postJson<{ ask?: string | null }>("/api/connect/resume", {}).then(({ ask }) => {
+          if (!ask) return setTab("integrations");
+          setTab("chat");
+          setComposerDraft(ask);
+        }).catch(() => setTab("integrations"));
+      } else {
+        setTab("integrations");
+        showNotice(connectedTo === "service-needs_key" ? "That service does not let new apps sign in yet" : connectedTo === "service-unreachable" ? "That service did not answer. Try again in a minute" : "It did not connect. Please try again", "error");
+      }
     }
 
     // Auto-connect when arriving from a scanned Peer Invite QR code / 1-tap link (?pair_h=...&pair_e=...&pair_s=...)
@@ -824,9 +880,7 @@ export default function App() {
       ws.onmessage = (ev) => {
         try {
           const data = JSON.parse(String(ev.data)) as { type?: string; channel?: string; toolName?: string };
-          if (data.type === "TOOL_CALL_START" && data.toolName) {
-            setActiveTools([data.toolName]);
-          } else if (data.type === "RUN_FINISHED") {
+          if (data.type === "RUN_FINISHED") {
             void refreshEvents();
           } else if (data.type === "chat_update") {
             if (data.channel && data.channel !== "web") void refreshMessages();
@@ -871,15 +925,6 @@ export default function App() {
   }, [tab, wsConnected]);
 
   // Cycle through active APIs/integrations in the top-right pill when multiple were used
-  useEffect(() => {
-    if (activeTools.length <= 1) {
-      setToolIndex(0);
-      return;
-    }
-    const id = window.setInterval(() => setToolIndex((i) => (i + 1) % activeTools.length), 1900);
-    return () => window.clearInterval(id);
-  }, [activeTools]);
-
   const pushMsg = (msg: Omit<ChatMessage, "id" | "ts">) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const ts = new Date().toISOString();
@@ -900,6 +945,15 @@ export default function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [messages.length, busy, tab, historyRevealed]);
+
+  // Her newest answer, for a spoken conversation. What waits for a yes is never answered by voice.
+  const newestReply = useMemo(() => {
+    const m = [...messages].reverse().find((x) => x.role === "annie");
+    if (!m) return null;
+    const card = m.uiCard;
+    const needsTap = Boolean(card && (card.type === "email_draft" || card.type === "secure_login" || (card.type === "a2a" && card.approvalId) || (card.type === "browser" && card.takeover))) || Boolean(m.followUps?.some((f) => /^yes\b/i.test(f)));
+    return { id: m.id, text: m.text, needsTap };
+  }, [messages]);
 
   const handleSend = async (text: string) => {
     if (busy) return;
@@ -929,7 +983,7 @@ export default function App() {
     setBusy(true);
     const statusText = inferWorkingStatus(text);
     setWorkingStatus(statusText);
-    setActiveTools([statusText.replace(/\.\.\.$/, "")]);
+    setSteps([]);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
     type MessageResponse = {
@@ -945,13 +999,11 @@ export default function App() {
 
     const applyDone = (data: MessageResponse, streamMsgId: string | null) => {
       if (data.runId) setLastRunId(data.runId);
-      if (data.usedTools && data.usedTools.length > 0) {
-        setActiveTools(data.usedTools);
-        setToolIndex(0);
-      }
+      const listed = (data.uiCard ?? data.card)?.type === "todo";
       const finalMsg = {
         role: "annie" as const,
-        text: data.reply || "Done.",
+        // The card shows the list, so the words above it need not.
+        text: (listed ? data.reply?.split("**Your ")[0].trim() || "Here it is." : data.reply) || "Done.",
         channel: "web",
         runId: data.runId,
         reminderId: data.reminderId,
@@ -1017,6 +1069,8 @@ export default function App() {
                     prev.map((m) => (m.id === targetId ? { ...m, text: m.text + delta } : m))
                   );
                 }
+              } else if (currentEvent === "progress") {
+                setSteps(readSteps(payload));
               } else if (currentEvent === "done") {
                 finished = true;
                 applyDone(payload as MessageResponse, streamMsgId);
@@ -1043,40 +1097,71 @@ export default function App() {
       }
     } finally {
       setBusy(false);
+      // Pick up the subject the server gave this turn, so the group chips match across devices.
+      void refreshMessages(true);
     }
   };
 
-  const handleAttach = async (file: File) => {
-    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
-      if (file.size > 2 * 1024 * 1024) {
-        pushMsg({ role: "annie", text: "PDF upload failed: file exceeds 2 MB limit." });
-        return;
-      }
-      setHistoryRevealed(true);
-      pushMsg({ role: "user", text: `Uploaded PDF: ${file.name}` });
-      setBusy(true);
-      try {
-        const form = new FormData();
-        form.append("file", file);
-        form.append("senderId", "web-sandbox");
-        const res = await fetch("/api/upload-pdf", { method: "POST", body: form });
-        const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string };
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        if (data.runId) setLastRunId(data.runId);
-        pushMsg({ role: "annie", text: data.reply || "PDF triaged." });
-        void refreshEvents();
-      } catch (err) {
-        pushMsg({
-          role: "annie",
-          text: `PDF upload failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      } finally {
-        setBusy(false);
-      }
+  /** A message with photos or files. Up to four go in one go, with the person's words if they wrote any. */
+  const handleSendFiles = async (text: string, files: File[]) => {
+    const photos = files.filter((f) => f.type.startsWith("image/"));
+    if (photos.length && !me?.authenticated) {
+      pushMsg({ role: "annie", text: "Sign in to send photos. PDFs, Word and text files work without it." });
       return;
     }
-    const content = await file.slice(0, 8192).text();
-    await handleSend(`Renewal file (${file.name}):\n${content.slice(0, 4000)}`);
+    setHistoryRevealed(true);
+    const said = text || (photos.length === files.length ? `Sent ${files.length === 1 ? "a photo" : `${files.length} photos`}` : `Sent ${files.length} file${files.length === 1 ? "" : "s"}`);
+    pushMsg({ role: "user", text: said, attachments: files.map((f) => ({ name: f.name, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined })) });
+    setBusy(true);
+    setWorkingStatus(photos.length ? (photos.length === 1 ? "Reading your photo..." : "Reading your photos...") : "Reading your file...");
+    try {
+      const form = new FormData();
+      form.append("message", text || (photos.length ? (photos.length === 1 ? "What is in this photo?" : "What is in these photos?") : "What is in this file?"));
+      for (const f of await Promise.all(files.map(shrinkPhoto))) form.append("file", f);
+      form.append("senderId", "web-sandbox");
+      const res = await fetch("/api/attachments", { method: "POST", body: form });
+      const data = (await res.json().catch(() => ({}))) as { runId?: string; reply?: string; error?: string; attachmentErrors?: string[]; followUps?: string[] };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.runId) setLastRunId(data.runId);
+      const failed = data.attachmentErrors?.length ? `\n\n${data.attachmentErrors.join("\n")}` : "";
+      pushMsg({ role: "annie", text: `${data.reply || "I could not read that."}${failed}`, followUps: data.followUps });
+      void refreshEvents();
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Couldn’t send that: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Everything Annie holds for this account, as one file. */
+  const handleDownloadData = async () => {
+    try {
+      const res = await fetch("/api/export");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "annie-my-data.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Could not download your data: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  };
+
+  const handleDeleteAccount = async (confirmed = false) => {
+    if (!confirmed && !window.confirm("Delete your account? This removes your chats, reminders, notes, connections and saved places for good.")) return;
+    try {
+      const res = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "DELETE MY ACCOUNT" }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await handleSignOut();
+    } catch (err) {
+      pushMsg({ role: "annie", text: `Could not delete the account: ${err instanceof Error ? err.message : String(err)}` });
+    }
   };
 
   const handleSignOut = async () => {
@@ -1332,6 +1417,13 @@ export default function App() {
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
   };
 
+  // For the friends block on Integrations.
+  const [peerContacts, setPeerContacts] = useState(0);
+  useEffect(() => {
+    if (tab !== "integrations") return;
+    fetch("/api/peers").then((r) => r.json() as Promise<{ contacts?: unknown[] }>).then((d) => setPeerContacts(d.contacts?.length ?? 0)).catch(() => {});
+  }, [tab]);
+
   const connectedKeys = useMemo(() => {
     const set = new Set(connections.map((c) => c.provider));
     if (mcpConfigured) set.add("mcp");
@@ -1388,7 +1480,7 @@ export default function App() {
       const m = messages[i];
       if (m.role === "user") {
         const next = messages[i + 1] && messages[i + 1].role !== "user" ? messages[i + 1] : undefined;
-        const group = classifyChatGroup(m.text, next);
+        const group = groupFor(m, next);
         turns.push({
           id: m.id,
           user: m,
@@ -1419,46 +1511,13 @@ export default function App() {
   }, [structuredTurns, chatGroupFilter]);
 
   const groupCounts = useMemo(() => {
-    const counts: Record<ChatGroupKey, number> = {
-      All: structuredTurns.length,
-      Calendar: 0,
-      Gmail: 0,
-      Briefs: 0,
-      News: 0,
-      General: 0,
-    };
-    for (const t of structuredTurns) counts[t.group]++;
+    const counts: Record<ChatGroupKey, number> = { All: structuredTurns.length };
+    for (const t of structuredTurns) counts[t.group] = (counts[t.group] ?? 0) + 1;
     return counts;
   }, [structuredTurns]);
 
-  const handleExportChatJson = () => {
-    const payload = {
-      version: "1.0.0",
-      exported_at: new Date().toISOString(),
-      user: me ? { id: me.userId, name: me.name, email: me.email } : { id: "guest" },
-      groups: (["Calendar", "Gmail", "Briefs", "News", "General"] as const).map((g) => ({
-        group: g,
-        count: groupCounts[g],
-        turns: structuredTurns
-          .filter((t) => t.group === g)
-          .map((t) => ({
-            id: t.id,
-            channel: t.channel,
-            timestamp: t.user.ts,
-            prompt: t.user.text,
-            reply: t.reply?.text ?? "",
-            used_tools: t.reply?.usedTools ?? [],
-          })),
-      })),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `annie-chat-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const [exporting, setExporting] = useState<ExportMode | null>(null);
+  const handleExportChatJson = () => setExporting("export");
 
   const chatTurns = useMemo<ChatTurnAnchor[]>(() => {
     return visibleTurns
@@ -1471,6 +1530,7 @@ export default function App() {
         group: t.group,
         channel: t.channel,
         isMajor: !t.filler && (Boolean(t.reply?.uiCard) || Boolean(t.reply?.reminderId) || t.group !== "General"),
+        minor: t.filler,
       }));
   }, [visibleTurns]);
 
@@ -1503,14 +1563,41 @@ export default function App() {
     return () => container.removeEventListener("scroll", updateActiveFromScroll);
   }, [tab, chatTurns]);
 
-  const handleJumpToTurn = (id: string) => {
+  const handleJumpToTurn = (id: string, instant = false) => {
     setActiveTurnId(id);
     const el = msgRefs.current[id];
     if (el) {
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+      // Scroll the message list only. scrollIntoView would also move the drawer's wrapper.
+      const box = mainRef.current;
+      if (box) {
+        const r = el.getBoundingClientRect();
+        const c = box.getBoundingClientRect();
+        box.scrollTo({ top: box.scrollTop + (r.top - c.top) - c.height / 2 + r.height / 2, behavior: reduced || instant ? "auto" : "smooth" });
+      } else el.scrollIntoView({ behavior: reduced || instant ? "auto" : "smooth", block: "center" });
     }
   };
+
+  // The drawer pushes the page down by exactly its own height. Leaving the chat closes it.
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setDrawerH(el.offsetHeight));
+    ro.observe(el);
+    setDrawerH(el.offsetHeight);
+    return () => ro.disconnect();
+  }, [tab]);
+  useEffect(() => {
+    if (tab !== "chat") setDrawerOpen(false);
+  }, [tab]);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   const filteredIntegrations = useMemo(() => {
     return INTEGRATION_CATALOG.filter((item) => {
@@ -1553,9 +1640,8 @@ export default function App() {
     () => [
       { id: "nav-chat", label: "Go to Chat", group: "Navigate", onSelect: () => setTab("chat") },
       { id: "nav-integ", label: "Go to Integrations", group: "Navigate", onSelect: () => setTab("integrations") },
-      { id: "nav-rem", label: "Go to Autopilot", hint: "Automations, reminders, watchers & renewals", group: "Navigate", onSelect: () => setTab("reminders") },
+      { id: "nav-rem", label: "Go to Activity", hint: "Automations, reminders, watchers & renewals", group: "Navigate", onSelect: () => setTab("reminders") },
       { id: "nav-dev", label: "Go to Devices & Push Alerts", group: "Navigate", onSelect: () => setTab("devices") },
-      { id: "nav-mon", label: "Go to Activity & Safety Monitor", group: "Navigate", onSelect: () => setTab("monitor") },
       {
         id: "act-clean",
         label: "Clean Chat Canvas",
@@ -1568,7 +1654,7 @@ export default function App() {
       },
       {
         id: "act-export",
-        label: "Export Chat as JSON",
+        label: "Export chat",
         group: "Actions",
         onSelect: () => handleExportChatJson(),
       },
@@ -1632,197 +1718,82 @@ export default function App() {
     [structuredTurns.length, lastRunId, busy]
   );
 
-  const navItems: Array<{ key: TabKey; label: string; Icon: typeof MessageSquare }> = [
-    { key: "chat", label: "Chat", Icon: MessageSquare },
-    { key: "integrations", label: "Integrations", Icon: Blocks },
-    { key: "reminders", label: "Autopilot", Icon: Bell },
-    { key: "monitor", label: "Monitor", Icon: Activity },
+  const navItems: Array<{ key: TabKey; label: string; Icon: (p: { className?: string }) => React.ReactNode }> = [
+    { key: "chat", label: "Chat", Icon: ChatIcon },
+    { key: "integrations", label: "Integrations", Icon: GridIcon },
+    { key: "reminders", label: "Activity", Icon: AutopilotIcon },
+    { key: "devices", label: "Devices", Icon: Smartphone },
+  ];
+
+  const menuItems: MenuItem[] = [
+    { id: "export", label: "Export chat", hint: "Text, Markdown or JSON, with times", Icon: Download, onSelect: handleExportChatJson, disabled: structuredTurns.length === 0 },
+    { id: "pair", label: "Pair a device", hint: "Phone, browser or Telegram", Icon: Smartphone, onSelect: () => setTab("devices") },
+    { id: "stop", label: "Stop what she's doing", Icon: Square, onSelect: () => void handleKill(), disabled: !busy, danger: true },
   ];
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#0D0E11] text-[#F4F6F8]">
-      {/* Minimal Desktop Left Rail */}
-      <aside className="hidden w-60 shrink-0 flex-col justify-between border-r border-[#A8B0B8]/15 bg-[#0D0E11] p-4 md:flex">
-        <div>
-          <div className="mb-6 flex items-center justify-between gap-2 px-2 pt-1">
-            <div className="flex items-center gap-3">
-              <AnnieMascot size={38} state={busy ? "thinking" : "idle"} />
-              <div>
-                <div className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">Annie</div>
-                <div className="text-[12px] text-[#A8B0B8]">Personal Agent</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCmdkOpen(true)}
-              title="Command Palette (Ctrl+K)"
-              aria-label="Open command palette"
-              className="rounded-lg border border-[#A8B0B8]/20 bg-[#1A1C20] px-2 py-1 font-mono text-[11px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-            >
-              ⌘K
-            </button>
-          </div>
-
-          <nav className="flex flex-col gap-1" aria-label="Primary navigation">
-            {navItems.map(({ key, label, Icon }) => {
-              const active = tab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-[14px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                    active
-                      ? "bg-[#1A1C20] text-[#F4F6F8] ring-1 ring-[#D6DCE2]/25"
-                      : "text-[#A8B0B8] hover:bg-[#1A1C20]/60 hover:text-[#F4F6F8]"
-                  }`}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-[18px] w-[18px]" />
-                    <span>{label}</span>
-                  </span>
-                  {key === "monitor" && uniqueRunCount > 0 && (
-                    <span className="text-[11.5px] font-bold text-[#A8B0B8]">{uniqueRunCount}</span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="flex flex-col gap-2 border-t border-[#A8B0B8]/15 pt-4">
-          {me?.authenticated ? (
-            <div className="mb-1 flex items-center justify-between gap-2 rounded-xl border border-[#A8B0B8]/15 bg-[#1A1C20] px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-bold text-[#F4F6F8]">{me.name}</div>
-                {me.email && <div className="truncate text-[11.5px] text-[#A8B0B8]">{me.email}</div>}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  disabled={passkeyBusy}
-                  onClick={() => void handlePasskeyRegister()}
-                  aria-label="Add Passkey"
-                  title="Add Passkey"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <KeyRound className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-[#A8B0B8] transition hover:bg-[#0D0E11] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--a-bg)] text-[var(--a-ink)]">
+      {/* Slim rail on wide screens. The brand and search live in the menu; account and data live in Settings. */}
+      <aside className="hidden w-[88px] shrink-0 flex-col items-center border-r border-[var(--a-line)] bg-[var(--a-bg)] py-4 md:flex">
+        <nav className="mt-1 flex flex-col gap-1" aria-label="Primary navigation">
+          {navItems.map(({ key, label, Icon }) => {
+            const active = tab === key;
+            return (
               <button
+                key={key}
                 type="button"
-                onClick={() => void handleGoogleConnect()}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
+                onClick={() => setTab(key)}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex min-h-[62px] w-[72px] flex-col items-center justify-center gap-1 rounded-[var(--a-r-inner)] text-[11.5px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  active ? "bg-[var(--a-ink)]/10 text-[var(--a-ink)]" : "text-[var(--a-mute)] hover:bg-[var(--a-ink)]/6 hover:text-[var(--a-ink)]"
+                }`}
               >
-                <User className="h-4 w-4" />
-                Sign in with Google
+                <span className={active ? "annie-go" : ""}><Icon className="h-[22px] w-[22px]" /></span>
+                <span>{label}</span>
+                {key === "monitor" && uniqueRunCount > 0 && (
+                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--a-ink)]" aria-label={`${uniqueRunCount} runs`} />
+                )}
               </button>
-              <button
-                type="button"
-                disabled={passkeyBusy}
-                onClick={() => void handlePasskeySignIn()}
-                className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20] px-4 text-[12.5px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]/60 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {passkeyBusy ? "Checking..." : "Sign in with Passkey"}
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={handleExportChatJson}
-            disabled={structuredTurns.length === 0}
-            className="flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/20 bg-transparent px-4 text-[12.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export Chat JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("devices")}
-            aria-current={tab === "devices" ? "page" : undefined}
-            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-full border px-4 text-[13px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-              tab === "devices"
-                ? "border-[#F4F6F8] bg-[#1A1C20] text-[#F4F6F8]"
-                : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8] hover:border-[#F4F6F8]"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4" />
-              <span>Devices</span>
-            </span>
-            {devices.length > 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0D0E11] px-2 py-0.5 text-[11px] font-bold text-[#F4F6F8]">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {devices.length}
-              </span>
-            ) : (
-              <span className="text-[11px] font-semibold text-[#A8B0B8]">Pair</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleKill()}
-            className="flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#A8B0B8]/20 bg-transparent px-4 text-[13px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-          >
-            <Square className="h-3.5 w-3.5 fill-current" />
-            Stop Active Run
-          </button>
-        </div>
+            );
+          })}
+        </nav>
       </aside>
 
       {/* Main Content Area */}
       <LayoutGroup>
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact Mobile Header */}
-        <header className="flex items-center justify-between border-b border-[#A8B0B8]/15 px-4 py-3 md:hidden">
-          <div className="flex items-center gap-2.5">
-            <AnnieMascot size={32} state={busy ? "thinking" : "idle"} />
-            <span className="text-[16px] font-extrabold tracking-tight">Annie</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTab("devices")}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-[12.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                tab === "devices"
-                  ? "border-[#F4F6F8] bg-[#1A1C20] text-[#F4F6F8]"
-                  : "border-[#A8B0B8]/25 bg-[#1A1C20] text-[#F4F6F8]"
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span>Devices</span>
-              {devices.length > 0 && (
-                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-400/20 px-1 text-[10.5px] text-emerald-300">
-                  {devices.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleKill()}
-              className="min-h-[44px] rounded-full border border-[#A8B0B8]/25 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-            >
-              Stop
-            </button>
-          </div>
-        </header>
+      <div className="relative min-w-0 flex-1 overflow-hidden bg-[var(--a-bar)]">
+      <ChatExport mode={exporting} onClose={() => setExporting(null)} />
+      <LoginLink />
+      {tab === "chat" && (
+        <ChatDrawer
+          ref={drawerRef}
+          open={drawerOpen}
+          turns={chatTurns}
+          activeId={activeTurnId}
+          onJump={(id, instant) => handleJumpToTurn(id, instant)}
+          group={chatGroupFilter}
+          onGroup={setChatGroupFilter}
+          foldFillers={foldFillers}
+          onFold={() => setFoldFillers((f) => !f)}
+          onClean={() => {
+            setHistoryRevealed(false);
+            setDrawerOpen(false);
+          }}
+          onExport={handleExportChatJson}
+          onCopy={() => setExporting("copy")}
+          onSearch={() => setCmdkOpen(true)}
+          onStop={() => void handleKill()}
+          busy={busy}
+        />
+      )}
+      <div
+        className="relative z-10 flex h-full min-w-0 flex-col bg-[var(--a-bg)] transition-[transform,border-radius] duration-500 ease-[cubic-bezier(0.25,1.08,0.35,1)] motion-reduce:transition-none"
+        style={{ transform: drawerOpen && tab === "chat" ? `translateY(${drawerH}px)` : "none", borderRadius: drawerOpen && tab === "chat" ? "28px 28px 0 0" : 0, boxShadow: drawerOpen && tab === "chat" ? "0 -10px 40px rgba(0,0,0,.4)" : "none" }}
+      >
 
         <main
           ref={mainRef}
+          data-cat-scroll
           onWheel={(e) => {
             if (tab === "chat" && !historyRevealed && messages.length > 0 && e.deltaY < -8) {
               setHistoryRevealed(true);
@@ -1843,7 +1814,7 @@ export default function App() {
           onTouchEnd={() => {
             touchStartYRef.current = null;
           }}
-          className={`relative flex-1 overflow-y-auto ${tab === "chat" ? "no-scrollbar" : ""}`}
+          className={`relative flex-1 overflow-y-auto pt-14 ${tab === "chat" ? "no-scrollbar" : ""}`}
         >
           <AnimatePresence>
             {uiNotice && (
@@ -1858,8 +1829,8 @@ export default function App() {
                 <div
                   className={`flex items-center gap-3 rounded-full border px-4 py-2 text-[12.5px] font-bold shadow-2xl backdrop-blur-md ${
                     uiNotice.tone === "error"
-                      ? "border-red-400/50 bg-[#1A1416]/95 text-red-200"
-                      : "border-[#D6DCE2]/30 bg-[#14161B]/95 text-[#F4F6F8]"
+                      ? "border-[var(--a-err)]/50 bg-[var(--a-card)]/95 text-[var(--a-err)]"
+                      : "border-[var(--a-ink)]/30 bg-[var(--a-bar)]/95 text-[var(--a-ink)]"
                   }`}
                 >
                   <span>{uiNotice.text}</span>
@@ -1877,58 +1848,14 @@ export default function App() {
           </AnimatePresence>
           {/* Reactive rectangular top-right API / Integration badge (Chat view only) */}
           <AnimatePresence>
-            {tab === "chat" && (busy || activeTools.length > 0) && (
-              <motion.div
-                key="api-badge"
-                initial={{ opacity: 0, y: -8, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.96 }}
-                transition={{ duration: 0.18, ease: [0.05, 0.7, 0.1, 1] }}
-                className="pointer-events-none fixed right-5 top-4 z-30 hidden sm:flex"
-              >
-                <div
-                  className={`flex items-center gap-3 rounded-xl border bg-[#14161B]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md transition-colors duration-200 ${
-                    busy ? "border-[#F4F6F8]/45" : "border-[#A8B0B8]/25"
-                  }`}
-                >
-                  <span
-                    className={`h-4 w-1 rounded-full transition-colors ${
-                      busy ? "animate-pulse bg-[#F4F6F8]" : "bg-[#A8B0B8]/65"
-                    }`}
-                  />
-                  <div className="min-w-[124px]">
-                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
-                      {busy ? "Running" : "Active Tool"}
-                    </div>
-                    <div className="relative h-4 overflow-hidden">
-                      <AnimatePresence mode="wait">
-                        <motion.span
-                          key={busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -8 }}
-                          transition={{ duration: 0.2, ease: [0.05, 0.7, 0.1, 1] }}
-                          className="absolute inset-0 truncate text-[12.5px] font-extrabold text-[#F4F6F8]"
-                        >
-                          {busy ? workingStatus : activeTools[toolIndex] || activeTools[0] || "Annie"}
-                        </motion.span>
-                      </AnimatePresence>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
           </AnimatePresence>
 
           <AnimatePresence mode="wait">
             {tab === "chat" && (
               <motion.div
                 key="chat"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
+                style={from}
+                className="annie-page mx-auto flex min-h-full w-full max-w-5xl flex-col px-4 pb-8 pt-6 sm:px-6 sm:pr-14"
               >
                 {messages.length === 0 || !historyRevealed ? (
                   <div className="my-auto flex flex-col items-center pb-28 text-center">
@@ -1936,7 +1863,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setHistoryRevealed(true)}
-                        className="mb-6 inline-flex min-h-[34px] items-center gap-2 rounded-full border border-[#A8B0B8]/25 bg-[#1A1C20]/80 px-4 text-[12px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
+                        className="mb-6 inline-flex min-h-[34px] items-center gap-2 rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-card)]/80 px-4 text-[12px] font-bold text-[var(--a-ink)] transition hover:border-[var(--a-ink)] hover:text-[var(--a-ink)]"
                       >
                         <span>↑</span>
                         <span>
@@ -1944,13 +1871,13 @@ export default function App() {
                         </span>
                       </button>
                     )}
-                    <motion.div layoutId="annie-mascot-hero" className="mb-4">
-                      <AnnieMascot size={84} state={busy ? "thinking" : "idle"} moodOverride={mascotMood} />
+                    <motion.div data-other-cat layoutId="annie-mascot-hero" className="mb-4">
+                      <PixelAnnie scale={2} />
                     </motion.div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-[#F4F6F8]">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-[var(--a-ink)]">
                       What should I handle?
                     </h1>
-                    <p className="mt-2 max-w-md text-[15px] leading-relaxed text-[#A8B0B8]">
+                    <p className="mt-2 max-w-md text-[15px] leading-relaxed text-[var(--a-mute)]">
                       Ask once. I schedule your calendar, check weather and routes before you leave,
                       triage bills, remember notes, and pull updates from your connected accounts.
                     </p>
@@ -1960,7 +1887,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void handleSend(prompt)}
-                            className="flex min-h-[54px] w-full items-center px-4 py-3 text-left text-[13.5px] font-semibold text-[#D6DCE2] transition hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F4F6F8]"
+                            className="flex min-h-[54px] w-full items-center px-4 py-3 text-left text-[13.5px] font-semibold text-[var(--a-ink)] transition hover:text-[var(--a-ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--a-ink)]"
                           >
                             {prompt}
                           </button>
@@ -1970,58 +1897,6 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="flex flex-col gap-5">
-                    {/* Forever-Chat Group Filter Bar + Filler Fold + JSON Export */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#A8B0B8]/15 pb-3">
-                      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Chat topic groups">
-                        {(["All", "Calendar", "Gmail", "Briefs", "News"] as ChatGroupKey[]).map((g) => {
-                          const count = groupCounts[g];
-                          if (g !== "All" && count === 0) return null;
-                          const active = chatGroupFilter === g;
-                          return (
-                            <button
-                              key={g}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setChatGroupFilter(g)}
-                              className={`min-h-[32px] rounded-lg px-3 text-[12px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                                active
-                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
-                              }`}
-                            >
-                              {g}
-                              {count > 0 && <span className="ml-1.5 opacity-70">{count}</span>}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className={`flex items-center gap-2 ${busy || activeTools.length > 0 ? "md:pr-44" : ""}`}>
-                        <button
-                          type="button"
-                          onClick={() => setHistoryRevealed(false)}
-                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
-                        >
-                          Clean canvas
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFoldFillers((f) => !f)}
-                          className="min-h-[32px] rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/40 hover:text-[#F4F6F8]"
-                        >
-                          {foldFillers ? "Quick chats folded" : "Showing all"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleExportChatJson}
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#A8B0B8]/20 px-2.5 text-[11.5px] font-bold text-[#D6DCE2] transition hover:border-[#F4F6F8] hover:text-[#F4F6F8] md:hidden"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Export JSON
-                        </button>
-                      </div>
-                    </div>
-
                     {visibleTurns.map((turn, idx) => {
                       const prevGroup = idx > 0 ? visibleTurns[idx - 1].group : null;
                       const showGroupHeader = turn.group !== "General" && turn.group !== prevGroup;
@@ -2036,9 +1911,9 @@ export default function App() {
                             }}
                             type="button"
                             onClick={() => setExpandedFillers((prev) => ({ ...prev, [turn.id]: true }))}
-                            className="flex items-center gap-2 self-start rounded-lg px-2 py-1 text-[12px] font-semibold text-[#A8B0B8] transition hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
+                            className="flex items-center gap-2 self-start rounded-lg px-2 py-1 text-[12px] font-semibold text-[var(--a-mute)] transition hover:bg-[var(--a-card)] hover:text-[var(--a-ink)]"
                           >
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#A8B0B8]/40" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--a-mute)]/40" />
                             <span>Quick chat: &ldquo;{turn.user.text}&rdquo;</span>
                             {turn.channel !== "web" && (
                               <span className="capitalize opacity-70">· via {turn.channel}</span>
@@ -2058,21 +1933,34 @@ export default function App() {
                           className="flex flex-col gap-3"
                         >
                           {showGroupHeader && (
-                            <div className="flex items-center gap-2 pt-1 text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
-                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
+                            <div className="flex items-center gap-2 pt-1 text-[11px] font-extrabold uppercase tracking-widest text-[var(--a-mute)]">
+                              <span className="h-px flex-1 bg-[var(--a-mute)]/15" />
                               <span>{turn.group}</span>
-                              <span className="h-px flex-1 bg-[#A8B0B8]/15" />
+                              <span className="h-px flex-1 bg-[var(--a-mute)]/15" />
                             </div>
                           )}
 
                           {/* User prompt pill */}
                           {turn.user.text && (
                             <div className="ml-auto flex max-w-[82%] flex-col items-end gap-1">
-                              <div className="rounded-2xl rounded-br-md bg-[#F4F6F8] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[#0D0E11] selection:bg-[#0D0E11] selection:text-[#F4F6F8]">
-                                {turn.user.text}
+                              {turn.user.attachments && turn.user.attachments.length > 0 && (
+                                <ul className="flex flex-wrap justify-end gap-1.5" aria-label="Attached">
+                                  {turn.user.attachments.map((a, i) => (
+                                    <li key={i} className={`relative overflow-hidden rounded-xl bg-[var(--a-card)] ring-1 ring-[var(--a-line)] ${busy && turn.id === activeTurnId ? "animate-pulse" : ""}`}>
+                                      {a.url ? (
+                                        <img src={a.url} alt={a.name} className="h-24 w-24 object-cover sm:h-28 sm:w-28" />
+                                      ) : (
+                                        <span className="flex h-12 max-w-[180px] items-center px-3 text-[12.5px] font-extrabold text-[var(--a-ink)]"><span className="truncate">{a.name}</span></span>
+                                      )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                              <div data-ledge className="rounded-2xl rounded-br-md bg-[var(--a-inv)] px-4 py-2.5 text-[14.5px] font-semibold leading-relaxed text-[var(--a-on)] selection:bg-[var(--a-bg)] selection:text-[var(--a-ink)]">
+                                {plainAsk(turn.user.text)}
                               </div>
                               {turn.channel !== "web" && (
-                                <span className="pr-1 text-[11px] font-bold capitalize text-[#A8B0B8]">
+                                <span className="pr-1 text-[11px] font-bold capitalize text-[var(--a-mute)]">
                                   via {turn.channel} · {formatClock(turn.user.ts)}
                                 </span>
                               )}
@@ -2085,19 +1973,24 @@ export default function App() {
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ duration: 0.16 }}
-                              className={`group/reply w-full selection:bg-[#F4F6F8]/20 selection:text-[#F4F6F8] ${
-                                turn.group !== "General" ? "border-l-2 border-[#A8B0B8]/25 pl-4" : "pl-1"
+                              className={`group/reply w-full selection:bg-[var(--a-inv)]/20 selection:text-[var(--a-ink)] ${
+                                turn.group !== "General" ? "border-l-2 border-[var(--a-mute)]/25 pl-4" : "pl-1"
                               }`}
                             >
-                              <MarkdownText content={m.text} />
+                              <AnswerActions answer={m.text} onSend={(t) => void handleSend(t)}>
+                                <MarkdownText content={m.text} />
+                              </AnswerActions>
 
                               {m.uiCard && (
+                                <div className="max-w-[560px]">
                                 <ChatInlineCard
                                   card={m.uiCard}
+                                  asked={turn.user.text}
                                   busy={busy}
                                   onAskDraft={handleAskInChat}
                                   onSendPrompt={(p) => void handleSend(p)}
                                 />
+                                </div>
                               )}
 
                               {(m.reminderId || m.mapsUrl) && (
@@ -2107,7 +2000,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => setTab("reminders")}
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/25 bg-[#1A1C20] px-3.5 text-[12.5px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-card)] px-3.5 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]"
                                       >
                                         <Check className="h-3.5 w-3.5" />
                                         Synced to Calendar
@@ -2116,7 +2009,7 @@ export default function App() {
                                       <a
                                         href={`/artifacts/${encodeURIComponent(m.reminderId)}.ics`}
                                         download
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-bold text-[var(--a-on)]"
                                       >
                                         <Download className="h-3.5 w-3.5" />
                                         Calendar File
@@ -2128,7 +2021,7 @@ export default function App() {
                                         href={m.mapsUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-bold text-[#0D0E11]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-bold text-[var(--a-on)]"
                                       >
                                         <ExternalLink className="h-3.5 w-3.5" />
                                         Open Directions
@@ -2136,7 +2029,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => void handleSpeak(m.text)}
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#A8B0B8]/30 px-3.5 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]"
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--a-mute)]/30 px-3.5 text-[12.5px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]"
                                       >
                                         <Volume2 className="h-3.5 w-3.5" />
                                         Speak Alert
@@ -2160,7 +2053,7 @@ export default function App() {
                                     disabled={busy}
                                     onClick={() => void handleSend(turn.user.text)}
                                     title="Retry this prompt"
-                                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8] disabled:opacity-40"
+                                    className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 px-2 py-0.5 text-[11.5px] font-bold text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/50 hover:text-[var(--a-ink)] disabled:opacity-40"
                                   >
                                     <RefreshCw className="h-3 w-3" />
                                     Retry
@@ -2170,12 +2063,18 @@ export default function App() {
                                   type="button"
                                   onClick={() => copyText(`reply-${m.id}`, m.text)}
                                   title="Copy response"
-                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[#A8B0B8]/20 px-2 py-0.5 text-[11.5px] font-bold text-[#A8B0B8] transition hover:border-[#F4F6F8]/50 hover:text-[#F4F6F8]"
+                                  className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--a-mute)]/20 px-2 py-0.5 text-[11.5px] font-bold text-[var(--a-mute)] transition hover:border-[var(--a-ink)]/50 hover:text-[var(--a-ink)]"
                                 >
                                   {copiedKey === `reply-${m.id}` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                                   {copiedKey === `reply-${m.id}` ? "Copied" : "Copy"}
                                 </button>
                               </div>
+
+                              {turn === visibleTurns[visibleTurns.length - 1] && (
+                                <button type="button" disabled={busy} onClick={() => void handleSend("Not what I meant")} className="mt-1.5 min-h-[30px] text-[12px] font-bold text-[var(--a-mute)] underline underline-offset-2 disabled:opacity-40">
+                                  Not what I meant
+                                </button>
+                              )}
 
                               {/* 3 Context-Aware Suggested Follow-Ups */}
                               {m.followUps && m.followUps.length > 0 && (
@@ -2184,11 +2083,12 @@ export default function App() {
                                     <button
                                       key={fu}
                                       type="button"
+                                      data-ledge
                                       disabled={busy}
                                       onClick={() => void handleSend(fu)}
-                                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#A8B0B8]/20 bg-[#14161B] px-3 py-1 text-[12px] font-semibold text-[#D6DCE2] transition hover:border-[#F4F6F8]/60 hover:bg-[#1A1C20] hover:text-[#F4F6F8] disabled:opacity-40"
+                                      className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--a-mute)]/20 bg-[var(--a-bar)] px-3 py-1 text-[12px] font-semibold text-[var(--a-ink)] transition hover:border-[var(--a-ink)]/60 hover:bg-[var(--a-card)] hover:text-[var(--a-ink)] disabled:opacity-40"
                                     >
-                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-[#A8B0B8]" />
+                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--a-mute)]" />
                                       <span>{fu}</span>
                                     </button>
                                   ))}
@@ -2200,14 +2100,9 @@ export default function App() {
                       );
                     })}
                     {busy && messages[messages.length - 1]?.role === "user" && (
-                      <div className="w-full max-w-2xl animate-pulse space-y-2.5 rounded-2xl border border-[#A8B0B8]/15 bg-[#14161B] p-4">
-                        <div className="flex items-center gap-2 text-[12px] font-bold text-[#D6DCE2]">
-                          <span className="h-2 w-2 rounded-full bg-[#F4F6F8]" />
-                          <span>{workingStatus}</span>
-                        </div>
-                        <div className="h-3 w-3/4 rounded bg-[#1A1C20]" />
-                        <div className="h-3 w-1/2 rounded bg-[#1A1C20]" />
-                      </div>
+                      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
+                        {steps.length > 0 ? <ProgressSteps steps={steps} /> : <CatBadge state="busy">{workingStatus.replace(/\.\.\.$/, "")}</CatBadge>}
+                      </motion.div>
                     )}
                     <div ref={chatBottomRef} className="h-40 shrink-0" aria-hidden="true" />
                   </div>
@@ -2218,128 +2113,43 @@ export default function App() {
             {tab === "integrations" && (
               <motion.div
                 key="integrations"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-8 sm:px-6 lg:px-10"
+                style={from}
+                className="annie-page mx-auto w-full max-w-[1040px] px-4 pb-28 pt-20 sm:px-6"
               >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[#A8B0B8]/12 pb-5">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#A8B0B8]">Connected Ecosystem</p>
-                    <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">Integrations</h1>
-                    <p className="mt-1 text-[14px] text-[#A8B0B8]">
-                      Connect once on the web. Every linked channel shares one AES-256-GCM vault.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {googleConnected ? (
-                      <button
-                        type="button"
-                        onClick={() => void refreshConnections()}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-5 text-[13px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                      >
-                        <Check className="h-4 w-4" />
-                        Google Connected
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleGoogleConnect()}
-                        className="min-h-[44px] rounded-full bg-[#F4F6F8] px-5 text-[13px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                      >
-                        Connect Google
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setTab("devices")}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 px-5 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <Smartphone className="h-4 w-4" />
-                      Manage Devices
-                    </button>
-                  </div>
-                </div>
-
-                {/* Welcome to the Integration Family Spotlight Carousel */}
-                <SpotlightCard className="mb-6 p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="max-w-3xl">
-                      <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#A8B0B8]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].eyebrow}
-                      </div>
-                      <div className="mt-1 text-[17px] font-extrabold text-[#F4F6F8]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].title}
-                      </div>
-                      <p className="mt-1 text-[13.5px] leading-relaxed text-[#D6DCE2]">
-                        {INTEGRATION_SPOTLIGHTS[spotlightIdx].desc}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 self-end">
-                      {INTEGRATION_SPOTLIGHTS.map((s, i) => (
-                        <button
-                          key={s.title}
-                          type="button"
-                          onClick={() => setSpotlightIdx(i)}
-                          aria-label={`Spotlight ${i + 1}`}
-                          className={`h-2 rounded-full transition-all ${
-                            spotlightIdx === i ? "w-6 bg-[#F4F6F8]" : "w-2 bg-[#A8B0B8]/35 hover:bg-[#D6DCE2]"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </SpotlightCard>
-
-                {/* Quick Setup Strip: 2x2 Balanced Grid */}
-                <div className="mb-6 grid gap-4 lg:grid-cols-2">
-                  <form
-                    onSubmit={(e) => void handleSaveHomePlace(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
-                  >
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                        Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
-                      </div>
-                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                        Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={homeAddress}
-                        onChange={(e) => setHomeAddress(e.target.value)}
-                        placeholder="City or address (e.g. Ikeja, Lagos)"
-                        aria-label="Home city or address"
-                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
-                      />
-                      <button
-                        type="submit"
-                        disabled={savingHome || !homeAddress.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
-                      >
-                        {savingHome ? "Saving..." : "Save Home"}
-                      </button>
-                    </div>
-                  </form>
-
+                <h1 className="sr-only">Integrations</h1>
+                <ServiceWall
+                  onTry={handleTryIntegration}
+                  services={[
+                    {
+                      id: "google", name: "Google", line: "Gmail, Calendar and Search Console", connected: googleConnected,
+                      can: "Read your email, calendar and site stats. She asks before sending.",
+                      body: (
+                        <button type="button" onClick={() => void handleGoogleConnect()} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">{googleConnected ? "Reconnect Google" : "Connect Google"}</button>
+                      ),
+                    },
+                    {
+                      id: "github", name: "GitHub", line: "The repos you pick, read only", connected: connectedKeys.has("github"),
+                      can: "Read your repositories, issues and pull requests.", onOpen: () => setCredProvider("github"),
+                      body: (
+<>
+                  {githubSignIn ? (
+                    <a href={githubSignIn} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-ink)] px-3 text-[13px] font-extrabold text-[var(--a-bg)]">{connectedKeys.has("github") ? "Reconnect GitHub" : "Connect GitHub"}</a>
+                  ) : (
                   <form
                     onSubmit={(e) => void handleSaveCredential(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                           Vault Keys &amp; Webhooks
                         </div>
-                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                           Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
                         </p>
                       </div>
                       {discordConfigured && (
-                        <span className="rounded-full border border-[#D6DCE2]/30 bg-[#1A1C20] px-2.5 py-0.5 text-[10.5px] font-bold text-[#F4F6F8]">
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
                           Discord Ready
                         </span>
                       )}
@@ -2349,7 +2159,7 @@ export default function App() {
                         aria-label="Credential provider"
                         value={credProvider}
                         onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
-                        className="h-[42px] shrink-0 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[#F4F6F8] outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
                       >
                         <option value="github">GitHub PAT</option>
                         <option value="treg">Treg Token</option>
@@ -2361,30 +2171,221 @@ export default function App() {
                         onChange={(e) => setCredToken(e.target.value)}
                         placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
                         aria-label="Token or webhook URL"
-                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[13px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingCred || !credToken.trim()}
-                        className="h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-4 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingCred ? "Saving..." : "Save"}
                       </button>
                     </div>
                   </form>
-
+                  )}
+                        {connectedKeys.has("github") && <button type="button" onClick={() => void handleRemoveCredential("github")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect GitHub</button>}
+                        </>
+                      ),
+                    },
+                    {
+                      id: "discord", name: "Discord", line: "Posts your alerts to a channel", connected: discordConfigured,
+                      can: "Post your alerts to one channel.", onOpen: () => setCredProvider("discord_webhook"),
+                      body: (
+<>
+                  <form
+                    onSubmit={(e) => void handleSaveCredential(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Vault Keys &amp; Webhooks
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
+                        </p>
+                      </div>
+                      {discordConfigured && (
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
+                          Discord Ready
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Credential provider"
+                        value={credProvider}
+                        onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
+                      >
+                        <option value="github">GitHub PAT</option>
+                        <option value="treg">Treg Token</option>
+                        <option value="discord_webhook">Discord Webhook</option>
+                      </select>
+                      <input
+                        type="password"
+                        value={credToken}
+                        onChange={(e) => setCredToken(e.target.value)}
+                        placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
+                        aria-label="Token or webhook URL"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCred || !credToken.trim()}
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+                        {discordConfigured && <button type="button" onClick={() => void handleRemoveCredential("discord_webhook")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect Discord</button>}
+                        </>
+                      ),
+                    },
+                    {
+                      id: "calendar", name: "Apple Calendar", line: "iCloud, Fastmail, Nextcloud", connected: !!caldavAccount,
+                      can: "Read your events.",
+                      body: (
+                  <form
+                    onSubmit={(e) => void handleConnectCaldav(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Apple iCloud / CalDAV
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          {caldavAccount
+                            ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
+                            : "Sync Apple Calendar events using an App-Specific Password."}
+                        </p>
+                      </div>
+                      {caldavAccount && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDisconnectCaldav()}
+                          className="rounded-full border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--a-ink)] hover:border-[var(--a-ink)]/50"
+                        >
+                          Disconnect
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="url"
+                        value={caldavServer}
+                        onChange={(e) => setCaldavServer(e.target.value)}
+                        placeholder="https://caldav.icloud.com"
+                        aria-label="CalDAV server URL"
+                        className="min-h-[42px] w-44 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <input
+                        type="text"
+                        value={caldavUser}
+                        onChange={(e) => setCaldavUser(e.target.value)}
+                        placeholder="Apple ID email"
+                        aria-label="CalDAV username or Apple ID"
+                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <input
+                        type="password"
+                        value={caldavPass}
+                        onChange={(e) => setCaldavPass(e.target.value)}
+                        placeholder="App password"
+                        aria-label="CalDAV app-specific password"
+                        className="min-h-[42px] w-32 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCaldav ? "Syncing..." : "Connect"}
+                      </button>
+                    </div>
+                    {caldavError && (
+                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
+                        {caldavError}
+                      </div>
+                    )}
+                  </form>
+                      ),
+                    },
+                    {
+                      id: "treg", name: "Treg", line: "TikTok stats and SEO data", connected: connectedKeys.has("treg"),
+                      can: "Look up TikTok stats and SEO data when you ask.", onOpen: () => setCredProvider("treg"),
+                      body: (
+<>
+                  <form
+                    onSubmit={(e) => void handleSaveCredential(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                          Vault Keys &amp; Webhooks
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                          Encrypted in D1 (AES-256-GCM) for GitHub, Treg, or Discord alerts.
+                        </p>
+                      </div>
+                      {discordConfigured && (
+                        <span className="rounded-full border border-[var(--a-ink)]/30 bg-[var(--a-card)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--a-ink)]">
+                          Discord Ready
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Credential provider"
+                        value={credProvider}
+                        onChange={(e) => setCredProvider(e.target.value as "github" | "treg" | "discord_webhook")}
+                        className="h-[42px] shrink-0 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 py-0 text-[12.5px] font-semibold leading-[40px] text-[var(--a-ink)] outline-none focus:border-[var(--a-ink)]/60"
+                      >
+                        <option value="github">GitHub PAT</option>
+                        <option value="treg">Treg Token</option>
+                        <option value="discord_webhook">Discord Webhook</option>
+                      </select>
+                      <input
+                        type="password"
+                        value={credToken}
+                        onChange={(e) => setCredToken(e.target.value)}
+                        placeholder={credProvider === "discord_webhook" ? "Webhook URL..." : "Token..."}
+                        aria-label="Token or webhook URL"
+                        className="h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingCred || !credToken.trim()}
+                        className="h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
+                      >
+                        {savingCred ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+                  </form>
+                        {connectedKeys.has("treg") && <button type="button" onClick={() => void handleRemoveCredential("treg")} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">Disconnect Treg</button>}
+                        </>
+                      ),
+                    },
+                    {
+                      id: "tools", name: "Tool servers", line: "Any tool a server offers", connected: mcpServers.length > 0,
+                      can: "Use any tool the server offers.",
+                      body: (
+<>
                   <form
                     onSubmit={(e) => void handleAddMcpClient(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
                           Remote MCP Servers
                         </span>
-                        <span className="tabular-nums text-[11px] font-semibold text-[#D6DCE2]">{mcpServers.length} linked</span>
+                        <span className="tabular-nums text-[11px] font-semibold text-[var(--a-ink)]">{mcpServers.length} linked</span>
                       </div>
-                      <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
+                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
                         Attach external Streamable HTTP MCP servers (HTTPS) to discover tools.
                       </p>
                       {mcpServers.length > 0 && (
@@ -2392,14 +2393,14 @@ export default function App() {
                           {mcpServers.map((s) => (
                             <span
                               key={s.id}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-[#A8B0B8]/20 bg-[#0D0E11] px-2 py-0.5 text-[11px] text-[#D6DCE2]"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--a-mute)]/20 bg-[var(--a-bg)] px-2 py-0.5 text-[11px] text-[var(--a-ink)]"
                             >
                               <span>{s.name} ({s.tools.length})</span>
                               <button
                                 type="button"
                                 aria-label={`Remove ${s.name}`}
                                 onClick={() => void handleDeleteMcpClient(s.id)}
-                                className="text-[#A8B0B8] hover:text-[#F4F6F8]"
+                                className="text-[var(--a-mute)] hover:text-[var(--a-ink)]"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -2415,7 +2416,7 @@ export default function App() {
                         onChange={(e) => setMcpUrl(e.target.value)}
                         placeholder="https://..."
                         aria-label="Remote MCP HTTPS endpoint"
-                        className="min-h-[42px] min-w-[140px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] min-w-[140px] flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <input
                         type="password"
@@ -2423,294 +2424,84 @@ export default function App() {
                         onChange={(e) => setMcpBearer(e.target.value)}
                         placeholder="Token (opt)"
                         aria-label="Optional MCP bearer token"
-                        className="min-h-[42px] w-24 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        className="min-h-[42px] w-24 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3 text-[12.5px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
                         disabled={savingMcp || !mcpUrl.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-3.5 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
                         {savingMcp ? "Linking..." : "Add MCP"}
                       </button>
                     </div>
                     {mcpError && (
-                      <div role="alert" className="text-[12px] font-semibold text-red-300">
+                      <div role="alert" className="text-[12px] font-semibold text-[var(--a-err)]">
                         {mcpError}
                       </div>
                     )}
                   </form>
-
+                        <button type="button" onClick={() => copyText("mcp", `${window.location.origin}/mcp`)} className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[var(--a-bg)] px-3 text-[13px] font-extrabold text-[var(--a-ink)]">{copiedKey === "mcp" ? "Copied" : "Copy Annie’s own tool server address"}</button>
+                        </>
+                      ),
+                    },
+                    {
+                      id: "friends", name: "Friends’ Annies", line: "Find a time together", connected: peerContacts > 0,
+                      can: "Compare free times with a friend’s Annie. Neither sees the other’s calendar.",
+                      body: (
+                        <Suspense fallback={<p className="text-[13px] text-[var(--a-mute)]">Loading…</p>}><FriendsPanel /></Suspense>
+                      ),
+                    },
+                  ]}
+                />
+                <ServiceDirectory onChanged={() => void refreshMcpClients()} onNotice={showNotice} />
+                <div className="mt-4">
                   <form
-                    onSubmit={(e) => void handleConnectCaldav(e)}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A8B0B8]/18 bg-[#14161A] p-4"
+                    onSubmit={(e) => void handleSaveHomePlace(e)}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--a-mute)]/18 bg-[var(--a-bar)] p-4"
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A8B0B8]">
-                          Apple iCloud / CalDAV
-                        </div>
-                        <p className="mt-0.5 text-[12px] text-[#A8B0B8]">
-                          {caldavAccount
-                            ? `Synced: ${caldavAccount.displayName || "Calendar"} (${caldavAccount.username})`
-                            : "Sync Apple Calendar events using an App-Specific Password."}
-                        </p>
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--a-mute)]">
+                        Home Location {savedHomeLabel ? `· ${savedHomeLabel}` : "· Not set"}
                       </div>
-                      {caldavAccount && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDisconnectCaldav()}
-                          className="rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-2.5 py-0.5 text-[11px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8]/50"
-                        >
-                          Disconnect
-                        </button>
-                      )}
+                      <p className="mt-0.5 text-[12px] text-[var(--a-mute)]">
+                        Powers your daily briefing weather, commute ETAs, weekend plans, and nearby places.
+                      </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="url"
-                        value={caldavServer}
-                        onChange={(e) => setCaldavServer(e.target.value)}
-                        placeholder="https://caldav.icloud.com"
-                        aria-label="CalDAV server URL"
-                        className="min-h-[42px] w-44 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
-                      />
+                    <div className="flex gap-2">
                       <input
                         type="text"
-                        value={caldavUser}
-                        onChange={(e) => setCaldavUser(e.target.value)}
-                        placeholder="Apple ID email"
-                        aria-label="CalDAV username or Apple ID"
-                        className="min-h-[42px] min-w-[130px] flex-1 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
-                      />
-                      <input
-                        type="password"
-                        value={caldavPass}
-                        onChange={(e) => setCaldavPass(e.target.value)}
-                        placeholder="App password"
-                        aria-label="CalDAV app-specific password"
-                        className="min-h-[42px] w-32 rounded-xl border border-[#A8B0B8]/25 bg-[#0D0E11] px-3 text-[12.5px] text-[#F4F6F8] placeholder-[#A8B0B8]/65 outline-none focus:border-[#F4F6F8]/60"
+                        value={homeAddress}
+                        onChange={(e) => setHomeAddress(e.target.value)}
+                        placeholder="City or address (e.g. Ikeja, Lagos)"
+                        aria-label="Home city or address"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--a-mute)]/25 bg-[var(--a-bg)] px-3.5 text-[13px] text-[var(--a-ink)] placeholder-[var(--a-mute)]/65 outline-none focus:border-[var(--a-ink)]/60"
                       />
                       <button
                         type="submit"
-                        disabled={savingCaldav || !caldavUser.trim() || !caldavPass.trim()}
-                        className="min-h-[42px] shrink-0 rounded-xl bg-[#F4F6F8] px-3.5 text-[12.5px] font-extrabold text-[#0D0E11] transition hover:bg-[#D6DCE2] disabled:opacity-50"
+                        disabled={savingHome || !homeAddress.trim()}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[var(--a-inv)] px-4 text-[12.5px] font-extrabold text-[var(--a-on)] transition hover:bg-[var(--a-ink)] disabled:opacity-50"
                       >
-                        {savingCaldav ? "Syncing..." : "Connect"}
+                        {savingHome ? "Saving..." : "Save Home"}
                       </button>
                     </div>
-                    {caldavError && (
-                      <div role="alert" className="text-[12px] font-semibold text-red-300">
-                        {caldavError}
-                      </div>
-                    )}
                   </form>
-                </div>
-
-                {/* Filter Tabs + Linked Counter */}
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#A8B0B8]/15 pb-3">
-                  <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter integrations">
-                    {(["all", "connected", "services", "channels"] as IntegrationFilter[]).map((f) => {
-                      const active = integFilter === f;
-                      return (
-                        <button
-                          key={f}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setIntegFilter(f)}
-                          className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                            active
-                              ? "bg-[#F4F6F8] text-[#0D0E11]"
-                              : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
-                          }`}
-                        >
-                          {f}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="text-[13px] font-bold text-[#A8B0B8]">
-                    {connectedKeys.size} of {INTEGRATION_CATALOG.length} active
-                  </div>
-                </div>
-
-                {filteredIntegrations.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
-                    No connected accounts yet. Click Connect Google above to link Gmail, Calendar, and Search Console.
-                  </SpotlightCard>
-                ) : (
-                  <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {filteredIntegrations.map((item) => {
-                      const { key, name, desc, setupHint, scopes, Icon, oauth, category, testPrompt } = item;
-                      const isLinked = connectedKeys.has(key);
-                      const isExpanded = expandedInteg === key;
-                      const canTry = Boolean(testPrompt && (isLinked || key === "github"));
-                      return (
-                        <div key={key} id={`integ-${key}`}>
-                          <SpotlightCard className="p-0">
-                          <div className="flex items-start gap-4 p-4">
-                            <div
-                              className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors ${
-                                isLinked
-                                  ? "border-[#F4F6F8]/40 bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "border-[#A8B0B8]/20 bg-[#0D0E11] text-[#D6DCE2]"
-                              }`}
-                            >
-                              <Icon className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[15px] font-bold text-[#F4F6F8]">{name}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedInteg(isExpanded ? null : key)}
-                                  aria-expanded={isExpanded}
-                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-[12px] font-bold text-[#D6DCE2] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                >
-                                  <span
-                                    className={`h-0.5 w-3 rounded-full ${
-                                      isLinked ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/35"
-                                    }`}
-                                  />
-                                  <span>{isLinked ? "Linked" : category === "channels" ? "Channel" : "Ready"}</span>
-                                  <ChevronDown
-                                    className={`h-3.5 w-3.5 text-[#A8B0B8] transition-transform duration-200 ${
-                                      isExpanded ? "rotate-180" : ""
-                                    }`}
-                                  />
-                                </button>
-                              </div>
-                              <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{desc}</p>
-
-                              {canTry && !isExpanded && testPrompt && (
-                                <div className="mt-3 flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTryIntegration(testPrompt)}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                  >
-                                    <span>Try in Chat</span>
-                                    <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
-                                  </button>
-                                </div>
-                              )}
-
-                              <AnimatePresence initial={false}>
-                                {isExpanded && (
-                                  <motion.div
-                                    key="drawer"
-                                    initial={{ opacity: 0, height: 0 }}
-                                    animate={{ opacity: 1, height: "auto" }}
-                                    exit={{ opacity: 0, height: 0 }}
-                                    transition={DROPDOWN_TRANSITION}
-                                    className="overflow-hidden"
-                                  >
-                                    <div className="mt-3 border-t border-[#A8B0B8]/15 pt-3 text-[12.5px] leading-relaxed text-[#D6DCE2]">
-                                      <div>{setupHint}</div>
-                                      <div className="mt-1.5 text-[#A8B0B8]">Scope: {scopes}</div>
-                                      <div className="mt-3 flex flex-wrap gap-2">
-                                        {canTry && testPrompt && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleTryIntegration(testPrompt)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                          >
-                                            <span>Try in Chat</span>
-                                            <ArrowUpRight className="h-3.5 w-3.5" />
-                                          </button>
-                                        )}
-                                        {oauth && !isLinked && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                          >
-                                            Connect Google
-                                          </button>
-                                        )}
-                                        {oauth && isLinked && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleGoogleConnect()}
-                                            className="min-h-[44px] rounded-full border border-[#A8B0B8]/30 px-4 text-[12.5px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                          >
-                                            Reconnect
-                                          </button>
-                                        )}
-                                        {key === "telegram" && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handlePairPhone()}
-                                            className="min-h-[44px] rounded-full bg-[#F4F6F8] px-4 text-[12.5px] font-bold text-[#0D0E11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                          >
-                                            Generate Link Code
-                                          </button>
-                                        )}
-                                        {key === "mcp" && (
-                                          <button
-                                            type="button"
-                                            onClick={() => copyText("mcp", `${window.location.origin}/mcp`)}
-                                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#A8B0B8]/30 px-4 text-[12.5px] font-bold text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                                          >
-                                            {copiedKey === "mcp" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                                            Copy /mcp URL
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          </div>
-                        </SpotlightCard>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Built Into Annie (Zero Setup) Section */}
-                <div className="mt-8 border-t border-[#A8B0B8]/15 pt-6">
-                  <div className="mb-4 flex items-end justify-between gap-2">
-                    <div>
-                      <h2 className="text-[17px] font-extrabold tracking-tight text-[#F4F6F8]">
-                        Built Into Annie
-                      </h2>
-                      <p className="mt-0.5 text-[13px] text-[#A8B0B8]">
-                        Ready out of the box — no sign-in or API keys needed.
-                      </p>
-                    </div>
-                    <span className="text-[12px] font-bold text-[#A8B0B8]">{BUILTIN_TOOLS.length} included</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {BUILTIN_TOOLS.map((tool) => (
-                      <SpotlightCard key={tool.key} className="flex flex-col justify-between gap-3 p-4">
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[14.5px] font-bold text-[#F4F6F8]">{tool.name}</span>
-                            <span className="text-[11.5px] font-bold text-[#A8B0B8]">Included</span>
-                          </div>
-                          <p className="mt-1 text-[13px] leading-snug text-[#A8B0B8]">{tool.desc}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleTryIntegration(tool.prompt)}
-                          className="inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-full border border-[#A8B0B8]/25 bg-[#0D0E11] px-3.5 text-[12px] font-bold text-[#F4F6F8] transition hover:border-[#F4F6F8]"
-                        >
-                          <span>Try in Chat</span>
-                          <ArrowUpRight className="h-3.5 w-3.5 text-[#A8B0B8]" />
-                        </button>
-                      </SpotlightCard>
-                    ))}
-                  </div>
                 </div>
               </motion.div>
             )}
 
             {tab === "reminders" && (
-              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Autopilot...</div>}>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[var(--a-mute)]">Loading Autopilot...</div>}>
                 <AutopilotView
+                  done={(() => {
+                    const acted = runGroups.filter((g) => g.hasWarn || g.events.some((e) => e.actor === "tool" || e.type.startsWith("write_")));
+                    return [...acted.filter((g) => g.hasWarn).slice(0, 2), ...acted.filter((g) => !g.hasWarn).slice(0, 3)].map((g) => ({
+                      id: g.runId,
+                      title: g.headline,
+                      when: g.latestTs ? new Date(g.latestTs).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "",
+                      blocked: g.hasWarn,
+                      steps: g.events.slice(0, 6).map((e) => e.summary),
+                    }));
+                  })()}
                   automations={automations}
                   reminders={reminders}
                   watchers={autopilotWatchers}
@@ -2741,8 +2532,24 @@ export default function App() {
               </Suspense>
             )}
 
+            {tab === "settings" && (
+              <motion.div key="settings" className="annie-page" style={from}>
+              <SettingsView
+                me={me}
+                onNamed={(name) => me && setMe({ ...me, name, callMe: name })}
+                passkeyBusy={passkeyBusy}
+                onSignIn={handleGoogleConnect}
+                onPasskeySignIn={() => void handlePasskeySignIn()}
+                onPasskeyRegister={() => void handlePasskeyRegister()}
+                onSignOut={() => void handleSignOut()}
+                onDownload={() => void handleDownloadData()}
+                onDelete={() => void handleDeleteAccount(true)}
+              />
+              </motion.div>
+            )}
+
             {tab === "devices" && (
-              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[#A8B0B8]">Loading Devices...</div>}>
+              <Suspense fallback={<div className="p-8 text-center text-[13px] text-[var(--a-mute)]">Loading Devices...</div>}>
                 <DevicesView
                   devices={devices}
                   devicesLoading={devicesLoading}
@@ -2760,277 +2567,6 @@ export default function App() {
               </Suspense>
             )}
 
-            {tab === "monitor" && (
-              <motion.div
-                key="monitor"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="mx-auto w-full max-w-3xl px-4 pb-28 pt-8"
-              >
-                <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <h1 className="text-2xl font-extrabold tracking-tight">Activity & Safety</h1>
-                      <span className="flex items-center gap-1.5 text-[12px] font-bold text-[#A8B0B8]">
-                        <span className={`h-1.5 w-1.5 rounded-full ${sseConnected || traces.length > 0 ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/40"}`} />
-                        {sseConnected ? "Live" : "Synced"}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[14.5px] text-[#A8B0B8]">
-                      See every step Annie took, what it blocked, and verify nothing was tampered with.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleTrapTest()}
-                      disabled={busy}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#F4F6F8] px-4 text-[13px] font-bold text-[#0D0E11] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <Zap className="h-4 w-4" />
-                      Test Safety Guard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void refreshEvents();
-                        void refreshWatchers();
-                      }}
-                      aria-label="Refresh activity"
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#A8B0B8]/30 bg-[#1A1C20] px-4 text-[13px] font-bold text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                      Refresh
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleKill()}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#D6DCE2]/35 bg-transparent px-4 text-[13px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                    >
-                      <ShieldAlert className="h-4 w-4" />
-                      Stop Run
-                    </button>
-                  </div>
-                </div>
-
-                {/* Background Watchers (5-Min Cloudflare Cron) */}
-                {watchers.length > 0 && (
-                  <div className="mb-5 space-y-2">
-                    <div className="text-[12px] font-extrabold uppercase tracking-wider text-[#A8B0B8]">
-                      Background Watchers (5m Cron)
-                    </div>
-                    {watchers.map((w) => (
-                      <SpotlightCard key={w.id} className="flex flex-wrap items-center justify-between gap-3 p-3.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-bold text-[#F4F6F8]">{w.label || w.url}</div>
-                          <div className="truncate font-mono text-[11px] text-[#A8B0B8]">
-                            {w.id} · {w.status} · hash {w.lastHash || "pending"} · {w.changeCount ?? 0} change(s)
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {w.status === "active" && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyWatcherId === w.id}
-                                onClick={async () => {
-                                  setBusyWatcherId(w.id);
-                                  try {
-                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}/check`, { method: "POST" });
-                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                    await refreshWatchers();
-                                    showNotice(`Checked ${w.label || w.id}.`, "info");
-                                  } catch (err) {
-                                    showNotice(`Watcher check failed: ${err instanceof Error ? err.message : String(err)}`, "error");
-                                  } finally {
-                                    setBusyWatcherId(null);
-                                  }
-                                }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/25 px-3 text-[12px] font-bold text-[#F4F6F8] hover:border-[#F4F6F8] disabled:opacity-40"
-                              >
-                                {busyWatcherId === w.id ? "Checking..." : "Check Now"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyWatcherId === w.id}
-                                onClick={async () => {
-                                  setBusyWatcherId(w.id);
-                                  try {
-                                    const res = await fetch(`/api/watchers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
-                                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                    await refreshWatchers();
-                                    showNotice(`Stopped watcher ${w.id}.`, "info");
-                                  } catch (err) {
-                                    showNotice(`Could not stop watcher: ${err instanceof Error ? err.message : String(err)}`, "error");
-                                  } finally {
-                                    setBusyWatcherId(null);
-                                  }
-                                }}
-                                className="min-h-[34px] rounded-lg border border-[#A8B0B8]/20 px-3 text-[12px] font-bold text-[#A8B0B8] hover:border-[#F4F6F8] hover:text-[#F4F6F8] disabled:opacity-40"
-                              >
-                                Stop
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </SpotlightCard>
-                    ))}
-                  </div>
-                )}
-
-                {/* Minimal Telemetry Ribbon */}
-                <div className="mb-5 grid grid-cols-3 gap-3">
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Actions Run</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{uniqueRunCount}</div>
-                  </SpotlightCard>
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Steps Logged</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{traces.length}</div>
-                  </SpotlightCard>
-                  <SpotlightCard className="p-4">
-                    <div className="text-[12px] font-bold text-[#A8B0B8]">Threats Blocked</div>
-                    <div className="mt-1 text-2xl font-extrabold text-[#F4F6F8]">{quarantinedCount}</div>
-                  </SpotlightCard>
-                </div>
-
-                {/* Filter Bar */}
-                <div className="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter runs">
-                  {(["all", "quarantined", "policy", "tools"] as MonitorFilter[]).map((f) => {
-                    const active = monitorFilter === f;
-                    return (
-                      <button
-                        key={f}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setMonitorFilter(f)}
-                        className={`min-h-[40px] rounded-full px-4 text-[13px] font-bold capitalize transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                          active
-                            ? "bg-[#F4F6F8] text-[#0D0E11]"
-                            : "text-[#A8B0B8] hover:bg-[#1A1C20] hover:text-[#F4F6F8]"
-                        }`}
-                      >
-                        {f}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {runGroups.length === 0 ? (
-                  <SpotlightCard className="p-6 text-[14.5px] text-[#A8B0B8]">
-                    No runs recorded yet. Send a message in Chat or click Test Trap Injection above.
-                  </SpotlightCard>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {runGroups.map((run) => {
-                      const isExpanded = expandedRunId === run.runId;
-                      const verified = verifiedRuns[run.runId];
-                      return (
-                        <SpotlightCard
-                          key={run.runId}
-                          className={`p-0 ${run.hasWarn ? "border-[#F4F6F8]/40" : ""}`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedRunId(isExpanded ? null : run.runId)}
-                              aria-expanded={isExpanded}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8]"
-                            >
-                              <span
-                                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                  run.hasWarn ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]/60"
-                                }`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2 text-[14px] font-extrabold text-[#F4F6F8]">
-                                  <span>{run.runId}</span>
-                                  <span className="text-[12px] font-semibold text-[#A8B0B8]">
-                                    · {run.events.length} steps {run.latestTs ? `· ${formatClock(run.latestTs)}` : ""}
-                                  </span>
-                                  {run.hasWarn && (
-                                    <span className="text-[11.5px] font-bold text-[#F4F6F8]">· Quarantined</span>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 truncate text-[13px] text-[#D6DCE2]">{run.headline}</div>
-                              </div>
-                              <ChevronDown
-                                className={`h-4 w-4 shrink-0 text-[#A8B0B8] transition-transform duration-200 ${
-                                  isExpanded ? "rotate-180" : ""
-                                }`}
-                              />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleVerifyRun(run.runId)}
-                              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4F6F8] ${
-                                verified?.valid
-                                  ? "bg-[#F4F6F8] text-[#0D0E11]"
-                                  : "border border-[#A8B0B8]/30 text-[#D6DCE2] hover:border-[#F4F6F8] hover:text-[#F4F6F8]"
-                              }`}
-                            >
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              {verified
-                                ? verified.error
-                                  ? `Failed (${verified.error})`
-                                  : verified.valid
-                                    ? `Verified (${verified.count})`
-                                    : "Tampered"
-                                : "Verify Chain"}
-                            </button>
-                          </div>
-
-                          <AnimatePresence initial={false}>
-                            {isExpanded && (
-                              <motion.div
-                                key="timeline"
-                                initial={{ opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: "auto" }}
-                                exit={{ opacity: 0, height: 0 }}
-                                transition={DROPDOWN_TRANSITION}
-                                className="overflow-hidden border-t border-[#A8B0B8]/15"
-                              >
-                                <div className="px-5 py-4">
-                                  <ol className="relative border-l border-[#A8B0B8]/25 pl-5">
-                                    {run.events.map((ev) => (
-                                      <li key={`${ev.runId}:${ev.seq}`} className="mb-4 last:mb-0">
-                                        <span
-                                          className={`absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border border-[#0D0E11] ${
-                                            ev.warn ? "bg-[#F4F6F8]" : "bg-[#A8B0B8]"
-                                          }`}
-                                        />
-                                        <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-[#F4F6F8]">
-                                          <span>#{ev.seq} {humanizeStepType(ev.type)}</span>
-                                          {ev.ts && (
-                                            <span className="font-normal text-[#A8B0B8]">· {formatClock(ev.ts)}</span>
-                                          )}
-                                        </div>
-                                        <div className="mt-0.5 text-[13px] leading-relaxed text-[#D6DCE2]">
-                                          {ev.summary}
-                                        </div>
-                                        {ev.hash && (
-                                          <div className="mt-1 truncate text-[11.5px] text-[#A8B0B8]">
-                                            SHA-256: {ev.hash.slice(0, 24)}…
-                                          </div>
-                                        )}
-                                      </li>
-                                    ))}
-                                  </ol>
-                                </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
-                        </SpotlightCard>
-                      );
-                    })}
-                  </div>
-                )}
-              </motion.div>
-            )}
           </AnimatePresence>
         </main>
 
@@ -3041,23 +2577,23 @@ export default function App() {
             )}
             <FloatingComposer
               onSend={handleSend}
-              onAttachFile={handleAttach}
+              onSendFiles={handleSendFiles}
               disabled={busy}
               draft={composerDraft}
               onDraftConsumed={() => setComposerDraft("")}
-              showCat={historyRevealed && messages.length > 0}
               mascotMood={mascotMood}
               statusLabel={workingStatus}
+              reply={newestReply}
               inputHistory={messages.filter((m) => m.role === "user").map((m) => m.text)}
-              dynamicHashTags={dynamicPeerTags}
             />
           </>
         )}
 
         {/* Mobile Thumb-Zone Bottom Bar */}
         <nav
-          className="grid shrink-0 grid-cols-4 border-t border-[#A8B0B8]/15 bg-[#0D0E11] pb-[env(safe-area-inset-bottom)] md:hidden"
+          className="grid shrink-0 grid-cols-5 border-t border-[var(--a-mute)]/15 bg-[var(--a-bg)] pb-[env(safe-area-inset-bottom)] md:hidden"
           aria-label="Mobile navigation"
+          data-cat-tabs
         >
           {navItems.map(({ key, label, Icon }) => {
             const active = tab === key;
@@ -3067,18 +2603,32 @@ export default function App() {
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 text-[11.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F4F6F8] ${
-                  active ? "text-[#F4F6F8]" : "text-[#A8B0B8]"
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 text-[11.5px] font-bold focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--a-ink)] ${
+                  active ? "text-[var(--a-ink)]" : "text-[var(--a-mute)]"
                 }`}
               >
-                <Icon className="h-[18px] w-[18px]" />
+                <span className={active ? "annie-go" : ""}><Icon className="h-[18px] w-[18px]" /></span>
                 <span>{label}</span>
               </button>
             );
           })}
         </nav>
+        {/* On a wide screen there is no bar below, so the edge of the page is her floor. */}
+        <div data-cat-tabs aria-hidden="true" className="hidden h-px md:block" />
+      </div>
+      <RoamingCat tab={tab} busy={busy} writing={steps.length > 0 && steps.every((x) => x.state === "done")} mood={mascotMood} />
+      {drawerOpen && tab === "chat" && (
+        <button type="button" aria-label="Close the chat drawer" onClick={() => setDrawerOpen(false)} className="absolute inset-x-0 bottom-0 z-20 cursor-pointer" style={{ top: drawerH }} />
+      )}
       </div>
       </LayoutGroup>
+      <TopPills menuOpen={tab === "chat" ? drawerOpen : menuOpen} onMenu={() => {
+          if (tab !== "chat") return setMenuOpen((o) => !o);
+          if (!drawerOpen) setHistoryRevealed(true);
+          setDrawerOpen(!drawerOpen);
+        }} onSettings={() => { setMenuOpen(false); setTab("settings"); }} settingsActive={tab === "settings"} />
+      <MenuPanel open={menuOpen && tab !== "chat"} onClose={() => setMenuOpen(false)} onSearch={() => setCmdkOpen(true)} busy={busy} items={menuItems} />
+      {me && <Welcome key={me.userId} me={me} onNamed={(name) => setMe({ ...me, name, callMe: name })} onGoogle={handleGoogleConnect} />}
       <CommandPalette open={cmdkOpen} onClose={() => setCmdkOpen(false)} items={commandItems} />
     </div>
   );

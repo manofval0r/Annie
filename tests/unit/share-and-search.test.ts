@@ -33,7 +33,7 @@ describe("link previews and search", () => {
   it.each(["web/index.html", "public/index.html"])("%s has the tags without JavaScript", (file) => {
     const html = readFileSync(file, "utf8");
     expect(html).toContain(`<link rel="canonical" href="${SITE}" />`);
-    expect(meta(html, "og:image")).toBe(`${SITE}og-image.png`);
+    expect(meta(html, "og:image")).toBe(`${SITE}og-image.png?v=2`);
     expect(meta(html, "twitter:card")).toBe("summary_large_image");
     expect(meta(html, "description")!.length).toBeLessThanOrEqual(155);
   });

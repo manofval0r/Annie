@@ -168,6 +168,32 @@ describe("Hono HTTP API, Sandbox, Artifacts & Proactive Tick", () => {
     db.close();
   });
 
+  it("GET /monitor streams only the caller's own activity", async () => {
+    const db = createDb(":memory:");
+    const app = createApp(db, { artifactDir: makeDir(), traceDir: makeDir() });
+    const stop = new AbortController();
+    const res = await app.request("/monitor", { signal: stop.signal });
+    const reader = res.body!.getReader();
+    const say = (senderId: string) =>
+      app.request("/message", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ senderId, text: "help" }),
+      });
+    let seen = "";
+    try {
+      const other = (await (await say("someone-else")).json()) as { runId: string };
+      const own = (await (await say("web-sandbox")).json()) as { runId: string };
+      while (!seen.includes(own.runId)) seen += new TextDecoder().decode((await reader.read()).value);
+      expect(other.runId).toBeTruthy();
+      expect(seen).not.toContain(other.runId);
+    } finally {
+      stop.abort();
+      await reader.cancel().catch(() => {});
+      db.close();
+    }
+  });
+
   it("POST /api/voice-escalate dials a number only with the operator secret", async () => {
     const dial = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", dial);

@@ -15,6 +15,8 @@ export interface WeatherResult {
   summary: string;
   uvIndex?: number;
   aqiAdvisory?: string;
+  /** WMO weather code for the sky right now. */
+  code?: number;
 }
 
 export interface HeartbeatDeps {

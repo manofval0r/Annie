@@ -53,6 +53,8 @@ export interface A2ANegotiationResult {
   conflictNote?: string;
   transcript: A2ATranscriptStep[];
   externalReply?: string;
+  /** true when the result came from a built-in demo agent: nothing real was held or can be booked */
+  simulated: boolean;
 }
 
 export function buildAnnieAgentCard(origin: string): A2AAgentCard {
@@ -343,6 +345,7 @@ export async function runA2ANegotiation(options: {
       seatsOrParty: "External Agent",
       transcript,
       externalReply: cleanReply,
+      simulated: false,
     };
   }
 
@@ -420,6 +423,7 @@ export async function runA2ANegotiation(options: {
       seatGrid: data.seatGrid,
       conflictNote,
       transcript,
+      simulated: true,
     };
   }
 
@@ -494,5 +498,6 @@ export async function runA2ANegotiation(options: {
     slots: data.availableSlots,
     conflictNote,
     transcript,
+    simulated: true,
   };
 }

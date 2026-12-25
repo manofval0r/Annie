@@ -30,7 +30,7 @@ export async function fetchGmailInbox(
     return {
       mode: "sandbox",
       summary:
-        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread â€” (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
+        "Gmail (sandbox, shared across Web + Telegram + WhatsApp): 2 unread — (1) Fiber Broadband renewal notice (EUR 45 -> EUR 54), (2) University lab reminder for Tuesday 18:00.",
     };
   }
 
@@ -93,7 +93,9 @@ export async function createGoogleCalendarEvent(
   title: string,
   eventAtIso: string,
   location?: string | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** Our own id for the event (0-9, a-v), so Undo can find it again. */
+  eventId?: string
 ): Promise<{ created: boolean; htmlLink?: string }> {
   if (!accessToken || accessToken.startsWith("sandbox_") || accessToken.startsWith("sandbox-")) {
     return { created: false };
@@ -113,6 +115,7 @@ export async function createGoogleCalendarEvent(
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({
+        id: eventId,
         summary: title.slice(0, 200),
         location: location || undefined,
         start: { dateTime: eventAtIso },
@@ -215,4 +218,42 @@ export async function completeGoogleOAuthCallback(
     scopes: tokens.scope || "gmail.readonly calendar.events webmasters.readonly",
   });
   return { ok: true, userId: entry.userId };
+}
+
+export async function deleteGoogleCalendarEvent(accessToken: string, eventId: string): Promise<void> {
+  if (!accessToken || /^sandbox[_-]/.test(accessToken)) return;
+  await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(8_000),
+    redirect: "manual",
+  }).catch(() => {});
+}
+
+export interface GmailHit {
+  id: string;
+  to?: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+}
+
+/** Newest messages matching a Gmail search. Null when the token is refused (401), so the caller can refresh it. */
+export async function searchGmailMessages(token: string, query: string, limit = 6, signal?: AbortSignal): Promise<GmailHit[] | null> {
+  const get = (path: string) => fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: combineSignal(signal), redirect: "manual" });
+  const list = await get(`?q=${encodeURIComponent(query || "in:inbox")}&maxResults=${limit}`);
+  if (list.status === 401) return null;
+  if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
+  const ids = (((await list.json()) as { messages?: Array<{ id?: string }> }).messages ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+  const hits = await Promise.all(
+    ids.map(async (id): Promise<GmailHit | null> => {
+      const res = await get(`/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date`).catch(() => null);
+      if (!res?.ok) return null;
+      const m = (await res.json()) as { snippet?: string; payload?: { headers?: Array<{ name: string; value: string }> } };
+      const header = (n: string) => sanitiseExternalData(m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "").clean;
+      return { id, to: header("to").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), from: header("from").replace(/<[^>]+>/g, "").replace(/"/g, "").trim().slice(0, 60), subject: header("subject").slice(0, 120), date: header("date").slice(0, 40), snippet: sanitiseExternalData(m.snippet ?? "").clean.slice(0, 160) };
+    })
+  );
+  return hits.filter((h): h is GmailHit => h !== null);
 }
