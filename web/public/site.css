@@ -1,0 +1,56 @@
+:root{color-scheme:dark}
+body{margin:0;background:#0d0e11;color:#f4f6f8;font:16px/1.6 system-ui,sans-serif}
+header,main,footer{max-width:680px;margin:0 auto;padding:20px}
+header{display:flex;justify-content:space-between;align-items:center}
+.brand{font-weight:800;font-size:20px;text-decoration:none;color:inherit}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.15}
+h2{font-size:20px;margin-top:32px}
+a{color:#8fb8ff}
+.mute,footer{color:#a8b0b8}
+.hero p{font-size:18px}
+.button{display:inline-block;background:#f4f6f8;color:#0d0e11;border-radius:999px;padding:12px 22px;font-weight:700;text-decoration:none;margin:4px 4px 4px 0}
+.button.quiet{background:#23262c;color:#f4f6f8}
+.button.small{padding:6px 16px}
+.asks{list-style:none;padding:0}
+.asks li{background:#1a1c20;border-radius:18px;padding:14px 18px;margin:8px 0}
+footer{display:flex;flex-wrap:wrap;gap:16px;border-top:1px solid #33383f}
+
+.cat{width:168px;height:124px;flex:none;background:url(/annie_roam.png) no-repeat;image-rendering:pixelated}
+.cat.sit{background-position:0 -124px;animation:sit 1.3s steps(4) infinite}
+@keyframes sit{to{background-position:-672px -124px}}
+.cat.loaf{background-position:0 -372px;animation:loaf 1.6s steps(4) infinite}
+@keyframes loaf{to{background-position:-672px -372px}}
+.cat.sleep{background-position:0 -496px;animation:sleep 2.4s steps(4) infinite}
+@keyframes sleep{to{background-position:-672px -496px}}
+.cat.groom{background-position:0 -620px;animation:groom 2.2s steps(8) infinite}
+@keyframes groom{to{background-position:-1344px -620px}}
+.cat.yawn{background-position:0 -744px;animation:yawn 1.8s steps(6) infinite}
+@keyframes yawn{to{background-position:-1008px -744px}}
+.cat.run{background-position:0 -0px}
+header,main,footer{max-width:960px}
+.hero{display:grid;gap:24px;align-items:center}
+@media(min-width:800px){.hero{grid-template-columns:1fr 1fr;min-height:70vh}}
+.scene{position:relative;height:340px;border-radius:18px;overflow:hidden;background:linear-gradient(#7fa9c8,#e9dcc4);padding:18px;display:flex;flex-direction:column;gap:8px}
+.scene .hill{position:absolute;left:-20%;right:-20%;bottom:-90px;height:170px;border-radius:50%;background:#5f7f58}
+.scene .cat{position:absolute;left:50%;bottom:32px;transform:translateX(-50%) scale(1.6);transform-origin:bottom}
+.bubble{margin:0;max-width:80%;padding:10px 16px;border-radius:999px;font-size:15px!important;animation:rise .6s ease both}
+.bubble.me{align-self:flex-end;background:#0d0e11;color:#f4f6f8;animation-delay:.4s}
+.bubble.her{align-self:flex-start;background:#fff;color:#0d0e11;animation-delay:1.5s}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}}
+.walk{overflow:hidden;border-bottom:2px solid #33383f;margin:32px 0}
+.walk .cat{margin-bottom:-24px;filter:drop-shadow(0 0 2px #a8b0b8)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.grid article{background:#1a1c20;border-radius:18px;padding:18px;transition:transform .2s}
+.grid article:hover{transform:translateY(-4px)}
+.grid .cat,.nap .cat{margin:0 auto;background-color:#e9dcc4;border-radius:10px}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps li{counter-increment:s;background:#1a1c20;border-radius:999px;padding:12px 20px;margin:8px 0}
+.steps li::before{content:counter(s);display:inline-block;width:1.8em;font-weight:800;color:#ffb27a}
+.nap{text-align:center;margin-top:48px}
+.reveal{transition:opacity .6s,transform .6s}
+.reveal.wait:not(.in){opacity:0;transform:translateY(28px)}
+.reveal.in .steps li{animation:rise .5s ease both}
+.reveal.in .steps li:nth-child(2){animation-delay:.15s}
+.reveal.in .steps li:nth-child(3){animation-delay:.3s}
+.reveal.in .steps li:nth-child(4){animation-delay:.45s}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
