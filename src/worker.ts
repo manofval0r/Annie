@@ -3978,14 +3978,14 @@ async function runD1Pipeline(
 
       if (wantsInteractiveTask) {
         // Only an approved login for this very site is handed to the browser; the planner sees placeholders only.
-        const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await loginForSite(db, userId, targetDomain) : null;
+        const login = approvedLoginSite && siteMatches(targetDomain, approvedLoginSite) ? await savedLogin(db, userId, targetDomain) : null;
         const maxSteps = login || picked ? 14 : 6;
         // After "I'm done", the job is the one the browser was opened for.
         const task = picked && !siteYes && !approvedLoginSite ? picked.task : effectiveInput;
         const ask = task.slice(0, 200);
         const mayHandOver = Boolean(extra.browserBinding) && (await mayTakeOver(db as never, userId, now).catch(() => false));
         // They will have to sign in for this: ask before spending any browser time.
-        const ready = !login && !picked && !alone && !savedCookies && site ? await loginForSite(db, userId, targetDomain) : null;
+        const ready = !login && !picked && !alone && !savedCookies && site ? await savedLogin(db, userId, targetDomain) : null;
         if (ready) {
           return finish(parsed.intent, "completed", `I can do that on **${ready.site}** with your saved login. Want me to use it? I never see the password, and I ask every time.`, {
             usedTools: ["Saved login"],
@@ -4033,12 +4033,18 @@ async function runD1Pipeline(
         }
         if (taskRes.status === "requires_auth" && !login) {
           const site = normalizeSite(taskRes.domain) ?? taskRes.domain;
-          const saved = await loginForSite(db, userId, site);
+          const saved = await savedLogin(db, userId, site);
           const original = ask;
           if (saved) {
             return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI have your saved login for **${saved.site}**. Want me to use it? I never see the password, and I ask every time.`, {
               usedTools: ["Interactive Browser", taskRes.domain],
               followUps: [`Yes, use my saved login for ${saved.site} and continue: ${original}`],
+            });
+          }
+          if (!SAVED_LOGINS) {
+            return finish(parsed.intent, "completed", `${taskRes.answer}\n\n**${site}** needs you to sign in. I don't keep passwords, so sign in there yourself.`, {
+              usedTools: ["Interactive Browser", taskRes.domain],
+              followUps: mayHandOver ? [`I'll sign in myself on ${site}: ${original}`] : [],
             });
           }
           return finish(parsed.intent, "completed", `${taskRes.answer}\n\nI need your login for **${site}**. Type it into the secure box and it goes straight to your vault. I never read it. On Telegram or Discord, open https://anny-bre.pages.dev/?login=${site}`, {
@@ -5751,6 +5757,10 @@ async function runD1Automations(env: WorkerEnv, now = new Date()): Promise<{ pro
   return { processed };
 }
 
+/** Saved passwords are switched off for launch: people sign in themselves in Annie's browser. Saved rows stay deletable. */
+const SAVED_LOGINS: boolean = false;
+const savedLogin = async (...args: Parameters<typeof loginForSite>) => (SAVED_LOGINS ? loginForSite(...args) : null);
+
 const app = new Hono<{ Bindings: WorkerEnv }>();
 app.use("*", async (c, next) => {
   useAiBinding(c.env?.AI);
@@ -6298,6 +6308,7 @@ app.post("/api/logins", async (c) => {
   if (!uid) return c.json({ error: "Sign in first" }, 401);
   const body = await c.req.json<{ site?: unknown; username?: unknown; password?: unknown }>().catch(() => null);
   if (!body) return c.json({ error: "Send site, username and password" }, 400);
+  if (!SAVED_LOGINS) return c.json({ error: "Saving passwords is switched off. Sign in on the site yourself." }, 410);
   const saved = await saveLogin(c.env.DB, uid, body);
   return saved.ok ? c.json({ ok: true, site: saved.site }) : c.json({ error: saved.error }, 400);
 });

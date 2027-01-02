@@ -10,12 +10,12 @@ interface D1Database {
 }
 
 /**
- * Model tokens a day and a week on each plan. A reply costs about 2,000 to 3,000. These are generous
- * for one person testing: a free Groq key carries about 200,000 a day for everyone, with Gemini
- * behind it, and built-in rules answer when both run out. Commands that need no model cost nothing.
+ * Model tokens a day and a week on each plan. A reply costs about 2,000 to 3,000, so the free plan
+ * is about 10 replies a day. Built-in rules answer when the models run out, and commands that need
+ * no model cost nothing.
  */
 export const PLANS = {
-  base: { day: 80_000, week: 400_000 },
+  base: { day: 25_000, week: 125_000 },
   pro: { day: 200_000, week: 1_000_000 },
   max: { day: 500_000, week: 2_500_000 },
 } as const;
