@@ -5,51 +5,110 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Annie: an AI assistant that follows up</title>
 <meta name="description" content="Annie is an AI assistant that follows up, so payments, deadlines and meetings don't slip.">
-<link rel="stylesheet" href="/site.css">
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/landing.css">
 </head>
 <body>
-<header><a class="brand" href="/welcome">Annie</a><a class="button small" href="/auth/google">Sign in</a></header>
-<main>
-<section class="hero">
-<div>
-<h1>Annie follows up, so nothing slips.</h1>
-<p>An AI assistant for freelancers, remote workers and anyone who does their own admin.</p>
-<p><a class="button" href="/?start">Try Annie, no sign-up</a> <a class="button quiet" href="https://t.me/nianniebot">Open in Telegram</a></p>
-</div>
-<div class="scene">
-<p class="bubble me">Remind me Tuesday to chase the Acme invoice</p>
-<p class="bubble her">Done. I'll nudge you Tuesday at 10.</p>
-<div class="hill"></div>
-<div class="cat sit" role="img" aria-label="Annie, a black pixel cat, sitting"></div>
-</div>
+<nav>
+  <a class="logo" href="/welcome"><span class="face" aria-hidden="true"></span>Annie</a>
+  <div class="pill">
+    <a class="wide" href="#how">How it works</a><a class="wide" href="#pricing">Pricing</a>
+    <a href="/auth/google">Sign in</a><a class="solid" href="/?start">Try free</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div>
+    <p class="eyebrow">AI assistant for people who do their own admin</p>
+    <h1>Annie follows up,<br>so nothing slips.</h1>
+    <p class="lead">Tell her once. She keeps track of the reminder, the bill or the meeting, and asks you before she does anything in your name.</p>
+    <p class="actions"><a class="btn solid" href="/?start">Try it free, no sign-up</a><a class="btn" href="https://t.me/nianniebot">Use it on Telegram</a></p>
+    <p class="small">Works today on the web, Telegram and Android.</p>
+  </div>
+
+  <div class="demo">
+    <div class="seg" role="group" aria-label="Choose a demo">
+      <button data-demo="invoice" aria-pressed="true">Late invoice</button>
+      <button data-demo="remind" aria-pressed="false">Reminder</button>
+      <button data-demo="money" aria-pressed="false">Money</button>
+    </div>
+    <div class="phone">
+      <span class="peek" aria-hidden="true"></span>
+      <p class="tag" id="tag">Preview: invoice follow-up is coming soon</p>
+      <div class="chat" id="chat" aria-live="polite">
+        <p class="me">Acme owes me $450. It was due Friday.</p>
+        <div class="card"><small>Invoice · 3 days late</small><strong>$450 · Acme Studio</strong><p>I've drafted a polite follow-up. Turn on JavaScript to try it.</p></div>
+      </div>
+      <div class="choices" id="choices"></div>
+    </div>
+    <p class="small center">Tap the buttons. This is an example, nothing is sent.</p>
+  </div>
+</header>
+
+<ul class="strip" aria-label="Works with">
+  <li>Google Calendar</li><li>Gmail sending</li><li>Telegram</li><li>Discord</li><li>Android</li><li>Web</li>
+</ul>
+
+<section id="how" class="reveal">
+  <h2>One sentence from you. The follow-through from her.</h2>
+  <ol class="steps">
+    <li><span>1</span><h3>Say it</h3><p>Type or speak it the way you'd tell a friend. No forms.</p></li>
+    <li><span>2</span><h3>She keeps it</h3><p>Dates, amounts and places are saved, and she brings them back at the right time.</p></li>
+    <li><span>3</span><h3>You decide</h3><p>Anything sent or changed for you waits for your yes.</p></li>
+  </ol>
 </section>
-<div class="walk" aria-hidden="true"><div class="cat run"></div></div>
+
 <section class="reveal">
-<h2>What she does today</h2>
-<div class="grid">
-<article><div class="cat groom" aria-hidden="true"></div><h3>Reminds you</h3><p>"Remind me Tuesday 10am to follow up on the Acme invoice."</p></article>
-<article><div class="cat loaf" aria-hidden="true"></div><h3>Keeps count</h3><p>"I spent ₦5,000 on data. How much have I spent this month?"</p></article>
-<article><div class="cat yawn" aria-hidden="true"></div><h3>Briefs you</h3><p>"Brief me for today." Your calendar, reminders and weather.</p></article>
-</div>
-<p class="mute">On the web, Telegram and Android. She asks before she sends or changes anything for you.</p>
+  <h2>Already useful today</h2>
+  <div class="bento">
+    <article class="big"><small>Today</small><h3>A brief before your day starts</h3>
+      <ul class="rows"><li><b>10:00</b>Call with Tunde</li><li><b>13:00</b>Send the Acme draft</li><li><b>18:00</b>Internet bill due</li></ul></article>
+    <article><small>Reminder</small><h3 class="huge">Tue 10:00</h3><p>Follow up with Acme</p></article>
+    <article><small>Money this month</small><h3 class="huge">₦42,500</h3><div class="bar" aria-hidden="true"><i style="flex:5"></i><i style="flex:3"></i><i style="flex:2"></i></div><p>Data, transport, food</p></article>
+    <article class="big"><small>Ask anything</small><h3>Answers with the sources</h3><p>She searches the web and shows where each answer came from, so you can check it.</p></article>
+  </div>
 </section>
-<section class="reveal">
-<h2>Building next: invoice follow-up</h2>
-<ol class="steps">
-<li><b>You tell her</b> who owes you and when it is due.</li>
-<li><b>She drafts</b> a polite message on the day.</li>
-<li><b>You approve it</b> before anything is sent.</li>
-<li><b>She keeps reminding you</b> until you mark it paid.</li>
-</ol>
+
+<section class="reveal trust">
+  <h2>You stay in charge</h2>
+  <div class="three">
+    <article><h3>Asks first</h3><p>Nothing is sent in your name without your approval.</p></article>
+    <article><h3>Yours to take or erase</h3><p>Export your chat or delete your account from Settings.</p></article>
+    <article><h3>Not for sale</h3><p>We don't sell your data or use it to train AI models.</p></article>
+  </div>
 </section>
-<section class="reveal nap">
-<div class="cat sleep" aria-hidden="true"></div>
-<h2>Your data stays yours</h2>
-<p>We do not sell it or use it to train AI models. You can export it or delete it from Settings. Annie is an AI and can be wrong, so check anything important.</p>
-<p><a class="button" href="/?start">Try Annie</a> <a class="button quiet" href="/auth/google">Sign in with Google</a></p>
+
+<section id="pricing" class="reveal">
+  <h2>Pricing</h2>
+  <p class="lead">Free today. Paid plans are planned and not on sale yet.</p>
+  <div class="seg" role="group" aria-label="Billing period">
+    <button data-period="week" aria-pressed="false">Weekly</button>
+    <button data-period="month" aria-pressed="true">Monthly</button>
+    <button data-period="year" aria-pressed="false">Yearly</button>
+  </div>
+  <div class="plans">
+    <article><h3>Free</h3><p class="price">$0</p><p>About 10 replies a day, reminders and calendar.</p><a class="btn solid" href="/?start">Start free</a></article>
+    <article class="pick"><h3>Pro <small>planned</small></h3><p class="price" data-week="$2.50" data-month="$6" data-year="$48">$6</p><p class="per">a month</p><p>About 80 replies a day and automations.</p></article>
+    <article><h3>Plus <small>planned</small></h3><p class="price" data-week="$7.50" data-month="$18" data-year="$144">$18</p><p class="per">a month</p><p>Several follow-ups at once, browser tasks and priority.</p></article>
+    <article><h3>Max <small>planned</small></h3><p class="price" data-week="$33" data-month="$80" data-year="$640">$80</p><p class="per">a month</p><p>Up to 5 people, a custom connection and direct help.</p></article>
+  </div>
 </section>
-<script src="/welcome.js" defer></script>
-</main>
+
+<section class="reveal faq">
+  <h2>Questions</h2>
+  <details><summary>Can Annie chase my invoices today?</summary><p>Not yet. Today she can remind you to follow up. Tracking invoices and drafting the message is what we're building next.</p></details>
+  <details><summary>Does she send things without asking?</summary><p>No. Messages and changes made for you wait for your approval.</p></details>
+  <details><summary>Do I need an account?</summary><p>No. Try her as a guest, and sign in when you want to keep things across devices.</p></details>
+  <details><summary>Can she be wrong?</summary><p>Yes. She is an AI, so check dates, amounts and anything important.</p></details>
+</section>
+
+<section class="cta reveal">
+  <span class="sit" aria-hidden="true"></span>
+  <h2>Give her the first thing you keep forgetting.</h2>
+  <a class="btn solid" href="/?start">Try Annie free</a>
+</section>
+
 <footer><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a><a href="/delete-data">Delete your data</a></footer>
+<script src="/welcome.js" defer></script>
 </body>
 </html>
