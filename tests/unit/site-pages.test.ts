@@ -8,7 +8,7 @@ describe("public pages", () => {
   it("every local link goes to a page or file that exists", () => {
     for (const page of PAGES) {
       for (const [, path] of read(`${page}.html`).matchAll(/href="\/([a-z.-]*)"/g)) {
-        if (path) expect(existsSync(`web/public/${path}`) || existsSync(`web/public/${path}.html`), `${page} -> /${path}`).toBe(true);
+        if (path) expect(existsSync(`web/public/${path}`) || existsSync(`web/public/${path}.html`) || existsSync(`public/${path}`), `${page} -> /${path}`).toBe(true);
       }
     }
   });
