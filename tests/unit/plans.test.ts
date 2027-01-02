@@ -1,3 +1,4 @@
+import { saveLogin } from "../../src/core/logins.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -170,18 +171,18 @@ describe("about me and a wrong answer", () => {
 });
 
 describe("saved logins", () => {
-  it("saves, lists without the password, replaces and deletes", async () => {
+  it("takes no new passwords, but older ones can still be listed and deleted", async () => {
     const { call, db } = setup();
     expect((await call("/api/logins", null, { site: "netflix.com", username: "a", password: "b" })).status).toBe(401);
-    const saved = await call("/api/logins", "usr-own", { site: "https://www.netflix.com", username: "me@x.test", password: "hunter2" });
-    expect(saved.body).toEqual({ ok: true, site: "netflix.com" });
+    expect((await call("/api/logins", "usr-own", { site: "netflix.com", username: "a", password: "b" })).status).toBe(410);
+    await call("/api/logins", "usr-own"); // creates the tables
+    await saveLogin(db as never, "usr-own", { site: "https://www.netflix.com", username: "me@x.test", password: "hunter2" });
     const list = await call("/api/logins", "usr-own");
     expect(list.body.logins).toEqual([expect.objectContaining({ site: "netflix.com", username: "me@x.test" })]);
     expect(JSON.stringify(list.body)).not.toContain("hunter2");
     const stored = db.sql.prepare("SELECT password_enc FROM saved_logins").get() as { password_enc: string };
     expect(stored.password_enc).not.toContain("hunter2");
     expect((await call("/api/logins", "usr-b")).body.logins).toEqual([]);
-    expect((await call("/api/logins", "usr-own", { site: "nope", username: "a", password: "b" })).status).toBe(400);
     const del = await worker.fetch(new Request("https://annie.test/api/logins/netflix.com", { method: "DELETE", headers: { cookie: `annie_session=${signSessionToken("usr-own")}` } }), { DB: db } as never);
     expect(del.status).toBe(200);
     expect((await call("/api/logins", "usr-own")).body.logins).toEqual([]);

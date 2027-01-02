@@ -58,6 +58,9 @@ export function Welcome({ me, onNamed, onGoogle }: WelcomeProps) {
           <button type="button" disabled={busy} onClick={() => void save(onGoogle)} className="mt-2 min-h-[52px] w-full rounded-full border border-[var(--a-edge)] text-[15px] font-extrabold disabled:opacity-50">Continue with Google</button>
         )}
         <button type="button" onClick={close} className="mt-1 min-h-[var(--a-hit)] w-full text-[14px] font-extrabold text-[var(--a-mute)]">Skip</button>
+        <p className="mt-1 text-[13px] font-semibold text-[var(--a-mute)]">
+          Annie is an AI and can be wrong. By using her you confirm you’re 18 or over and accept the <a className="underline" href="/terms" target="_blank" rel="noreferrer">terms</a> and <a className="underline" href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>.
+        </p>
       </form>
     </dialog>
   );

@@ -72,17 +72,14 @@ export function SecureLoginCard({ site, then, busy, onSend }: { site: string; th
 /** Settings: what is saved, never the passwords. */
 export function SavedLogins() {
   const [list, setList] = useState<{ site: string; username: string; savedAt: string }[] | null>(null);
-  const [adding, setAdding] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const load = () => fetch("/api/logins").then((r) => (r.ok ? r.json() : null)).then((b) => setList(b?.logins ?? null)).catch(() => {});
   useEffect(() => { void load(); }, []);
-  useEffect(() => { if (adding) dialog.current?.showModal(); else dialog.current?.close(); }, [adding]);
-  if (!list) return null;
+  // Saving new passwords is switched off; what was saved before can still be deleted here.
+  if (!list?.length) return null;
   return (
     <section aria-labelledby="set-logins" className="mt-8">
       <h2 id="set-logins" className="px-2 pb-2.5 text-[19px] font-extrabold">Saved logins</h2>
       <div className="overflow-hidden rounded-[var(--a-r-card)] bg-[var(--a-card)]">
-        {list.length === 0 && <p className="px-4 py-3 text-[14px] font-semibold text-[var(--a-mute)]">Nothing saved. Annie never sees what you save.</p>}
         {list.map((l) => (
           <div key={l.site} className="flex items-center gap-3 border-t border-[var(--a-line)] px-4 py-3 first:border-t-0">
             <div className="min-w-0 flex-1">
@@ -92,15 +89,7 @@ export function SavedLogins() {
             <button type="button" onClick={() => void fetch(`/api/logins/${encodeURIComponent(l.site)}`, { method: "DELETE" }).then(load)} className="min-h-[var(--a-hit)] rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold">Delete</button>
           </div>
         ))}
-        <div className="border-t border-[var(--a-line)] px-4 py-3">
-          <button type="button" onClick={() => setAdding(true)} className="min-h-[var(--a-hit)] rounded-full border border-[var(--a-edge)] px-4 text-[14px] font-extrabold">Add a login</button>
-        </div>
       </div>
-      <dialog ref={dialog} onClose={() => setAdding(false)} className="m-auto w-[min(92vw,440px)] rounded-[var(--a-r-card)] bg-[var(--a-card)] p-5 text-[var(--a-ink)] backdrop:bg-black/50">
-        <h2 className="mb-3 text-[22px] font-black">Add a login</h2>
-        {adding && <LoginBox onSaved={() => { setAdding(false); void load(); }} />}
-        <button type="button" onClick={() => setAdding(false)} className="mt-3 min-h-[var(--a-hit)] w-full rounded-full border border-[var(--a-edge)] text-[14px] font-extrabold">Close</button>
-      </dialog>
     </section>
   );
 }
